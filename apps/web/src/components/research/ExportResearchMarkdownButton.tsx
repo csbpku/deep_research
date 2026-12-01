@@ -2,17 +2,16 @@
 
 import { Download } from 'lucide-react';
 import { AppButton } from '@/components/material/AppButton';
+import { downloadTextFile } from '@/lib/download-text-file';
 import { buildResearchMarkdown, researchMarkdownFilename, type ExportResearchMarkdownInput } from '@/lib/export-research-markdown';
 
 export function ExportResearchMarkdownButton({ research }: { research: ExportResearchMarkdownInput }) {
   const download = () => {
-    const blob = new Blob([buildResearchMarkdown(research)], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = researchMarkdownFilename(research.title);
-    anchor.click();
-    URL.revokeObjectURL(url);
+    downloadTextFile(
+      researchMarkdownFilename(research.title),
+      buildResearchMarkdown(research),
+      'text/markdown;charset=utf-8',
+    );
   };
 
   return (
