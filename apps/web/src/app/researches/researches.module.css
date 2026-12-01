@@ -8,6 +8,7 @@
 .select { width: 144px; max-width: 100%; }
 .menuIcon { flex-shrink: 0; margin-right: var(--dr-space-2); }
 .filteredCount { display: inline-flex; align-items: center; gap: var(--dr-space-1); }
+.filterTrailing { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--dr-space-2); }
 .results { margin-top: var(--dr-space-4); min-width: 0; }
 .list, .loading { display: grid; gap: var(--dr-space-3); min-width: 0; }
 .list[hidden] { display: none; }

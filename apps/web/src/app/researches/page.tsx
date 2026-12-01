@@ -48,6 +48,7 @@ import Tabs from '@mui/material/Tabs';
 import Tab from '@mui/material/Tab';
 import Paper from '@mui/material/Paper';
 import { DraftActionsMenu } from '@/components/research/DraftActionsMenu';
+import { ExportResearchBundleButton, type ExportQuery } from '@/components/research/ExportResearchBundleButton';
 import { ResearchStatusActionButton } from '@/components/research/ResearchStatusActionButton';
 import styles from './researches.module.css';
 import { cleanResearchText } from '@/lib/research-markdown-cleanup';
@@ -266,12 +267,24 @@ function ResearchesContent() {
       <FilterBar
         onSubmit={(e) => e.preventDefault()}
         trailing={
-          q || sort !== 'newest' || type !== 'all' || needsReview || judgementDue ? (
-            <span className={styles.filteredCount}>
-              <ArrowDownNarrowWide size={12} aria-hidden />
-              {data?.total ?? 0} 条
-            </span>
-          ) : null
+          <span className={styles.filterTrailing}>
+            {q || sort !== 'newest' || type !== 'all' || needsReview || judgementDue ? (
+              <span className={styles.filteredCount}>
+                <ArrowDownNarrowWide size={12} aria-hidden />
+                {data?.total ?? 0} 条
+              </span>
+            ) : null}
+            <ExportResearchBundleButton
+              query={{
+                scope: view,
+                type,
+                q: debouncedQ,
+                sort,
+                needsReview,
+                judgementDue,
+              }}
+            />
+          </span>
         }
       >
           <div className={styles.search}>
