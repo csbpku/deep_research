@@ -32,7 +32,7 @@
 | `GITHUB_CLIENT_ID` | oauth | GitHub OAuth client；回调为 `{NEXTAUTH_URL}/api/auth/callback/github` | 可选 |
 | `GITHUB_CLIENT_SECRET` | secret | GitHub OAuth secret | 可选 |
 | `AUTH_GOOGLE_ONLY` | enum: 0/1 | 兼容旧部署；设为 `1` 时只注册 Google provider，关闭密码和 GitHub 登录 | `0` |
-| `AUTH_BETA_MODE` | enum: 0/1 | 设为 `1` 时，新账号必须先由 Admin 按邮箱加入白名单；同时约束密码注册和 OAuth 首次开户 | `0` |
+| `AUTH_BETA_MODE` | enum: 0/1 | 团队内部准入开关。默认为 `1`：新账号必须先由 Admin 按邮箱加入白名单，同时约束密码注册、OAuth 首次开户和旧激活接口。设为 `0` 才开放公开注册，只用于明确对外的部署 | `1` |
 | `AUTH_EMAIL_VERIFICATION` | enum: 0/1 | 密码注册是否必须通过邮箱验证码；启用时必须配置 SMTP。为已存在无密码账号设置密码仅在启用时允许 | `0` |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | SMTP | 验证邮件服务器连接配置 | host 必填，端口 `587` |
 | `SMTP_USER` / `SMTP_PASSWORD` | secret | SMTP 认证；必须同时填写，也可同时留空使用可信中继 | 可选 |
@@ -48,7 +48,7 @@
 - Web 进程不得读 `TAVILY_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`
 - Web 进程不得读 `URL_FETCH_MAX_BYTES` 等 ai-engine fetcher 内部变量
 
-Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/github`，必须在各 provider 控制台登记完全相同的 URI。未配置的 OAuth provider 不注册；`AUTH_GOOGLE_ONLY=1` 时 Google 凭证必须存在，并且只注册 Google provider。非 Google-only 模式默认支持公开邮箱密码注册；`AUTH_BETA_MODE=1` 时改为 Admin 邮箱白名单准入，并同步限制 OAuth 首次开户及旧激活接口。`ALLOWED_EMAIL_DOMAINS` 与 `AUTH_INVITE_CODE` 只影响旧 `/api/auth/activate` 兼容接口的额外校验。
+Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/github`，必须在各 provider 控制台登记完全相同的 URI。未配置的 OAuth provider 不注册；`AUTH_GOOGLE_ONLY=1` 时 Google 凭证必须存在，并且只注册 Google provider。`AUTH_BETA_MODE` 默认 `1`，即 Admin 邮箱白名单准入，并同步限制密码注册、OAuth 首次开户及旧激活接口；只有显式设为 `0` 才开放公开邮箱密码注册。`ALLOWED_EMAIL_DOMAINS` 与 `AUTH_INVITE_CODE` 只影响旧 `/api/auth/activate` 兼容接口的额外校验。
 
 ## 3. packages/ai-engine 专有
 

@@ -20,7 +20,7 @@
 - **搜索与分享**：全文检索（PostgreSQL GIN / 触发器）+ 成员对外分享（URL 经 SSRF-safe 抓取 + LLM 摘要后入候选池）。
 - **运行底线**：权限、成本埋点、结构化日志、`pg_dump` 备份恢复、Docker Compose 部署脚手架。
 
-文档总入口见 [`docs/README.md`](./docs/README.md)；技术设计说明见 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)，按功能验收见 [`docs/FUNCTIONAL_CHECKLIST.md`](./docs/FUNCTIONAL_CHECKLIST.md)，部署见下文。
+文档总入口见 [`docs/README.md`](./docs/README.md)；团队成员上手（拿到账号后怎么用）见 [`docs/TEAM_ONBOARDING.md`](./docs/TEAM_ONBOARDING.md)；技术设计说明见 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)，按功能验收见 [`docs/FUNCTIONAL_CHECKLIST.md`](./docs/FUNCTIONAL_CHECKLIST.md)，部署见下文。
 
 ## 架构总览
 
@@ -131,7 +131,7 @@ launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.deep-research.w
 - 原生模式：Node.js ≥ 20.11、pnpm ≥ 10、Python ≥ 3.11、uv、PostgreSQL 16。
 - Docker 模式：Docker Engine 24+ 与 Compose v2；建议至少 2 vCPU / 4 GB RAM。
 - 真实 AI：一个受支持 provider 的 API key，以及 Tavily key（或将 `RETRIEVER=duckduckgo`）。只验 UI 可用 `AI_ENGINE_ADAPTER=fake`。
-- 邮箱注册由 `AUTH_BETA_MODE` 控制：`0`（默认）开放普通注册，`1` 仅允许 Admin 预创建的账号完成注册（bootstrap Admin 除外）。若需仅白名单注册，应启用 Beta 模式并在 Admin 成员页预创建邮箱；生产环境必须使用 HTTPS。
+- 邮箱注册由 `AUTH_BETA_MODE` 控制：`1`（默认）仅允许 Admin 预创建的账号完成注册（bootstrap Admin 除外），账号由管理员在 Admin 成员页预创建；显式设为 `0` 才开放公开注册，只用于明确对外的部署。生产环境必须使用 HTTPS。
 - Google OAuth（可选）：创建 Web application，并登记 `http://localhost:3000/api/auth/callback/google`。
 
 ### 原生启动
@@ -159,7 +159,7 @@ pnpm dev:ai      # → http://localhost:4000
 首次安装后：
 
 1. setup 会按 `BOOTSTRAP_ADMIN_EMAIL` 创建或提升初始管理员。
-2. 登录页可使用邮箱密码注册；`AUTH_BETA_MODE=1` 时，需由 Admin 预先创建普通成员账号。
+2. 登录页可使用邮箱密码登录；`AUTH_BETA_MODE` 默认为 `1`，普通成员账号需由 Admin 预先创建。
 3. 管理后台地址为 `/admin`。
 
 首次启动或切换分支后，可显式复核数据库与服务：

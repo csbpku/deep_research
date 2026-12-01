@@ -130,7 +130,7 @@ export function PasswordAuthForms({
           <Stack component="form" onSubmit={submit} sx={{ gap: space.md }}>
             {mode === 'register' && betaMode ? (
               <Typography component="p" variant="metadata" color="text.secondary" sx={{ borderLeft: 2, borderColor: 'primary.main', paddingLeft: space.sm }}>
-                当前为 Beta 测试，仅限管理员白名单中的邮箱注册。
+                当前为团队内部部署，账号需由管理员预先创建。
               </Typography>
             ) : null}
             {mode === 'register' ? (

@@ -123,7 +123,7 @@ configure_auth_access() {
   if [[ -n "$AUTH_INVITE_CODE_VAL" ]]; then
     info "Legacy activation invite code configured in the generated env file (not printed)"
   else
-    info "Legacy activation invite code disabled; public registration is enabled"
+    info "Legacy activation invite code disabled; access is controlled by AUTH_BETA_MODE (default 1 = Admin-created accounts only)"
   fi
 }
 
@@ -503,7 +503,7 @@ GOOGLE_CLIENT_SECRET=${GOOGLE_SECRET}
 GITHUB_CLIENT_ID=${GITHUB_ID}
 GITHUB_CLIENT_SECRET=${GITHUB_SECRET}
 AUTH_GOOGLE_ONLY=0
-AUTH_BETA_MODE=0
+AUTH_BETA_MODE=1
 AUTH_EMAIL_VERIFICATION=0
 
 # Optional radar tokens
@@ -990,7 +990,7 @@ GOOGLE_CLIENT_SECRET=${GOOGLE_SECRET}
 GITHUB_CLIENT_ID=${GITHUB_ID}
 GITHUB_CLIENT_SECRET=${GITHUB_SECRET}
 AUTH_GOOGLE_ONLY=0
-AUTH_BETA_MODE=0
+AUTH_BETA_MODE=1
 AUTH_EMAIL_VERIFICATION=0
 ALLOWED_EMAIL_DOMAINS=${EMAIL_DOMAINS}
 AUTH_INVITE_CODE=${AUTH_INVITE_CODE_VAL}

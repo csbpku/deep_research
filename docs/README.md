@@ -7,6 +7,7 @@
 | 目的 | 文档 | 说明 |
 |---|---|---|
 | 快速理解当前技术方案 | [`TECHNICAL_OVERVIEW.md`](./TECHNICAL_OVERVIEW.md) | 系统职责、运行拓扑、核心数据流与集成边界 |
+| 团队成员拿到账号后怎么用 | [`TEAM_ONBOARDING.md`](./TEAM_ONBOARDING.md) | 登录、雷达判断、AI 调研、研究库、待处理与 Admin 入口 |
 | 理解 Reader 产品边界与 Monica 对照 | [`READER_PRODUCT_DECISIONS.md`](./READER_PRODUCT_DECISIONS.md) | 原网页 UI 观察、技术阅读差异化、双模式权威数据边界和非目标 |
 | 测试用户功能 | [`FUNCTIONAL_CHECKLIST.md`](./FUNCTIONAL_CHECKLIST.md) | 短冒烟路径、功能矩阵、失败恢复和验收记录模板 |
 | 理解当前系统 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | 当前产品范围、架构、权限、安全和数据边界 |
