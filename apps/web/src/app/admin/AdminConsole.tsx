@@ -2838,13 +2838,13 @@ function UsersTab() {
         noop?: boolean;
         email?: string;
       };
-      if (!r.ok) throw new Error(data.message ?? '添加白名单失败');
+      if (!r.ok) throw new Error(data.message ?? '添加团队成员失败');
       return data;
     },
     onSuccess: (data) => {
       setActionError(null);
       setInviteEmail('');
-      setInviteNotice(data.noop ? `${data.email ?? '该邮箱'} 已在白名单中` : `${data.email ?? '该邮箱'} 已加入白名单`);
+      setInviteNotice(data.noop ? `${data.email ?? '该邮箱'} 已在成员名单中` : `${data.email ?? '该邮箱'} 已加入成员名单`);
       queryClient.invalidateQueries({ queryKey: ['admin-users'] });
       queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
     },
@@ -2869,15 +2869,15 @@ function UsersTab() {
         }}
       >
         <Box component="div" sx={{"minWidth":0,"flex":"1 1 0%"}}>
-          <Box component="p" sx={{"fontSize":"var(--dr-type-body)","fontWeight":"var(--dr-weight-medium)"}}>Beta 注册白名单</Box>
-          <Box component="p" sx={{"mt":0.5,"fontSize":"var(--dr-type-caption)","color":"text.secondary"}}>添加后，该邮箱可通过密码注册或 OAuth 首次登录。</Box>
+          <Box component="p" sx={{"fontSize":"var(--dr-type-body)","fontWeight":"var(--dr-weight-medium)"}}>团队成员</Box>
+          <Box component="p" sx={{"mt":0.5,"fontSize":"var(--dr-type-caption)","color":"text.secondary"}}>添加后，该邮箱可通过 OAuth 首次登录；密码登录需要运维开启 AUTH_EMAIL_VERIFICATION 与 SMTP。这是团队内部部署的唯一开户入口。</Box>
           <Input
             sx={{"mt":1,"maxWidth":448}}
             type="email"
             value={inviteEmail}
             onChange={(event) => setInviteEmail(event.target.value)}
             placeholder="name@example.com"
-            aria-label="允许注册的邮箱"
+            aria-label="团队成员邮箱"
             required
             disabled={inviteMut.isPending}
           />
@@ -2892,7 +2892,7 @@ function UsersTab() {
       ) : null}
       {inviteNotice ? <Box component="p" sx={{"mb":1,"fontSize":"var(--dr-type-caption)","color":"text.secondary"}} role="status">{inviteNotice}</Box> : null}
       {items.length === 0 ? (
-        <EmptyState title="还没有成员" description="先添加一个允许注册的邮箱。" />
+        <EmptyState title="还没有成员" description="先添加一位团队成员的邮箱。" />
       ) : <Card>
         <CardContent sx={{"p":0}}>
           <Box role="region" aria-label="成员列表" tabIndex={0} sx={{ overflowX: 'auto' }}>

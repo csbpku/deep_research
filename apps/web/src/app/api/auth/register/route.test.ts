@@ -290,7 +290,7 @@ describe('POST /api/auth/register', () => {
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({
       code: 'AUTH_REGISTRATION_DISABLED',
-      message: '当前为 Beta 测试，仅限管理员白名单中的邮箱注册',
+      message: '当前为团队内部部署，账号需由管理员预先创建',
     });
     expect(mocks.hashPassword).not.toHaveBeenCalled();
     expect(mocks.create).not.toHaveBeenCalled();

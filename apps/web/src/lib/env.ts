@@ -82,8 +82,10 @@ const webEnvSchema = z
     GITHUB_CLIENT_SECRET: z.string().default(''),
     // Compatibility mode: removes password and GitHub authentication surfaces.
     AUTH_GOOGLE_ONLY: z.enum(['0', '1']).default('0').transform((value) => value === '1'),
-    // Closed Beta: new accounts must be pre-created by an Admin.
-    AUTH_BETA_MODE: z.enum(['0', '1']).default('0').transform((value) => value === '1'),
+    // Team-internal deployment: new accounts must be pre-created by an Admin.
+    // Defaults to closed so a fresh clone cannot silently expose public signup;
+    // set to 0 only when a deployment intentionally serves open registration.
+    AUTH_BETA_MODE: z.enum(['0', '1']).default('1').transform((value) => value === '1'),
     AUTH_EMAIL_VERIFICATION: z.enum(['0', '1']).default('0').transform((value) => value === '1'),
     SMTP_HOST: z.string().default(''),
     SMTP_PORT: positiveInt.default('587'),

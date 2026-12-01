@@ -81,7 +81,7 @@ export default async function SignInPage({
         <Alert severity="error" variant="outlined" sx={{ textAlign: 'left', borderRadius: 'var(--dr-radius-medium)' }}>
           {error === 'AccessDenied'
             ? betaMode
-              ? '当前为 Beta 测试，仅限管理员白名单中的邮箱登录。'
+              ? '当前为团队内部部署，账号需由管理员预先创建。'
               : googleOnly
               ? 'Google 账号未能完成登录，或账号已被禁用。'
               : 'OAuth 账号未能完成登录，或账号已被禁用。'
