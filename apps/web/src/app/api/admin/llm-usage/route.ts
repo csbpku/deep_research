@@ -6,6 +6,14 @@ import { requireAdmin } from '@/lib/auth/session';
 import { prisma } from '@/lib/db';
 import { withRequestId } from '@/lib/log';
 import { costCoverage } from '@/app/admin/llm-usage/cost-coverage';
+import {
+  buildDailyBreakdown,
+  buildFailureBreakdown,
+  buildModelBreakdown,
+  buildOperationBreakdown,
+  buildUserBreakdown,
+  type UsageRow,
+} from '@/lib/llm-usage/summary';
 
 const MAX_LIMIT = 200;
 
@@ -45,6 +53,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
         costCents: true,
         latencyMs: true,
         createdAt: true,
+        userId: true,
       },
     }),
     prisma.llmUsageEvent.aggregate({
@@ -64,113 +73,36 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
         outputTokens: true,
         costCents: true,
         createdAt: true,
+        userId: true,
       },
     }),
   ]);
 
-  const fallbackCount = await prisma.llmUsageEvent.count({
-    where: { ...where, usedFallback: true },
-  });
-  const failureCount = await prisma.llmUsageEvent.count({
-    where: { ...where, status: 'failed' },
-  });
+  const [fallbackCount, failureCount] = await Promise.all([
+    prisma.llmUsageEvent.count({ where: { ...where, usedFallback: true } }),
+    prisma.llmUsageEvent.count({ where: { ...where, status: 'failed' } }),
+  ]);
 
-  const modelMap = new Map<string, {
-    calls: number;
-    inputTokens: number;
-    outputTokens: number;
-    fallbackCount: number;
-    failureCount: number;
-  }>();
-  const operationMap = new Map<string, {
-    calls: number;
-    inputTokens: number;
-    outputTokens: number;
-    fallbackCount: number;
-    failureCount: number;
-  }>();
-  const failureMap = new Map<string, { count: number; operations: Set<string> }>();
-  const dayMap = new Map<string, {
-    calls: number;
-    totalTokens: number;
-    fallbackCount: number;
-    failureCount: number;
-    knownCostCents: number;
-  }>();
+  const rows: UsageRow[] = trendItems;
   const dayFormatter = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Shanghai',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
   });
-  for (const item of trendItems) {
-    const operation = operationMap.get(item.operation) ?? {
-      calls: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      fallbackCount: 0,
-      failureCount: 0,
-    };
-    operation.calls += 1;
-    operation.inputTokens += item.inputTokens ?? 0;
-    operation.outputTokens += item.outputTokens ?? 0;
-    if (item.usedFallback) operation.fallbackCount += 1;
-    if (item.status === 'failed') {
-      operation.failureCount += 1;
-      const kind = item.errorKind ?? 'unknown';
-      const failure = failureMap.get(kind) ?? { count: 0, operations: new Set<string>() };
-      failure.count += 1;
-      failure.operations.add(item.operation);
-      failureMap.set(kind, failure);
-    }
-    operationMap.set(item.operation, operation);
 
-    const model = modelMap.get(item.requestedModel) ?? {
-      calls: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      fallbackCount: 0,
-      failureCount: 0,
-    };
-    model.calls += 1;
-    model.inputTokens += item.inputTokens ?? 0;
-    model.outputTokens += item.outputTokens ?? 0;
-    if (item.usedFallback) model.fallbackCount += 1;
-    if (item.status === 'failed') model.failureCount += 1;
-    modelMap.set(item.requestedModel, model);
-
-    const dayKey = dayFormatter.format(item.createdAt);
-    const day = dayMap.get(dayKey) ?? {
-      calls: 0,
-      totalTokens: 0,
-      fallbackCount: 0,
-      failureCount: 0,
-      knownCostCents: 0,
-    };
-    day.calls += 1;
-    day.totalTokens += (item.inputTokens ?? 0) + (item.outputTokens ?? 0);
-    if (item.usedFallback) day.fallbackCount += 1;
-    if (item.status === 'failed') day.failureCount += 1;
-    day.knownCostCents += item.costCents ?? 0;
-    dayMap.set(dayKey, day);
-  }
-
-  const modelBreakdown = [...modelMap.entries()]
-    .map(([model, value]) => ({ model, totalTokens: value.inputTokens + value.outputTokens, ...value }))
-    .sort((a, b) => b.totalTokens - a.totalTokens);
-  const operationBreakdown = [...operationMap.entries()]
-    .map(([operation, value]) => ({ operation, totalTokens: value.inputTokens + value.outputTokens, ...value }))
-    .sort((a, b) => b.totalTokens - a.totalTokens);
-  const daily = [...dayMap.entries()]
-    .map(([date, value]) => ({ date, ...value }))
-    .sort((a, b) => a.date.localeCompare(b.date));
-  const failureBreakdown = [...failureMap.entries()]
-    .map(([kind, value]) => ({
-      kind,
-      count: value.count,
-      operations: [...value.operations].sort(),
-    }))
-    .sort((a, b) => b.count - a.count);
+  const userBreakdown = buildUserBreakdown(rows);
+  const memberIds = userBreakdown
+    .map((entry) => entry.userId)
+    .filter((id): id is string => id !== null);
+  // Attribution is a display concern here: unknown ids simply do not resolve
+  // and the row keeps its "未归属" label instead of failing the whole request.
+  const members = memberIds.length === 0
+    ? []
+    : await prisma.user.findMany({
+        where: { id: { in: memberIds } },
+        select: { id: true, name: true, email: true },
+      });
 
   return NextResponse.json({
     days,
@@ -184,10 +116,12 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
       fallbackCount,
       failureCount,
     },
-    operationBreakdown,
-    modelBreakdown,
-    daily,
-    failureBreakdown,
+    operationBreakdown: buildOperationBreakdown(rows),
+    modelBreakdown: buildModelBreakdown(rows),
+    daily: buildDailyBreakdown(rows, dayFormatter),
+    failureBreakdown: buildFailureBreakdown(rows),
+    userBreakdown,
+    members,
     items: items.map((item) => ({ ...item, createdAt: item.createdAt.toISOString() })),
     requestId,
   });

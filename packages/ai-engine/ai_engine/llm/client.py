@@ -560,6 +560,7 @@ async def generate_text(
                 )
                 await _record_failure(
                     operation=operation,
+                    user_id=budget_user_id,
                     request_id=request_id,
                     llm_spec=route_spec,
                     fallback_spec=fallback_spec,
@@ -583,6 +584,7 @@ async def generate_text(
             await _circuit_success(route.endpoint_key)
             await _record_success(
                 operation=operation,
+                user_id=budget_user_id,
                 request_id=request_id,
                 result=result,
                 fallback_spec=fallback_spec,
@@ -670,6 +672,7 @@ async def generate_vision(
                 circuit_state = await _circuit_failure(route.endpoint_key, retryable=retryable)
                 await _record_failure(
                     operation=operation,
+                    user_id=budget_user_id,
                     request_id=request_id,
                     llm_spec=route_spec,
                     fallback_spec=fallback_spec,
@@ -691,6 +694,7 @@ async def generate_vision(
             await _circuit_success(route.endpoint_key)
             await _record_success(
                 operation=operation,
+                user_id=budget_user_id,
                 request_id=request_id,
                 result=result,
                 fallback_spec=fallback_spec,
@@ -920,6 +924,7 @@ async def stream_text(
                 circuit_state = await _circuit_failure(route.endpoint_key, retryable=retryable)
                 await _record_failure(
                     operation=operation,
+                    user_id=budget_user_id,
                     request_id=request_id,
                     llm_spec=route_spec,
                     fallback_spec=fallback_spec,
@@ -943,6 +948,7 @@ async def stream_text(
             await _circuit_success(route.endpoint_key)
             await _record_success(
                 operation=operation,
+                user_id=budget_user_id,
                 request_id=request_id,
                 result=result,
                 fallback_spec=fallback_spec,
@@ -1265,6 +1271,7 @@ async def _record_success(
     *,
     operation: str,
     request_id: str | None,
+    user_id: str | None,
     result: TextGenerationResult,
     fallback_spec: str | None,
     used_fallback: bool,
@@ -1285,6 +1292,7 @@ async def _record_success(
         LlmUsageAttempt(
             operation=operation,
             request_id=request_id,
+            user_id=user_id,
             provider=result.provider,
             requested_model=result.requested_model,
             actual_model=result.actual_model,
@@ -1316,6 +1324,7 @@ async def _record_failure(
     *,
     operation: str,
     request_id: str | None,
+    user_id: str | None,
     llm_spec: str,
     fallback_spec: str | None,
     used_fallback: bool,
@@ -1332,6 +1341,7 @@ async def _record_failure(
         LlmUsageAttempt(
             operation=operation,
             request_id=request_id,
+            user_id=user_id,
             provider=provider,
             requested_model=model,
             fallback_model=fallback_spec,

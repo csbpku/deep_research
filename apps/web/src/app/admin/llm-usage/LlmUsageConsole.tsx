@@ -42,6 +42,15 @@ type UsageItem = {
   outputTokens: number | null;
   latencyMs: number | null;
   createdAt: string;
+  userId: string | null;
+};
+
+type MemberRef = { id: string; name: string | null; email: string };
+
+type UserBreakdown = Breakdown & {
+  /** null groups rows with no attribution; the console labels them 未归属. */
+  userId: string | null;
+  knownCostCents: number;
 };
 
 type Breakdown = {
@@ -76,12 +85,22 @@ type UsageResponse = {
     knownCostCents: number;
   }>;
   failureBreakdown: Array<{ kind: string; count: number; operations: string[] }>;
+  userBreakdown: UserBreakdown[];
+  members: MemberRef[];
   items: UsageItem[];
 };
 
 const number = new Intl.NumberFormat('zh-CN');
 const token = (value: number | null) => number.format(value ?? 0);
 const modelLabel = (model: string) => model.replace(/^anthropic:/u, '').replace(/^openai:/u, '');
+const UNATTRIBUTED = '未归属';
+
+function memberLabel(userId: string | null, members: Map<string, MemberRef>): string {
+  if (!userId) return UNATTRIBUTED;
+  const member = members.get(userId);
+  if (!member) return '已删除成员';
+  return member.name?.trim() || member.email;
+}
 
 export default function LlmUsageConsole() {
   const [days, setDays] = useState(7);
@@ -99,11 +118,19 @@ export default function LlmUsageConsole() {
 
   const detailItems = useMemo(() => {
     const query = search.trim().toLowerCase();
+    const members = new Map((usage.data?.members ?? []).map((member) => [member.id, member]));
     return (usage.data?.items ?? []).filter((item) => {
       if (attentionOnly && !item.usedFallback && item.status === 'succeeded') return false;
-      return !query || `${item.operation} ${item.requestedModel} ${item.errorKind ?? ''}`.toLowerCase().includes(query);
+      if (!query) return true;
+      const haystack = [
+        item.operation,
+        item.requestedModel,
+        item.errorKind ?? '',
+        memberLabel(item.userId, members),
+      ].join(' ');
+      return haystack.toLowerCase().includes(query);
     });
-  }, [attentionOnly, search, usage.data?.items]);
+  }, [attentionOnly, search, usage.data?.items, usage.data?.members]);
 
   if (usage.isLoading) {
     return (
@@ -127,13 +154,15 @@ export default function LlmUsageConsole() {
     );
   }
 
-  const { summary, operationBreakdown, modelBreakdown, daily, failureBreakdown } = usage.data;
+  const { summary, operationBreakdown, modelBreakdown, daily, failureBreakdown, userBreakdown, members } = usage.data;
   const costLabel = formatKnownCost(summary.knownCostCents, summary.costUnavailableCalls ?? 0);
   const totalTokens = summary.inputTokens + summary.outputTokens;
   const callCount = Math.max(summary.calls, 1);
   const fallbackRate = Math.round((summary.fallbackCount / callCount) * 100);
   const failureRate = Math.round((summary.failureCount / callCount) * 100);
   const maxDailyTokens = Math.max(1, ...daily.map((item) => item.totalTokens));
+  const memberMap = new Map(members.map((member) => [member.id, member]));
+  const unattributedTokens = userBreakdown.find((entry) => entry.userId === null)?.totalTokens ?? 0;
   const topFailedOperations = operationBreakdown
     .filter((item) => item.failureCount > 0)
     .sort((a, b) => b.failureCount - a.failureCount)
@@ -244,6 +273,30 @@ export default function LlmUsageConsole() {
         </TableBody>
       </UsageTable>
 
+      <UsageTable
+        title="按成员汇总"
+        description={
+          unattributedTokens > 0
+            ? `按发起人归集；${token(unattributedTokens)} Token 没有归属信息（历史记录或无法识别的调用方），单独列在${UNATTRIBUTED}一行。`
+            : '按发起人归集；没有归属信息的调用单独列在未归属一行。'
+        }
+        label="按成员汇总"
+        minWidth={820}
+      >
+        <TableHead><TableRow>
+          <HeaderCell>成员</HeaderCell><HeaderCell align="right">调用次数</HeaderCell><HeaderCell align="right">输入 Token</HeaderCell><HeaderCell align="right">输出 Token</HeaderCell><HeaderCell align="right">总 Token</HeaderCell><HeaderCell align="right">已记录费用</HeaderCell><HeaderCell align="right">降级</HeaderCell><HeaderCell align="right">失败</HeaderCell>
+        </TableRow></TableHead>
+        <TableBody>
+          {userBreakdown.map((item) => <TableRow key={item.userId ?? 'unattributed'} hover>
+            <DataCell nowrap={item.userId !== null}>{memberLabel(item.userId, memberMap)}</DataCell>
+            <DataCell align="right" mono>{token(item.calls)}</DataCell><DataCell align="right" mono>{token(item.inputTokens)}</DataCell><DataCell align="right" mono>{token(item.outputTokens)}</DataCell><DataCell align="right" mono bold>{token(item.totalTokens)}</DataCell>
+            <DataCell align="right" mono secondary>{item.knownCostCents === 0 ? '—' : `$${(item.knownCostCents / 100).toFixed(2)}`}</DataCell>
+            <DataCell align="right" mono>{token(item.fallbackCount)}</DataCell><DataCell align="right" mono>{token(item.failureCount)}</DataCell>
+          </TableRow>)}
+          {userBreakdown.length === 0 ? <EmptyTableRow colSpan={8}>当前时间范围内没有记录。</EmptyTableRow> : null}
+        </TableBody>
+      </UsageTable>
+
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 2 }}>
         <UsageTable title="按模型汇总" label="按模型汇总">
           <TableHead><TableRow><HeaderCell>模型</HeaderCell><HeaderCell align="right">输入</HeaderCell><HeaderCell align="right">输出</HeaderCell><HeaderCell align="right">合计</HeaderCell></TableRow></TableHead>
@@ -269,13 +322,13 @@ export default function LlmUsageConsole() {
         title="调用明细"
         description={`显示最新 ${usage.data.items.length} 条记录。`}
         label="调用明细"
-        minWidth={980}
+        minWidth={1080}
         actions={
           <Stack sx={{ flexDirection: { xs: 'column', sm: 'row' }, gap: 1 }}>
             <TextField
-              aria-label="搜索环节或模型"
+              aria-label="搜索成员、环节或模型"
               size="small"
-              placeholder="搜索环节或模型"
+              placeholder="搜索成员、环节或模型"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search size={16} /></InputAdornment> } }}
@@ -293,11 +346,12 @@ export default function LlmUsageConsole() {
         }
       >
         <TableHead><TableRow>
-          <HeaderCell>时间</HeaderCell><HeaderCell>环节</HeaderCell><HeaderCell>模型</HeaderCell><HeaderCell>状态</HeaderCell><HeaderCell align="right">输入</HeaderCell><HeaderCell align="right">输出</HeaderCell><HeaderCell align="right">延迟</HeaderCell><HeaderCell>备注</HeaderCell>
+          <HeaderCell>时间</HeaderCell><HeaderCell>成员</HeaderCell><HeaderCell>环节</HeaderCell><HeaderCell>模型</HeaderCell><HeaderCell>状态</HeaderCell><HeaderCell align="right">输入</HeaderCell><HeaderCell align="right">输出</HeaderCell><HeaderCell align="right">延迟</HeaderCell><HeaderCell>备注</HeaderCell>
         </TableRow></TableHead>
         <TableBody>
           {detailItems.map((item) => <TableRow key={item.id} hover>
             <DataCell nowrap secondary>{new Date(item.createdAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}</DataCell>
+            <DataCell nowrap secondary={item.userId === null}>{memberLabel(item.userId, memberMap)}</DataCell>
             <DataCell mono>{item.operation}</DataCell><DataCell mono>{modelLabel(item.actualModel ?? item.requestedModel)}</DataCell>
               <TableCell>
               {item.usedFallback
@@ -310,7 +364,7 @@ export default function LlmUsageConsole() {
             <DataCell align="right" mono secondary>{item.latencyMs === null ? '—' : `${token(item.latencyMs)} ms`}</DataCell>
             <DataCell truncate secondary>{item.usedFallback ? `fallback → ${modelLabel(item.fallbackModel ?? 'deepseek-v4-flash')}` : item.errorKind ?? '—'}</DataCell>
           </TableRow>)}
-          {detailItems.length === 0 ? <EmptyTableRow colSpan={8}>没有匹配的调用记录。</EmptyTableRow> : null}
+          {detailItems.length === 0 ? <EmptyTableRow colSpan={9}>没有匹配的调用记录。</EmptyTableRow> : null}
         </TableBody>
       </UsageTable>
     </Stack>

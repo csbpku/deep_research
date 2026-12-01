@@ -2708,6 +2708,7 @@ async def research_assistant(body: ResearchAssistantBody, request: Request) -> d
                 LlmUsageAttempt(
                     operation=f"research_assistant.{body.operation}.anythingllm",
                     request_id=request_id,
+                    user_id=body.requester_id,
                     provider="anythingllm",
                     requested_model=actual_model or "workspace-default",
                     actual_model=actual_model,

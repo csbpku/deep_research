@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+
+import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from ai_engine.adapters.fake import FakeAdapter
 from ai_engine.adapters.base import ResearchRequest
+from ai_engine.llm.usage_audit import _resolve_user_id
 from ai_engine.server.research_chat import _clean_model_text, router
 
 
@@ -21,6 +25,41 @@ def _make_client() -> TestClient:
         return await call_next(request)
 
     return TestClient(app)
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_follow_up_attributes_both_adapter_paths_to_each_requester(streaming: bool) -> None:
+    seen: list[str | None] = []
+
+    class AttributionAdapter(FakeAdapter):
+        async def submit(self, request: ResearchRequest) -> str:
+            seen.append(_resolve_user_id(None))
+            return await super().submit(request)
+
+    class StreamingAttributionAdapter(AttributionAdapter):
+        async def stream_chat(
+            self, request: ResearchRequest, *, on_delta: Callable[[str], Awaitable[None]],
+        ) -> None:
+            job_id = await self.submit(request)
+            await self.wait_completion(job_id)
+            status = await self.get_status(job_id)
+            await on_delta(status.output_text or "")
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.adapter = StreamingAttributionAdapter() if streaming else AttributionAdapter()
+    users = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"]
+    with TestClient(app) as client:
+        for user_id in users:
+            response = client.post(
+                "/api/ai-research/chat/follow-up",
+                json={"user_id": user_id, "report_content": "Report", "question": "Explain the risks"},
+            )
+            assert response.status_code == 200
+            assert "event: done" in response.text
+            assert "event: error" not in response.text
+    assert seen == users
+    assert _resolve_user_id(None) is None
 
 
 def test_follow_up_streams_done_frame_with_report_grounding() -> None:
