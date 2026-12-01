@@ -21,10 +21,12 @@ if (command === 'docker') {
   if (text.includes('ps --status running --services')) console.log('postgres');
   if (text.includes('pg_dump')) { if(fail==='backup')process.exit(1); console.log('SQL snapshot'); }
   if (text.includes('config --quiet') && fail==='config') process.exit(1);
+  if (args.includes('migrate') && args.includes('deploy') && fail==='migration') process.exit(1);
+  if (args.includes('--wait') && fail==='postgres') process.exit(1);
   if (text.includes(' pull ') && fail==='pull') {
     if(args.at(-1)==='web'){const p=path.join(process.env.DEPLOY_PATH,'.env');fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace('OTHER=preserve','OTHER=concurrent-edit'));}process.exit(1);
   }
-  if (text.includes(' up ') && !text.includes('--pull never') && fail==='start' && fresh) process.exit(1);
+  if (text.includes(' up ') && args.at(-1)!=='postgres' && !text.includes('--pull never') && fail==='start' && fresh) process.exit(1);
   if (text.includes('docker-compose.radar-repair.yml') && fail==='worker' && process.env.AI_ENGINE_IMAGE==='ai:new') process.exit(1);
   process.exit(0);
 }
@@ -73,9 +75,19 @@ test('successful release switches configuration and records success after the op
   assert.equal(worker.marker.trim(), '1'.repeat(40));
   const backup = readdirSync(join(r.dir, '.releases')).find(name => name.startsWith('rollback-'));
   assert.equal(readFileSync(join(r.dir, '.releases', backup, 'infra/nginx.conf'), 'utf8'), 'old:nginx.conf\n');
+  const backupIndex = r.commands.findIndex(command => command.args.includes('pg_dump'));
+  const postgresIndex = r.commands.findIndex(command => command.args.includes('--wait') && command.args.at(-1) === 'postgres');
+  const migrationIndex = r.commands.findIndex(command => command.args.includes('migrate'));
+  const startIndex = r.commands.findIndex(command => command.args.includes('up') && command.args.at(-1) === '--no-build');
+  assert.ok(backupIndex >= 0 && backupIndex < postgresIndex && postgresIndex < migrationIndex && migrationIndex < startIndex);
+  const migration = r.commands[migrationIndex];
+  assert.equal(migration.web, 'web:new');
+  assert.ok(migration.args.includes('--no-deps'));
+  assert.ok(migration.args.includes('--entrypoint'));
+  assert.ok(migration.args.includes('/app/apps/web/prisma/schema.prisma'));
 });
 
-for (const failure of ['config', 'backup', 'pull', 'start', 'health', 'isolation', 'worker']) {
+for (const failure of ['config', 'backup', 'pull', 'postgres', 'migration', 'start', 'health', 'isolation', 'worker']) {
   test(`${failure} failure restores live files, release environment, actual old images, and marker`, () => {
     const r = release(failure);
     assert.notEqual(r.result.status, 0, r.result.stdout);
@@ -83,11 +95,16 @@ for (const failure of ['config', 'backup', 'pull', 'start', 'health', 'isolation
     for (const name of r.files) assert.equal(readFileSync(join(r.dir, 'infra', name), 'utf8'), `old:${name}\n`, name);
     assert.equal(existsSync(join(r.dir, 'infra/introduced.conf')), false);
     assert.equal(readFileSync(join(r.dir, '.env'), 'utf8'), failure === 'pull' ? r.oldEnv.replace('OTHER=preserve', 'OTHER=concurrent-edit') : r.oldEnv);
-    const rollback = r.commands.find(command => command.args.includes('never'));
+    const rollback = r.commands.find(command => command.args.includes('up') && command.args.includes('never'));
     assert.equal(rollback.web, 'web:old');
     assert.equal(rollback.ai, 'ai:old');
     assert.equal(rollback.config, 'old:nginx.conf\n');
     const worker = r.commands.find(command => command.args.includes('infra/docker-compose.radar-repair.yml') && command.ai === 'repair:old');
     assert.ok(worker, 'restore the optional worker actual image as well');
+    if (failure === 'migration' || failure === 'postgres') {
+      assert.equal(r.commands.some(command => command.args.includes('migrate')), failure === 'migration');
+      assert.equal(r.commands.some(command => command.web === 'web:new' && command.args.includes('up') && command.args.at(-1) !== 'postgres'), false,
+        'a failed migration must not start candidate application services');
+    }
   });
 }

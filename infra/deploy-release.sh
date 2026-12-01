@@ -144,9 +144,9 @@ set_env_value READING_EXTENSION_BETA_SHA256 "$READER_BETA_SHA256"
 
 echo "[deploy] validating compose configuration"
 "${compose[@]}" config --quiet
-# Pre-migration safety dump: the web entrypoint applies Prisma migrations
-# on start, which are not automatically reversible. Skip only when the
-# postgres container is not running yet (first deploy). A failed dump
+# Pre-migration safety dump: Prisma migrations are not automatically
+# reversible. Skip only when the postgres container is not running yet
+# (first deploy). A failed dump
 # aborts the release (ERR trap -> rollback) before any service changes.
 if "${compose[@]}" ps --status running --services 2>/dev/null | grep -qx postgres; then
   mkdir -p infra/backups
@@ -199,7 +199,17 @@ if [ "$pull_failed" -ne 0 ]; then
   echo "[deploy] one or more image pulls failed" >&2
   rollback 1
 fi
-echo "[deploy] starting services; web entrypoint will apply migrations"
+echo "[deploy] ensuring postgres is healthy before migrations"
+"${compose[@]}" up -d --no-build --wait postgres
+echo "[deploy] applying migrations from the candidate web image before starting new workers"
+# Do not start web's dependencies here: ai-engine begins consuming queued
+# work on boot and its audit SQL may already require the new columns.
+# Keep the one-off container for diagnosis. The normal web entrypoint also
+# reruns migrate deploy idempotently before serving requests.
+"${compose[@]}" run --no-deps --pull never -T --entrypoint node web \
+  /app/node_modules/prisma/build/index.js migrate deploy \
+  --schema /app/apps/web/prisma/schema.prisma
+echo "[deploy] starting services on the migrated schema"
 # Retain independent/one-off verification containers. Cleanup is
 # explicit maintenance, just like database backup retention.
 "${compose[@]}" up -d --no-build
