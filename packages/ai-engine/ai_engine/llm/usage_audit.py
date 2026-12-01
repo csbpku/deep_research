@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import logging
 import os
+import uuid
 from dataclasses import dataclass
 
 import psycopg
+
+from ai_engine.llm.token_budget import current_budget_user
 
 logger = logging.getLogger("ai_engine.llm.usage_audit")
 
@@ -17,6 +20,9 @@ class LlmUsageAttempt:
     provider: str
     requested_model: str
     request_id: str | None = None
+    # Cost attribution. When omitted, record_llm_usage falls back to the
+    # authenticated requester bound by bind_budget_user for this async context.
+    user_id: str | None = None
     actual_model: str | None = None
     fallback_model: str | None = None
     used_fallback: bool = False
@@ -36,6 +42,23 @@ class LlmUsageAttempt:
     circuit_state: str | None = None
 
 
+def _resolve_user_id(explicit: str | None) -> str | None:
+    """Return a canonical UUID string, or None when the value is not usable.
+
+    The AI engine also serves fixtures and internal jobs whose requester is a
+    placeholder rather than a real ``users`` row. Attribution is a nice-to-have,
+    so an unusable id degrades to NULL instead of failing the audit write.
+    """
+    candidate = explicit if explicit is not None else current_budget_user()
+    if not candidate:
+        return None
+    try:
+        return str(uuid.UUID(str(candidate)))
+    except (AttributeError, TypeError, ValueError):
+        logger.warning("ai-engine.llm.usage_audit_invalid_user_id")
+        return None
+
+
 async def record_llm_usage(attempt: LlmUsageAttempt) -> None:
     """Persist an attempt without turning audit availability into an outage."""
     if os.environ.get("LLM_USAGE_AUDIT_ENABLED", "true").lower() == "false":
@@ -43,19 +66,25 @@ async def record_llm_usage(attempt: LlmUsageAttempt) -> None:
     dsn = os.environ.get("DATABASE_URL")
     if not dsn:
         return
+    user_id = _resolve_user_id(attempt.user_id)
     try:
         async with await psycopg.AsyncConnection.connect(dsn) as connection:
+            # The userId value is resolved through a primary-key lookup so a
+            # requester id that has no users row stores NULL instead of raising
+            # a foreign-key violation that would drop the whole audit record.
             await connection.execute(
                 'INSERT INTO "llm_usage_events" '
-                '("operation", "requestId", "provider", "requestedModel", '
+                '("userId", "operation", "requestId", "provider", "requestedModel", '
                 '"actualModel", "fallbackModel", "usedFallback", "status", '
                 '"errorKind", "errorMessage", "inputTokens", "outputTokens", '
                 '"costCents", "latencyMs", "primaryModel", "fallbackReason", '
                 '"attemptCount", "finalModel", "degraded", "endpoint", '
                 '"circuitState") '
-                'VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, '
-                '%s, %s, %s, %s, %s, %s, %s, %s, %s)',
+                'VALUES ((SELECT "id" FROM "users" WHERE "id" = %s::uuid), '
+                '%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, '
+                '%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)',
                 (
+                    user_id,
                     attempt.operation[:120],
                     attempt.request_id[:128] if attempt.request_id else None,
                     attempt.provider[:32],

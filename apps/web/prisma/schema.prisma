@@ -207,6 +207,7 @@ model User {
   commentStars          CommentStar[]
   aiJobs                AiResearchJob[]
   tokenBudgetEvents     LlmTokenBudgetEvent[]
+  llmUsageEvents        LlmUsageEvent[]
   importJobs            ContentImportJob[]
   confluenceConnection  ConfluenceConnection?
   productEvents         ProductEvent[]
@@ -1392,6 +1393,9 @@ model AiChatMessage {
 
 model LlmUsageEvent {
   id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  // 成本归属：NULL 表示历史行或无法解析的 requester（如 E2E 假 UUID），
+  // Admin 视图按「未归属」单列，不猜测回填。
+  userId         String?  @db.Uuid
   operation      String   @db.VarChar(120)
   requestId      String?  @db.VarChar(128)
   provider       String   @db.VarChar(32)
@@ -1415,9 +1419,12 @@ model LlmUsageEvent {
   circuitState   String?  @db.VarChar(16)
   createdAt      DateTime @default(now()) @db.Timestamptz(3)
 
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
   @@index([createdAt(sort: Desc)])
   @@index([operation, createdAt(sort: Desc)])
   @@index([requestedModel, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
   @@map("llm_usage_events")
 }
 
