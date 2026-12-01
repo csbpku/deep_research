@@ -716,6 +716,7 @@ async def append_message(
                     LlmUsageAttempt(
                         operation="chat.anythingllm",
                         request_id=request_id,
+                        user_id=body.user_id,
                         provider="anythingllm",
                         requested_model=anything_model or "workspace-default",
                         actual_model=anything_model,
@@ -1117,6 +1118,7 @@ async def append_message_stream(
                     LlmUsageAttempt(
                         operation="chat.anythingllm.stream",
                         request_id=request_id,
+                        user_id=body.user_id,
                         provider="anythingllm",
                         requested_model=anything_model or "workspace-default",
                         actual_model=anything_model,

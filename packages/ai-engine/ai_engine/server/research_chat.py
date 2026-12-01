@@ -22,6 +22,7 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from ai_engine.adapters.base import ResearchEngineAdapter, ResearchRequest
 from ai_engine.contracts.errors import HTTP_STATUS, AdapterError
+from ai_engine.llm.token_budget import bind_budget_user
 from ai_engine.prompt import build_chat_prompt
 
 router = APIRouter(prefix="/api/ai-research/chat", tags=["research-chat"])
@@ -194,26 +195,30 @@ async def follow_up(
                 await queue.put(chunk)
 
             try:
-                if hasattr(adapter, "stream_chat"):
-                    await adapter.stream_chat(req, on_delta=q_delta)
-                else:
-                    await adapter.submit(req)
-                    prev_len = 0
-                    deadline = asyncio.get_event_loop().time() + req.timeout_seconds
-                    while True:
-                        if asyncio.get_event_loop().time() >= deadline:
-                            raise _http_error("AI_ENGINE_UNAVAILABLE", "adapter 超时")
-                        status = await adapter.get_status(req.job_id)
-                        text = status.output_text or ""
-                        if len(text) > prev_len:
-                            # Single-call adapters only publish the final body;
-                            # buffer it and emit the cleaned answer after the
-                            # terminal status so <think> markup never streams.
-                            full_chunks.append(text[prev_len:])
-                            prev_len = len(text)
-                        if status.status in {"succeeded", "failed", "partial", "cancelled"}:
-                            break
-                        await asyncio.sleep(0.1)
+                # Bind inside the streaming task: the response is consumed
+                # after the request handler returns, and submit copies this
+                # context into the adapter's own background task.
+                with bind_budget_user(body.user_id):
+                    if hasattr(adapter, "stream_chat"):
+                        await adapter.stream_chat(req, on_delta=q_delta)
+                    else:
+                        await adapter.submit(req)
+                        prev_len = 0
+                        deadline = asyncio.get_event_loop().time() + req.timeout_seconds
+                        while True:
+                            if asyncio.get_event_loop().time() >= deadline:
+                                raise _http_error("AI_ENGINE_UNAVAILABLE", "adapter 超时")
+                            status = await adapter.get_status(req.job_id)
+                            text = status.output_text or ""
+                            if len(text) > prev_len:
+                                # Single-call adapters only publish the final body;
+                                # buffer it and emit the cleaned answer after the
+                                # terminal status so <think> markup never streams.
+                                full_chunks.append(text[prev_len:])
+                                prev_len = len(text)
+                            if status.status in {"succeeded", "failed", "partial", "cancelled"}:
+                                break
+                            await asyncio.sleep(0.1)
             finally:
                 await queue.put(None)
 

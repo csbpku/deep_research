@@ -111,7 +111,7 @@ Playwright 浏览器系统依赖（Chromium 运行库与中日韩字体，约 26
 2. 使用 matrix 并行构建、推送 `web` 和 `ai-engine` 两个默认生产镜像。`render-review` 不进入默认 workflow，需要浏览器审核时再显式构建并推送。
 3. 镜像使用 `<commit-sha>` 标签，同时更新 `latest`。Reader 发布与镜像构建并行，直接复用成功 CI 校验过的 `reader-beta` ZIP，不再次安装依赖或构建。版本门禁比较完整 ZIP 文件树，覆盖共享设计系统及实际依赖输出，忽略 ZIP 时间戳/压缩差异；同版本内容不一致则失败，已存在的资产不会覆盖。
 4. 镜像和 Reader 产物全部就绪后进入串行生产 job。先检查已部署 SHA 的祖先关系，跳过晚完成的旧版本；通过专用 SSH key 把 `infra/deploy-files.txt` 中的文件上传至 `.releases/<sha>/` 暂存目录，保留线上配置。
-5. `infra/deploy-release.sh` 保存运行配置及私密环境快照，再应用候选文件、更新 Reader 元数据、备份数据库、拉取固定 SHA 镜像并启动；Web entrypoint 负责 `prisma migrate deploy` 和幂等 bootstrap。失败时恢复原 Compose/nginx/运维文件、六项发布环境值以及发布前实际运行的镜像对；其他环境配置保持原值。仅在没有现有容器时才回退使用上一 registry SHA。
+5. `infra/deploy-release.sh` 保存运行配置及私密环境快照，再应用候选文件、更新 Reader 元数据、备份数据库并拉取固定 SHA 镜像。脚本先确认 PostgreSQL 健康，再用候选 Web 镜像以 `run --no-deps` 执行 `prisma migrate deploy`；迁移成功后才启动新 Web 与 AI engine，避免后台任务提前使用新列。Web entrypoint 仍幂等复核迁移并执行 bootstrap。失败时恢复原 Compose/nginx/运维文件、六项发布环境值以及发布前实际运行的镜像对；其他环境配置保持原值。仅在没有现有容器时才回退使用上一 registry SHA。
 6. 检查 `/healthz`、`/readyz`、`/ai-healthz` 和公开内部接口的 404 隔离；显式启用的独立 repair worker 也完成更新后，才持久化 `WEB_IMAGE` / `AI_ENGINE_IMAGE` 和成功 marker。回滚后再次检查健康。运行配置快照、数据库 dump、拉取日志均保留，清理由明确的维护操作处理。
 
 发布脚本会并行拉取两个核心服务镜像，再统一启动 Compose；单个镜像仍保留
@@ -185,7 +185,7 @@ docker compose \
   ```cron
   0 0,12 * * * cd /opt/deep-research && docker compose --env-file .env -f infra/docker-compose.yml exec -T -u root postgres /usr/local/bin/pg-backup.sh /backups >> infra/logs/pg-backup.log 2>&1
   ```
-- 发布前快照：`.github/workflows/deploy.yml` 在启动新版本（web 入口会执行 Prisma migrate）之前，若 postgres 容器在运行，会写入 `infra/backups/pre-deploy-<sha>-<时间>.sql.gz`；dump 失败会中止发布并回滚发布配置。工作流不删除旧备份，保留与清理由明确的维护任务处理。
+- 发布前快照：`.github/workflows/deploy.yml` 在候选镜像执行 Prisma migrate 及启动新服务之前，若 postgres 容器在运行，会写入 `infra/backups/pre-deploy-<sha>-<时间>.sql.gz`；dump 失败会中止发布并回滚发布配置。工作流不删除旧备份，保留与清理由明确的维护任务处理。
 - 恢复演练脚本：`infra/pg-restore.sh <file> <target_db> --yes`（恢复到生产默认库 `deep_research` 还需 `--confirm-db deep_research`；先用 `--dry-run` 自检）；恢复后自动校验核心表行数。
 
 完成真实构建与恢复演练前，不把以上项目标为已部署或 live verified。
