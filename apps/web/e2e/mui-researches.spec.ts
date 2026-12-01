@@ -42,6 +42,38 @@ async function fixture(page: Page) {
 test.describe('MUI research library (mock API; no database writes)', () => {
   test.beforeEach(async ({ page }) => { await fixture(page); });
 
+  for (const failure of ['network', 'json'] as const) {
+    test(`bulk export downloads successful articles after a ${failure} failure`, async ({ page }) => {
+      const failed = { ...item, id: '10000000-0000-4000-8000-000000000032', title: '读取失败的研究' };
+      await page.route('**/api/researches?*', route => route.fulfill({
+        json: { items: [item, failed], page: 1, limit: 50, total: 2, totalPages: 1 },
+      }));
+      await page.route(`**/api/researches/${item.id}`, route => route.fulfill({
+        json: { ...item, background: null, conclusion: null, risks: null },
+      }));
+      await page.route(`**/api/researches/${failed.id}`, route => failure === 'network'
+        ? route.abort('failed')
+        : route.fulfill({ status: 200, contentType: 'application/json', body: '{incomplete' }));
+      await page.goto('/researches');
+      await expect(page.getByRole('heading', { name: item.title, exact: true })).toBeVisible();
+      const downloadReady = page.waitForEvent('download');
+      await page.getByRole('button', { name: '批量导出', exact: true }).click();
+      const download = await downloadReady;
+      expect(download.suggestedFilename()).toMatch(/^成果-\d{4}-\d{2}-\d{2}-1篇\.md$/u);
+      const stream = await download.createReadStream();
+      if (!stream) throw new Error('Downloaded Markdown could not be read');
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+      const markdown = Buffer.concat(chunks).toString('utf8');
+      expect(markdown).toContain('> 共 1 篇');
+      expect(markdown).toContain(item.body);
+      expect(markdown).toContain(`「${failed.title}」读取失败（网络异常或响应无效）`);
+      const dialog = page.getByRole('dialog', { name: '导出完成', exact: true });
+      await expect(dialog).toContainText('已导出 1 篇研究');
+      await expect(dialog).toContainText(failed.title);
+    });
+  }
+
   for (const theme of ['light', 'dark'] as const) {
     test(`${theme}: real library layout reflows long tags and retains content`, async ({ page }, testInfo) => {
       const errors: string[] = [];

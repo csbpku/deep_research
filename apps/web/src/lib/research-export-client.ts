@@ -36,12 +36,16 @@ export async function fetchResearchExportDetails(
       const index = cursor;
       cursor += 1;
       const target = targets[index];
-      const response = await fetchImpl(`/api/researches/${target.id}`);
-      if (!response.ok) {
-        notes.push(`「${target.title}」读取失败（HTTP ${response.status}），未包含在本次导出中。`);
-        continue;
+      try {
+        const response = await fetchImpl(`/api/researches/${target.id}`);
+        if (!response.ok) {
+          notes.push(`「${target.title}」读取失败（HTTP ${response.status}），未包含在本次导出中。`);
+          continue;
+        }
+        slots[index] = (await response.json()) as ResearchExportDetail;
+      } catch {
+        notes.push(`「${target.title}」读取失败（网络异常或响应无效），未包含在本次导出中。`);
       }
-      slots[index] = (await response.json()) as ResearchExportDetail;
     }
   };
 

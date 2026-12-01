@@ -9,6 +9,21 @@ function ok(payload: unknown) {
 }
 
 describe('fetchResearchExportDetails', () => {
+  it.each(['network', 'json'])('continues after a single %s failure, including later queued requests', async (failure) => {
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).endsWith('/bad')) {
+        if (failure === 'network') throw new TypeError('Failed to fetch');
+        return new Response('truncated JSON', { status: 200 });
+      }
+      return ok({ title: String(url) });
+    });
+    const targets = [target('bad', '失败文章'), ...Array.from({ length: 7 }, (_, i) => target(`good-${i}`, `文章 ${i}`))];
+    const { details, notes } = await fetchResearchExportDetails(targets, fetchMock as unknown as typeof fetch);
+    expect(details.map((detail) => detail.title)).toEqual(targets.slice(1).map((item) => `/api/researches/${item.id}`));
+    expect(notes).toEqual(['「失败文章」读取失败（网络异常或响应无效），未包含在本次导出中。']);
+    expect(fetchMock).toHaveBeenCalledTimes(targets.length);
+  });
+
   it('keeps the original order even though requests overlap', async () => {
     const fetchMock = vi.fn(async (url: RequestInfo | URL) => ok({ title: String(url) }));
     const { details } = await fetchResearchExportDetails(
