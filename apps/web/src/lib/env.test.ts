@@ -62,6 +62,12 @@ describe('parseWebEnv', () => {
     expect(env.AUTH_BETA_MODE).toBe(true);
   });
 
+  it('defaults to closed registration so a fresh clone is not public', () => {
+    const { AUTH_BETA_MODE: _beta, ...rest } = validBase;
+    const env = parseWebEnv({ ...rest, NODE_ENV: 'development' });
+    expect(env.AUTH_BETA_MODE).toBe(true);
+  });
+
   it('requires SMTP configuration when email verification is enabled', () => {
     expect(() => parseWebEnv({
       ...validBase,

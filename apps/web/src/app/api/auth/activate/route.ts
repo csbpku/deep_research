@@ -87,7 +87,7 @@ export async function POST(request: Request) {
     return error(
       request,
       ERROR_CODES.AUTH_REGISTRATION_DISABLED,
-      '当前为 Beta 测试，仅限管理员白名单中的邮箱注册',
+      '当前为团队内部部署，账号需由管理员预先创建',
     );
   }
 

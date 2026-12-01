@@ -32,6 +32,9 @@
 - 全局语义搜索；语义能力仅用于 AI 调研“已有资料”中的个人知识候选推荐。
 - AI 自动批准或自动发布团队内容。
 - Confluence 导入、双向同步或替代 Confluence 的协作能力。
+- 订阅计费与对外售卖：无支付渠道、套餐、试用额度或转化漏斗。当前拓扑是单 VPS 单实例，服务对象是团队内部成员。
+- 多租户与组织隔离：无 `orgId` / `workspaceId` 一类的租户模型，也没有 SSO。一个部署对应一个团队。
+- 公开自助注册：账号由 Admin 预创建，`AUTH_BETA_MODE` 默认关闭公开入口。
 
 ---
 
@@ -74,7 +77,7 @@ flowchart LR
 
 - Web：Next.js 15、TypeScript、MUI 9.5、Emotion、TanStack Query。Web/Reader 共享 `packages/design-system`；原生内容 DOM 和兼容 CSS 的边界见技术方案。
 - 编辑器：Markdown 文本编辑与预览，沿用安全清洗和发布审核边界。
-- Auth：NextAuth.js JWT + scrypt 邮箱密码登录，Google OAuth 可选；`AUTH_BETA_MODE=0`（默认）允许公开邮箱注册，`=1` 仅允许 Admin 预创建账号及 bootstrap Admin；`AUTH_EMAIL_VERIFICATION=1` 时验证码只用于密码注册，后续登录使用密码；已存在但无密码的账号只有通过验证码才能设置密码，验证关闭时注册接口拒绝。
+- Auth：NextAuth.js JWT + scrypt 邮箱密码登录，Google OAuth 可选；`AUTH_BETA_MODE=1`（默认）仅允许 Admin 预创建账号及 bootstrap Admin，显式设为 `0` 才开放公开邮箱注册；`AUTH_EMAIL_VERIFICATION=1` 时验证码只用于密码注册，后续登录使用密码；已存在但无密码的账号只有通过验证码才能设置密码，验证关闭时注册接口拒绝。
 - ORM/数据库：Prisma + PostgreSQL 16 + `tsvector/GIN`；检索使用内置 `simple` 配置，中文分词升级为可选增强。
 - AI：主引擎 gpt-researcher；FakeAdapter 为测试/CI fallback。共享调用走 `RESEARCH_LLM` / `UTILITY_LLM` / `FALLBACK_LLM` 三层路由（旧四槽位名仅作兼容镜像），附主模型重试、endpoint 熔断冷却与临时故障恢复 worker；`llm_usage_events` 记录用量审计，`llm_token_budget_events` 记录预留与结算。用户滚动周期和平台 UTC 日 token 上限由环境变量配置，默认关闭；长篇多步请求在首个模型调用前按全部分块预留，其他调用按单次预留，详见技术方案。
 - 数据源：Tavily、arxiv、GitHub、Zread（远程优先，本地 CLI 回退）、WeWe RSS 微信公众号；AnythingLLM sidecar 承担可选讨论与个人向量索引，GBrain MCP 为可选知识检索集成。
