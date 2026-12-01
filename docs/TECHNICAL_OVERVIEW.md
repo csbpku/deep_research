@@ -17,7 +17,7 @@ Deep Research 是面向个人和小团队的技术调研平台，负责：
 - 雷达“记录判断”的未提交笔记按 `radarSummaryId` 保留在本地（`dr:radar-judgment-draft:*`），重新打开对话框时恢复并提示“草稿已保留”，只有显式“丢弃草稿”或保存成功才清除；摘录与 AI 摘要不入库。
 - 研究库的搜索与排序在服务端执行（`q` + `sort=newest|updated|title`）。客户端只过滤当前页会让“没有匹配项”在第 21 条之后变成假象，排序也会看起来像全库顺序。
 
-当前不追求高可用多机部署或异地数据库自动切换。生产目标是单 VPS、受控账号、可恢复后台任务和可验证的内容质量；注册策略需在生产设置 `AUTH_BETA_MODE=1` 才会关闭公开注册，代码默认 `0` 并不符合仅白名单开放的目标。
+当前不追求高可用多机部署或异地数据库自动切换。生产目标是单 VPS、受控账号、可恢复后台任务和可验证的内容质量；这是面向团队内部使用的单实例部署，不提供公开注册或订阅计费。`AUTH_BETA_MODE` 默认 `1`，新账号必须由 Admin 预先加入白名单；只有显式设为 `0` 才对外公开注册。
 
 ## 2. 运行拓扑
 
@@ -190,7 +190,7 @@ Token 用量预算由 `LLM_TOKEN_BUDGET_USER_LIMIT`、`LLM_TOKEN_BUDGET_USER_PER
 
 ## 5. 认证与权限
 
-- 默认开放邮箱密码注册/登录；`AUTH_BETA_MODE=1` 时，密码注册和 OAuth 首次开户都只接受 Admin 预先加入白名单的邮箱；
+- `AUTH_BETA_MODE` 默认 `1`：密码注册、OAuth 首次开户和旧激活接口都只接受 Admin 预先加入白名单的邮箱；显式设为 `0` 才会开放公开邮箱密码注册/登录；
 - `AUTH_EMAIL_VERIFICATION=1` 时，密码注册必须先通过 SMTP 邮件中的一次性验证码；已存在但无密码的账号（Admin 预创建或仅 OAuth）只能在验证通过后设置密码，验证关闭时 `/api/auth/register` 直接拒绝，避免任何人凭邮箱地址接管账号；验证码仅以 HMAC 形式持久化，并有过期、重发和尝试次数限制；
 - OAuth 首次登录要求邮箱已验证（Google `email_verified`，GitHub 取已验证邮箱）；`Origin: null` 的写请求被 CSRF 检查拒绝；限流用的客户端 IP 只取 nginx 设置的 `x-real-ip`（设置 `TRUSTED_PROXY_HOPS` 才信任 XFF）；雷达 `refresh` 仅管理员，`migrate`/`transform` 需登录；
 - Google 和 GitHub OAuth 可选，均不限制邮箱域；`AUTH_GOOGLE_ONLY=1` 是兼容旧部署的开关，仅保留 Google；

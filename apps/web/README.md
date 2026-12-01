@@ -48,7 +48,7 @@ pnpm --filter @deep-research/web build
 
 ## 登录
 
-1. 默认模式支持邮箱密码直接注册/登录；设置 `AUTH_BETA_MODE=1` 后，新账号必须先由 Admin 在“成员”页加入邮箱白名单，密码注册与 OAuth 首次开户都会执行同一检查。`ALLOWED_EMAIL_DOMAINS` 仅作为旧激活接口的兼容配置。设置 `AUTH_GOOGLE_ONLY=1` 可关闭密码和 GitHub 登录，仅保留 Google。
+1. 默认是团队内部部署：`AUTH_BETA_MODE` 默认为 `1`，新账号必须先由 Admin 在“成员”页加入邮箱白名单，密码注册与 OAuth 首次开户都会执行同一检查。需要开放公开注册时显式设置 `AUTH_BETA_MODE=0`。`ALLOWED_EMAIL_DOMAINS` 仅作为旧激活接口的兼容配置。设置 `AUTH_GOOGLE_ONLY=1` 可关闭密码和 GitHub 登录，仅保留 Google。
 2. 设置 `AUTH_EMAIL_VERIFICATION=1` 后，密码注册必须先完成 6 位邮箱验证码校验；同时配置 `SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURE`、`SMTP_FROM`，需要认证的 SMTP 再配置 `SMTP_USER` 与 `SMTP_PASSWORD`。验证码 10 分钟有效、60 秒后可重发，最多尝试 5 次。
 3. 密码使用 Node `crypto.scrypt` 哈希保存；最小长度为 12 个字符。
 4. `BOOTSTRAP_ADMIN_EMAIL` 默认是 `shaobo.chen@shopee.com`；该邮箱首次注册或通过 OAuth 登录时会获得 Admin 角色。
