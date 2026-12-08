@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,7 +37,7 @@ if (command === 'curl') {
 }
 `;
 
-function release(failure = '') {
+function release(failure = '', retentionFixture = false) {
   const dir = mkdtempSync(join(tmpdir(), 'ci-deploy-rollback-'));
   const bin = join(dir, 'bin'), live = join(dir, 'infra'), stage = join(dir, '.releases/candidate');
   for (const folder of [bin, live, stage]) mkdirSync(folder, { recursive: true });
@@ -54,6 +55,18 @@ function release(failure = '') {
   for (const name of ['docker', 'curl', 'stat']) { writeFileSync(join(bin, name), mock); chmodSync(join(bin, name), 0o755); }
   for (const name of ['sleep', 'chgrp']) { writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n'); chmodSync(join(bin, name), 0o755); }
   writeFileSync(join(bin, 'timeout'), '#!/bin/sh\nwhile [ "$1" != docker ]; do shift; done\nexec "$@"\n'); chmodSync(join(bin, 'timeout'), 0o755);
+  if (retentionFixture) {
+    const backups = join(live, 'backups'); mkdirSync(backups);
+    for (let i = 0; i < 9; i++) {
+      const file = join(backups, `pre-deploy-${String(i).repeat(40)}-20260101-000000.sql.gz`);
+      writeFileSync(file, gzipSync('SELECT 1;'));
+      // Newest SHA sorts opposite to newest mtime: retention must use time.
+      utimesSync(file, new Date(2026, 0, 10 - i), new Date(2026, 0, 10 - i));
+    }
+    writeFileSync(join(backups, 'pre-deploy-diagnostic.sql.gz.partial'), 'partial');
+    writeFileSync(join(backups, 'pre-deploy-corrupt.sql.gz'), 'corrupt');
+    writeFileSync(join(backups, 'deep_research-daily.sql.gz'), gzipSync('daily'));
+  }
   const log = join(dir, 'commands.jsonl');
   const result = spawnSync('bash', [join(repo, 'infra/deploy-release.sh')], {
     encoding: 'utf8', timeout: 30_000,
@@ -108,3 +121,21 @@ for (const failure of ['config', 'backup', 'pull', 'postgres', 'migration', 'sta
     }
   });
 }
+
+test('healthy release retains seven valid snapshots by time and preserves diagnostic/daily files', () => {
+  const r = release('', true);
+  assert.equal(r.result.status, 0, r.result.stderr + r.result.stdout);
+  const backups = readdirSync(join(r.dir, 'infra/backups'));
+  assert.ok(backups.includes('pre-deploy-diagnostic.sql.gz.partial'));
+  assert.ok(backups.includes('pre-deploy-corrupt.sql.gz'));
+  assert.ok(backups.includes('deep_research-daily.sql.gz'));
+  for (let i = 0; i < 9; i++) {
+    assert.equal(backups.includes(`pre-deploy-${String(i).repeat(40)}-20260101-000000.sql.gz`), i < 6);
+  }
+  assert.ok(backups.some(name => name.startsWith('pre-deploy-' + '2'.repeat(40)) && name.endsWith('.sql.gz')));
+});
+test('failed release never prunes existing snapshots', () => {
+  const r = release('health', true);
+  assert.notEqual(r.result.status, 0);
+  assert.equal(readdirSync(join(r.dir, 'infra/backups')).filter(name => /^pre-deploy-[0-9]{40}-20260101/.test(name)).length, 9);
+});

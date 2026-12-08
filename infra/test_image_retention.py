@@ -28,6 +28,16 @@ class PolicyTest(unittest.TestCase):
         images.append(image("recent", 1, [repo + "ddddddd"]))
         self.assertNotIn("recent", [row[2] for row in module.candidates(images, now)])
 
+    def test_oldest_first_before_twenty_item_batch_cap(self):
+        now = dt.datetime(2026, 12, 8, tzinfo=dt.timezone.utc)
+        repo = "ghcr.io/csbpku/deep-research/web:"
+        images = [{"Id": str(i), "Created": (now - dt.timedelta(days=i + 20)).isoformat(),
+                   "RepoTags": [repo + f"{i:040x}"]} for i in range(30)]
+        rows = module.candidates(images, now)
+        self.assertEqual([row[2] for row in rows[:20]], [str(i) for i in range(29, 9, -1)])
+        self.assertNotIn("0", [row[2] for row in rows])
+        self.assertNotIn("1", [row[2] for row in rows])
+
 
 if __name__ == "__main__":
     unittest.main()

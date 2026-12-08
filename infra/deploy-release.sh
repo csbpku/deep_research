@@ -155,12 +155,13 @@ if "${compose[@]}" ps --status running --services 2>/dev/null | grep -qx postgre
   if ! ( umask 077
          "${compose[@]}" exec -T postgres pg_dump -U postgres -d deep_research \
            --clean --if-exists --no-owner --no-privileges </dev/null \
-           | gzip > "$predeploy_dump" ); then
-    echo "[deploy] retained incomplete dump for diagnosis (do not restore): $predeploy_dump" >&2
+           | gzip > "$predeploy_dump.partial" ); then
+    echo "[deploy] retained incomplete dump for diagnosis (do not restore): $predeploy_dump.partial" >&2
     echo "[deploy] pre-migration pg_dump failed; aborting release" >&2
     rollback 1
   fi
-  # Retention is explicit maintenance; deploy never removes backups.
+  mv "$predeploy_dump.partial" "$predeploy_dump"
+  # Prune only after the complete release is healthy (below).
 else
   echo "[deploy] postgres not running; skipping pre-migration dump"
 fi
@@ -260,4 +261,18 @@ printf '%s\n' "$IMAGE_TAG" > "$marker_tmp"
 mv -f "$marker_tmp" .deployed-image-tag
 echo "[deploy] retained configuration backup: $beta_env_backup"
 trap - ERR
+# Retain seven verified pre-deploy archives, always protecting this release's
+# rollback dump. Failed releases and .partial evidence are never pruned.
+if [ -n "${predeploy_dump:-}" ]; then
+  retained=1
+  while IFS= read -r old_dump; do
+    [ "$old_dump" = "$predeploy_dump" ] && continue
+    gzip -t "$old_dump" 2>/dev/null || continue
+    if [ "$retained" -lt 7 ]; then
+      retained=$((retained + 1))
+    else
+      rm -f -- "$old_dump" || echo "[deploy] backup retention failed: $old_dump" >&2
+    fi
+  done < <(ls -1t infra/backups/pre-deploy-*.sql.gz)
+fi
 echo "[deploy] release $IMAGE_TAG is healthy"

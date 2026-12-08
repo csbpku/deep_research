@@ -12,6 +12,7 @@
 
 services:
   anythingllm:
+    profiles: ["anythingllm"]
     # Provision this private file from AnythingLLM's system settings on the
     # VPS. API/UI updates write inside the container, so refresh this snapshot
     # after changing providers to preserve the selection across recreation.

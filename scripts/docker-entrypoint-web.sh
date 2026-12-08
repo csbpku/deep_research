@@ -19,7 +19,6 @@ fi
 if [ "${BOOTSTRAP_ADMIN_EMAIL:-}" != "off" ] && [ "${BOOTSTRAP_ADMIN_EMAIL:-}" != "disabled" ]; then
   echo "[entrypoint] Bootstrapping initial Admin..."
   cd "$APP_ROOT"
-  node "$PRISMA_BIN" generate --schema "$APP_ROOT/prisma/schema.prisma" >/dev/null 2>&1 || true
   if [ -x "$TSX_BIN" ]; then
     BOOTSTRAP_ADMIN_EMAIL="$BOOTSTRAP_ADMIN_EMAIL" \
       ALLOWED_EMAIL_DOMAINS="${ALLOWED_EMAIL_DOMAINS:-}" \

@@ -63,10 +63,10 @@ ENV READING_EXTENSION_BETA_SHA256=
 ENV ALLOWED_EMAIL_DOMAINS=
 RUN cd apps/web && pnpm build
 
-# Create an isolated production dependency tree for the startup-only Prisma
-# migration/bootstrap commands. The Next standalone bundle has its own traced
-# runtime dependencies and does not need the hoisted workspace tree.
-RUN pnpm deploy --filter '@deep-research/web' --prod /runtime
+# Copy only the locked migration/bootstrap tool dependency closure; Next's
+# traced runtime already contains the generated Prisma client and app deps.
+COPY scripts/package-web-tooling.mjs scripts/package-web-tooling.mjs
+RUN node scripts/package-web-tooling.mjs /repo/apps/web /tooling
 
 # ──────────────────────────── Stage 3: runner ──────────────────────────
 FROM --platform=linux/amd64 node:20-alpine AS runner
@@ -86,9 +86,8 @@ COPY --from=build --chown=nextjs:nodejs /repo/apps/web/.next/standalone ./
 COPY --from=build --chown=nextjs:nodejs /repo/apps/web/.next/static apps/web/.next/static
 COPY --from=build --chown=nextjs:nodejs /repo/apps/web/public apps/web/public
 
-# Keep only production dependencies needed by Prisma and the TypeScript
-# bootstrap scripts. The standalone bundle supplies the Next server runtime.
-COPY --from=build --chown=nextjs:nodejs /runtime/node_modules node_modules
+# Add the narrow Prisma/tsx tool closure, never a second Web dependency tree.
+COPY --from=build --chown=nextjs:nodejs /tooling/node_modules node_modules
 
 # The entrypoint runs migrations and the idempotent admin/radar bootstraps.
 COPY --from=build --chown=nextjs:nodejs /repo/apps/web/prisma apps/web/prisma
@@ -98,7 +97,7 @@ COPY --from=build --chown=nextjs:nodejs /repo/apps/web/scripts/default-radar-sou
 COPY --from=build --chown=nextjs:nodejs /repo/apps/web/src/lib/auth/invitation.ts apps/web/src/lib/auth/invitation.ts
 COPY --chown=nextjs:nodejs scripts/docker-entrypoint-web.sh /entrypoint.sh
 
-WORKDIR /repo/apps/web
+WORKDIR /app/apps/web
 
 USER nextjs
 

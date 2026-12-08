@@ -14,13 +14,13 @@ Zread 卷不属于镜像保留机制：普通阅读默认 browser 模式，但 A
 
 ## 部署基线
 
-- `docker-compose.yml`：PostgreSQL、Web、AI engine、内网 AnythingLLM 与 nginx；另提供可选的 `browser-review` Chromium profile。
+- `docker-compose.yml`：PostgreSQL、Web、AI engine 与 nginx；AnythingLLM 和 Chromium 分别通过 `anythingllm` / `browser-review` profile 启用。
 - `docker-compose.registry.yml`：默认生产覆盖文件，使用 GHCR 中按 commit SHA 固定的 Web / AI engine 镜像，不在 VPS 上重新构建。
 - `docker-compose.registry-render-review.yml`：可选浏览器审核覆盖文件，仅在需要真实页面审核时启用。
-- `nginx.conf`：Web/AI 反代、5 MB 上传、300 秒 AI 超时、JSON access log、健康路径 `/healthz`（liveness）、`/readyz`（DB-aware readiness）和 `/ai-healthz`。
+- `nginx.conf`：Web BFF 反代、5 MB 上传（Reader 图像 10 MB）、流式路由统一 1200 秒超时、JSON access log、健康路径 `/healthz`（liveness）、`/readyz`（DB-aware readiness）和 `/ai-healthz`。
 - `pg-backup.sh`：`pg_dump` + 保留最新 7 个备份文件（不是按天数清理）。POSIX sh（postgres:16-alpine 无 bash），已只读挂载到 postgres 容器 `/usr/local/bin/pg-backup.sh`；失败时删除半成品文件并返回非 0。**仓库内没有自动调度**，需运维自行配置（见下文「备份与恢复契约」的 cron 示例）。
 - `pg-restore.sh`：恢复脚本；恢复会覆盖目标库，默认交互确认，非交互需 `--yes`；目标是生产默认库 `deep_research` 时还需 `--confirm-db deep_research`（交互则手动键入库名）；`--dry-run` 只校验不连库；恢复后做行数校验。
-- `import-tmp-cleanup.sh`：24h 导入临时清理，默认 dry-run，加 `--apply` 才真删。需要 `bash`、`psql` 和 `DATABASE_URL`；无法取得受保护文件列表时直接中止（不再以空列表继续）。web 镜像（node:alpine）自带既无 bash 也无 psql，因此应在带 psql 的宿主机上并能访问 import-tmp 卷的位置运行。
+- `import-tmp-cleanup.sh`：24h 导入临时清理，默认 dry-run，加 `--apply` 才真删。在 AI engine 内通过 POSIX sh 调用已锁定的 Python/psycopg，无需 bash/psql；无法取得受保护文件列表时直接中止。运行 `docker compose --env-file .env -f infra/docker-compose.yml exec -T ai-engine /usr/local/bin/import-tmp-cleanup.sh` 预览，加 `--apply` 才删除。
 - `web.Dockerfile`：Next.js 多阶段构建（deps → build → runner），生产使用 standalone
   server + 隔离的 Prisma/tsx 运行时依赖，内置 HEALTHCHECK。
 - `ai-engine.Dockerfile`：Python 3.11 + uv 多阶段构建，内置 HEALTHCHECK。
@@ -79,7 +79,7 @@ AI engine 镜像偏大的原因有两层：
 
 | 文件 | 用途 | 状态 |
 |---|---|---|
-| `docker-compose.yml` | 核心五服务 + 可选浏览器 profile | 本地构建 / 运行时基线；AnythingLLM 宿主端口只绑定 loopback |
+| `docker-compose.yml` | 核心四服务 + 可选 AnythingLLM/浏览器 profile | 本地构建 / 运行时基线；AnythingLLM 宿主端口只绑定 loopback |
 | `docker-compose.registry.yml` | Web / AI engine GHCR 镜像覆盖 | 默认生产部署使用 |
 | `docker-compose.registry-render-review.yml` | 可选 render-review GHCR 覆盖 | 需要真实浏览器审核时使用 |
 | `docker-compose.certbot.yml` | ACME webroot / Certbot 兼容覆盖 | 首次签证与续期使用 |
@@ -185,7 +185,7 @@ docker compose \
   ```cron
   0 0,12 * * * cd /opt/deep-research && docker compose --env-file .env -f infra/docker-compose.yml exec -T -u root postgres /usr/local/bin/pg-backup.sh /backups >> infra/logs/pg-backup.log 2>&1
   ```
-- 发布前快照：`.github/workflows/deploy.yml` 在候选镜像执行 Prisma migrate 及启动新服务之前，若 postgres 容器在运行，会写入 `infra/backups/pre-deploy-<sha>-<时间>.sql.gz`；dump 失败会中止发布并回滚发布配置。工作流不删除旧备份，保留与清理由明确的维护任务处理。
+- 发布前快照：`.github/workflows/deploy.yml` 在候选镜像执行 Prisma migrate 及启动新服务之前，若 postgres 容器在运行，会写入 `infra/backups/pre-deploy-<sha>-<时间>.sql.gz`；dump 失败会中止发布并回滚发布配置。归档通过临时 `.partial` 名称原子发布；仅在完整发布健康后保留最新 7 个有效发布前快照，始终保护本次回滚快照，失败发布与 `.partial` 诊断文件不自动清理。
 - 恢复演练脚本：`infra/pg-restore.sh <file> <target_db> --yes`（恢复到生产默认库 `deep_research` 还需 `--confirm-db deep_research`；先用 `--dry-run` 自检）；恢复后自动校验核心表行数。
 
 完成真实构建与恢复演练前，不把以上项目标为已部署或 live verified。
@@ -278,3 +278,19 @@ Use the formal immutable `AI_ENGINE_IMAGE` and the VPS `.env` values
 Start with `docker compose --env-file .env -f infra/docker-compose.radar-repair.yml up -d --no-build`.
 This separate project shares existing network/volumes and is not an orphan of the
 main deployment. Preserve its checkpoint, deletion archives and verified backup.
+
+## 小规格主机预算与边缘契约
+
+默认四服务的硬内存上限为 PostgreSQL 512 MiB、Web 384 MiB（V8 old-space 256 MiB）、AI engine 512 MiB、nginx 64 MiB，合计 1,472 MiB。1.8 GiB 主机约余 371 MiB 给操作系统与 Docker；上限不是实际 RSS 或突发负载验收结果。Python 大依赖仍保留，当前阶段不承诺所有真实模型工作负载在 512 MiB 内无 OOM。
+
+PostgreSQL 使用 128 MB shared_buffers、384 MB effective_cache_size、4 MB work_mem、40 个最大连接及 SSD/autovacuum 参数；effective_cache_size 是规划估算，work_mem 按每个执行节点分配。Web Prisma 池固定为 10 个连接、等待 30 秒。独立 repair/browser-review 及 AnythingLLM 不在默认四服务预算内；不要在相同主机上无预算并发开启。
+
+AnythingLLM 功能与数据卷保留。需要它的安装将 `COMPOSE_PROFILES=anythingllm` 写入私有 `.env`（或在每次 Compose 调用传 `--profile anythingllm`），保留原有 `ANYTHINGLLM_*` 配置。启用将额外允许 900 MiB，不能把该组合当成 1,472 MiB 默认拓扑。升级已有安装不会自动删除原有 AnythingLLM 容器或卷。
+
+HTTP/TLS 边缘都启用 gzip、HTTP/1.1 upstream keepalive、50 req/s（burst 100）的 IP 限流与每 IP 100 个并发连接上限。代理覆盖客户端提供的转发 IP；`/api/reading/*` 始终经过 Web BFF，`/ai/*` 仍返回 404。只有 `/_next/static/` 缓存到磁盘（最多 128 MiB，元数据 4 MiB）；带 Cookie/Authorization 的请求旁路共享缓存，Set-Cookie 响应不入缓存，HTML/API 不缓存。`X-Cache-Status` 提供 MISS/HIT/BYPASS 验证。Next 关闭应用层压缩，直接访问内网 Web 端口不会 gzip。
+
+`nginx-stream.conf` 同时供 HTTP/TLS 的 Reader 图像与现有四类 SSE 路由使用：不缓冲、不缓存、不压缩，read timeout 1200s。TLS session cache 为 10 MiB。普通页面 X-Frame-Options 统一 SAMEORIGIN，Reader panel 保留已有 CSP 例外。
+
+Web 镜像只添加 Prisma CLI/tsx 的锁定依赖闭包，复用 standalone 内构建时生成的 Prisma client；启动时仍先迁移再 bootstrap，不再 runtime generate。AI 镜像构建时预编译依赖与项目 `.pyc`，启动时禁止写字节码。备份通过 FIFO 将 pg_dump 直接送入 gzip，分别检查双方退出码；恢复在连接目标库前完整检查 gzip，然后在单事务内流式送入 psql，不生成未压缩 SQL 临时文件。
+
+本阶段回归入口：`node --test scripts/tests/ci-infra-maintenance.test.mjs`（也被既有 `ci-*.test.mjs` 门禁包含）。容器镜像、边缘行为及真实 PostgreSQL 备份恢复仍需独立运行时验证。

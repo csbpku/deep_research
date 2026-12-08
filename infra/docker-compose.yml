@@ -23,7 +23,7 @@
 #   (pg-backup.sh 以只读方式挂入 postgres 容器；postgres:16-alpine 无 bash，脚本为 POSIX sh)
 #
 # 清理：
-#   docker compose exec web bash -c '/usr/local/bin/import-tmp-cleanup.sh --apply'
+#   docker compose exec ai-engine /usr/local/bin/import-tmp-cleanup.sh --apply
 
 name: deep-research
 
@@ -36,6 +36,24 @@ x-json-logging: &json-logging
 services:
   postgres:
     image: postgres:16-alpine
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=384MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - work_mem=4MB
+      - -c
+      - max_connections=40
+      - -c
+      - jit=off
+      - -c
+      - autovacuum_vacuum_scale_factor=0.05
     restart: unless-stopped
     logging: *json-logging
     environment:
@@ -62,7 +80,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 400M
+          memory: 512M
 
   web:
     build:
@@ -71,9 +89,10 @@ services:
     restart: unless-stopped
     logging: *json-logging
     environment:
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@${DATABASE_HOST:-postgres}:5432/deep_research
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@${DATABASE_HOST:-postgres}:5432/deep_research?connection_limit=10&pool_timeout=30
       AI_ENGINE_URL: http://ai-engine:4000
       IMPORT_TEMP_DIR: /data/import-tmp
+      NODE_OPTIONS: "--max-old-space-size=256"
       NODE_ENV: production
       NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?set in .env}
@@ -113,14 +132,13 @@ services:
     volumes:
       - import-tmp:/data/import-tmp       # P0 文件导入隔离
       - ./logs/web:/var/log/web           # 结构化访问日志
-      - ./import-tmp-cleanup.sh:/usr/local/bin/import-tmp-cleanup.sh:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # HEALTHCHECK 已写在 Dockerfile 内
     deploy:
       resources:
         limits:
-          memory: 400M
+          memory: 384M
 
   ai-engine:
     build:
@@ -292,12 +310,19 @@ services:
       - ./logs/ai-engine:/var/log/ai-engine
       - import-tmp:/data/import-tmp
       - zread-work:/data/zread
+      - ./import-tmp-cleanup.sh:/usr/local/bin/import-tmp-cleanup.sh:ro
+      - ./import-tmp-cleanup.py:/usr/local/lib/import-tmp-cleanup.py:ro
     # HEALTHCHECK 已写在 Dockerfile 内
+    deploy:
+      resources:
+        limits:
+          memory: 512M
 
   # AnythingLLM is intentionally internal-only. Configure its model and
   # workspace through the web UI over an SSH tunnel; the AI engine reaches it
   # at http://anythingllm:3001 on the Compose network.
   anythingllm:
+    profiles: ["anythingllm"]
     image: ghcr.io/mintplex-labs/anything-llm@sha256:958e09fd9888feb63f69cc6a28bf53887f05055037a80a896abb92bfde91c426
     restart: unless-stopped
     logging: *json-logging
@@ -348,12 +373,18 @@ services:
       # Local / HTTP-only default. VPS packs and existing production .env files
       # can select nginx-tls.conf without changing this tracked topology.
       - ./${NGINX_CONFIG:-nginx.conf}:/etc/nginx/nginx.conf:ro
+      - ./nginx-stream.conf:/etc/nginx/stream-proxy.conf:ro
       - ./certs:/etc/nginx/certs:ro
       - ./certbot/www:/var/www/certbot:ro
       - ./logs/nginx:/var/log/nginx
     depends_on:
       - web
       - ai-engine
+
+    deploy:
+      resources:
+        limits:
+          memory: 64M
 
   # One-shot ACME client. Run with:
   #   docker compose --profile certbot run --rm certbot certonly ...

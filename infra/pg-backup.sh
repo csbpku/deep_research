@@ -21,8 +21,9 @@ set -eu
 umask 077   # dumps contain user data
 OUT_DIR="${1:-$(dirname "$0")/backups}"
 TS="$(date +%Y%m%d-%H%M%S)"
-SQL_FILE="$OUT_DIR/deep_research-$TS.sql"
-GZ_FILE="$SQL_FILE.gz"
+GZ_FILE="$OUT_DIR/deep_research-$TS.sql.gz"
+PIPE_DIR=""
+DUMP_PID=""
 
 mkdir -p "$OUT_DIR"
 
@@ -30,8 +31,10 @@ mkdir -p "$OUT_DIR"
 # mistaken for a good backup (and never counted in retention).
 cleanup_partial() {
     rc=$?
+    if [ -n "$DUMP_PID" ]; then kill "$DUMP_PID" 2>/dev/null || true; wait "$DUMP_PID" 2>/dev/null || true; fi
+    if [ -n "$PIPE_DIR" ]; then rm -f "$PIPE_DIR/dump"; rmdir "$PIPE_DIR"; fi
     if [ "$rc" -ne 0 ]; then
-        rm -f "$SQL_FILE" "$GZ_FILE" "$GZ_FILE.tmp"
+        rm -f "$GZ_FILE.tmp"
         echo "[pg-backup] FAILED (exit $rc); removed partial output" >&2
     fi
 }
@@ -39,22 +42,23 @@ trap cleanup_partial EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# pg_dump 写到 .sql，再 gzip 压缩到 .sql.gz
-# 拆开两步避免 pipefail 中断（pg_dump 大输出时偶发 SIGPIPE）
+# A FIFO streams directly into gzip without relying on non-POSIX pipefail.
+# Wait for BOTH producers before publishing the atomic final filename.
+PIPE_DIR="$(mktemp -d "$OUT_DIR/.pg-backup.XXXXXX")"
+mkfifo "$PIPE_DIR/dump"
 PGPASSWORD="${POSTGRES_PASSWORD:-postgres}" pg_dump \
     -h "${POSTGRES_HOST:-localhost}" \
     -p "${POSTGRES_PORT:-5432}" \
     -U "${POSTGRES_USER:-postgres}" \
     -d "${POSTGRES_DB:-deep_research}" \
-    --clean --if-exists \
-    --no-owner --no-privileges \
-    > "$SQL_FILE"
-
-# 先压缩到临时名，成功后再 mv，避免半截 .sql.gz 被当作有效备份
-gzip -c "$SQL_FILE" > "$GZ_FILE.tmp"
+    --clean --if-exists --no-owner --no-privileges \
+    > "$PIPE_DIR/dump" &
+DUMP_PID=$!
+gzip -c < "$PIPE_DIR/dump" > "$GZ_FILE.tmp"
+wait "$DUMP_PID"
+DUMP_PID=""
+gzip -t "$GZ_FILE.tmp"
 mv -f "$GZ_FILE.tmp" "$GZ_FILE"
-rm -f "$SQL_FILE"
-# gzip 完成后文件名变成 .sql.gz
 
 # 保留最新 7 个备份（按时间排序删除旧的）
 ls -1t "$OUT_DIR"/deep_research-*.sql.gz 2>/dev/null | tail -n +8 | xargs -r rm -f || true
