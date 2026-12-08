@@ -281,13 +281,13 @@ main deployment. Preserve its checkpoint, deletion archives and verified backup.
 
 ## 小规格主机预算与边缘契约
 
-默认四服务的硬内存上限为 PostgreSQL 512 MiB、Web 384 MiB（V8 old-space 256 MiB）、AI engine 512 MiB、nginx 64 MiB，合计 1,472 MiB。1.8 GiB 主机约余 371 MiB 给操作系统与 Docker；上限不是实际 RSS 或突发负载验收结果。Python 大依赖仍保留，当前阶段不承诺所有真实模型工作负载在 512 MiB 内无 OOM。
+默认四服务的硬内存上限为 PostgreSQL 512 MiB、Web 384 MiB（V8 old-space 256 MiB）、AI engine 640 MiB、nginx 64 MiB，合计 1,600 MiB。1.8 GiB 主机约余 243 MiB 给操作系统与 Docker；上限不是实际 RSS 或突发负载验收结果。现役重依赖导入峰值已达 326 MiB，AI engine 过渡期使用 640 MiB；待 P2-1 剥离 `gpt-researcher` / `litellm` 后收紧至 512 MiB。该预算仍需真实并发模型与解析负载验收。
 
 PostgreSQL 使用 128 MB shared_buffers、384 MB effective_cache_size、4 MB work_mem、40 个最大连接及 SSD/autovacuum 参数；effective_cache_size 是规划估算，work_mem 按每个执行节点分配。Web Prisma 池固定为 10 个连接、等待 30 秒。独立 repair/browser-review 及 AnythingLLM 不在默认四服务预算内；不要在相同主机上无预算并发开启。
 
-AnythingLLM 功能与数据卷保留。需要它的安装将 `COMPOSE_PROFILES=anythingllm` 写入私有 `.env`（或在每次 Compose 调用传 `--profile anythingllm`），保留原有 `ANYTHINGLLM_*` 配置。启用将额外允许 900 MiB，不能把该组合当成 1,472 MiB 默认拓扑。升级已有安装不会自动删除原有 AnythingLLM 容器或卷。
+AnythingLLM 功能与数据卷保留。需要它的安装将 `COMPOSE_PROFILES=anythingllm` 写入私有 `.env`（或在每次 Compose 调用传 `--profile anythingllm`），保留原有 `ANYTHINGLLM_*` 配置。启用将额外允许 900 MiB，不能把该组合当成 1,600 MiB 默认拓扑。升级已有安装不会自动删除原有 AnythingLLM 容器或卷。
 
-HTTP/TLS 边缘都启用 gzip、HTTP/1.1 upstream keepalive、50 req/s（burst 100）的 IP 限流与每 IP 100 个并发连接上限。代理覆盖客户端提供的转发 IP；`/api/reading/*` 始终经过 Web BFF，`/ai/*` 仍返回 404。只有 `/_next/static/` 缓存到磁盘（最多 128 MiB，元数据 4 MiB）；带 Cookie/Authorization 的请求旁路共享缓存，Set-Cookie 响应不入缓存，HTML/API 不缓存。`X-Cache-Status` 提供 MISS/HIT/BYPASS 验证。Next 关闭应用层压缩，直接访问内网 Web 端口不会 gzip。
+HTTP/TLS 边缘都启用 gzip、HTTP/1.1 upstream keepalive、50 req/s（burst 100）的 IP 限流与每 IP 100 个并发连接上限。代理覆盖客户端提供的转发 IP；`/api/reading/*` 始终经过 Web BFF，`/ai/*` 仍返回 404。只有 `/_next/static/` 缓存到磁盘（最多 128 MiB，元数据 4 MiB）；该 location 清空上游 Cookie/Authorization，已登录浏览器同样可命中缓存；仅非 GET/HEAD 旁路，Set-Cookie 响应隐藏且不入缓存，HTML/API 不缓存。`X-Cache-Status` 提供 MISS/HIT/BYPASS 验证。Next 关闭应用层压缩，直接访问内网 Web 端口不会 gzip。
 
 `nginx-stream.conf` 同时供 HTTP/TLS 的 Reader 图像与现有四类 SSE 路由使用：不缓冲、不缓存、不压缩，read timeout 1200s。TLS session cache 为 10 MiB。普通页面 X-Frame-Options 统一 SAMEORIGIN，Reader panel 保留已有 CSP 例外。
 

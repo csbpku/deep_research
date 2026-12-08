@@ -30,7 +30,7 @@ Deep Research 是面向个人和小团队的技术调研平台，负责：
 | `apps/extension` | 独立 Chrome 侧栏、正文/图片处理、会话与收藏 | 加载解压目录 | Chrome 116+ |
 | AnythingLLM | AI 调研助手的可选集成、个人知识语义索引及遗留雷达会话 API | 可选独立服务 | Compose 内网服务；宿主只绑定 loopback |
 
-默认生产 Compose 运行 PostgreSQL、Web、AI engine 和 nginx，四服务内存上限合计 1,472 MiB（512/384/512/64 MiB）。AnythingLLM 通过 `anythingllm` profile 显式启用，功能与数据卷保留，UI/API 只绑定 VPS loopback；Chromium `render-review` 使用 `browser-review` profile。可选服务不属于默认生产资源预算；启用配置与边缘/备份契约见 [infra/README.md](../infra/README.md)。
+默认生产 Compose 运行 PostgreSQL、Web、AI engine 和 nginx，四服务内存上限合计 1,600 MiB（512/384/640/64 MiB）。AI engine 现役重依赖仍保留，过渡期使用 640 MiB，待 P2-1 剥离 `gpt-researcher` / `litellm` 后收紧至 512 MiB。AnythingLLM 通过 `anythingllm` profile 显式启用，功能与数据卷保留，UI/API 只绑定 VPS loopback；Chromium `render-review` 使用 `browser-review` profile。可选服务不属于默认生产资源预算；启用配置与边缘/备份契约见 [infra/README.md](../infra/README.md)。
 个人知识索引使用独立于旧共享讨论 workspace 的 per-user workspace，`ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED` 默认关闭。
 
 ## 3. 核心数据流

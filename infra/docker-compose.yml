@@ -316,7 +316,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512M
+          # Transitional cap: tighten to 512M after P2-1 removes heavy dependencies.
+          memory: 640M
 
   # AnythingLLM is intentionally internal-only. Configure its model and
   # workspace through the web UI over an SSH tunnel; the AI engine reaches it
