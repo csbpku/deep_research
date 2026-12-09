@@ -83,20 +83,27 @@ async def search_reading(question: str, title: str, requester_id: str | None, re
         return {'status': 'skipped', 'sources': []}
     if re.search(r'(?:sk|key|token)[-_][A-Za-z0-9._-]{8,}|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}', query, re.I):
         raise ValueError('Search query contains a sensitive identifier')
+    async def rss() -> list[dict[str, str]]:
+        try:
+            async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
+                response = await client.get('https://www.bing.com/search', params={'q': query, 'format': 'rss'})
+                response.raise_for_status()
+            return relevant_sources(parse_results(response.text), query)
+        except (httpx.HTTPError, ValueError, ET.ParseError):
+            return []
+
+    # Both fixed providers receive the same minimal, privacy-checked query.
+    # Failure of one never discards the other's results.
+    results = await asyncio.gather(query_provider(query), rss(), return_exceptions=True)
     sources: list[dict[str, str]] = []
-    try:
-        sources = await query_provider(query)
-    except Exception:
-        pass
-    if sources:
-        return {'status': 'searched', 'sources': sources}
-    try:
-        async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
-            response = await client.get('https://www.bing.com/search', params={'q': query, 'format': 'rss'})
-            response.raise_for_status()
-        sources = relevant_sources(parse_results(response.text), query)
-    except (httpx.HTTPError, ValueError, ET.ParseError):
-        pass
+    seen: set[str] = set()
+    for result in results:
+        if isinstance(result, BaseException):
+            continue
+        for source in result:
+            if source['url'] not in seen:
+                seen.add(source['url'])
+                sources.append(source)
     if not sources:
         raise ValueError('No relevant search results')
-    return {'status': 'searched', 'sources': sources}
+    return {'status': 'searched', 'sources': sources[:4]}

@@ -16,20 +16,40 @@ class TextChunk:
     section: str
 
 
-def count_text_tokens(text: str) -> int:
-    """Return a conservative, offline token estimate for mixed-language text."""
-    total = 0
-    for match in re.finditer(r"[A-Za-z0-9]+|[ \t\r\n]+|.", text, re.DOTALL):
-        value = match.group()
-        if value.isascii() and value.isalnum():
-            total += (len(value) + 2) // 3
-        elif value.isspace():
-            total += max(1, value.count("\n"))
-        elif value.isascii():
+def count_text_tokens(text: str, *, reading_context: bool = False) -> int:
+    """Linear offline estimate; monetary reservations stay conservative.
+
+    Reading context routing uses 1.3 tokens/CJK character and four ASCII
+    characters/token. This is a routing estimate, never a quota settlement.
+    Non-CJK scripts and symbols retain their conservative allowance.
+    """
+    total = ascii_run = whitespace_run = newlines = cjk = 0
+    for char in text:
+        if char.isascii() and char.isalnum():
+            if whitespace_run:
+                total += max(1, newlines)
+                whitespace_run = newlines = 0
+            ascii_run += 1
+            continue
+        if ascii_run:
+            divisor = 4 if reading_context else 3
+            total += (ascii_run + divisor - 1) // divisor
+            ascii_run = 0
+        if char in " \t\r\n":
+            whitespace_run += 1
+            newlines += int(char == "\n")
+            continue
+        if whitespace_run:
+            total += max(1, newlines)
+            whitespace_run = newlines = 0
+        if reading_context and "\u3400" <= char <= "\u9fff":
+            cjk += 1
+        elif char.isascii() or char.isspace():
             total += 1
         else:
-            total += 3 if unicodedata.category(value[0]).startswith("S") else 2
-    return total
+            total += 3 if unicodedata.category(char).startswith("S") else 2
+    divisor = 4 if reading_context else 3
+    return total + (ascii_run + divisor - 1) // divisor + (max(1, newlines) if whitespace_run else 0) + (cjk * 13 + 9) // 10
 
 
 def split_text_by_token_budget(text: str, max_tokens: int) -> list[TextChunk]:

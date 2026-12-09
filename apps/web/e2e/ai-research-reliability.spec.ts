@@ -159,6 +159,10 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     expect(appendCalls).toBe(1);
     releaseAppend();
     await expect.poll(() => appendCalls).toBe(2);
+    // New mobile messages can collapse the transcript. Reopen it through the
+    // same visible control before inspecting the plan; all ordering and
+    // submission assertions below remain unchanged.
+    await expandThread();
     await chat.getByText(/^我会围绕/u).scrollIntoViewIfNeeded();
     await page.screenshot({ path: `test-results/research-reliability-${viewport.width}.png`, fullPage: true });
     await page.getByRole('button', { name: '开始调研', exact: true }).click();

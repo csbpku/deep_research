@@ -1,3 +1,6 @@
+import { createResultBatcher } from '../result-batcher.js';
+import { platformTranslationProvider, translatePlatformImage } from '../platform-translation.js';
+import { resolvePlatformOrigin, tokenBoundToOrigin } from '../platform-config.js';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as core from '../reader-core.js';
@@ -58,7 +61,7 @@ export function createBackgroundHarness(overrides = {}) {
     contextMenus: { onClicked: event(), update(_id, _patch, callback) { callback?.(); } },
   };
   const globals = {
-    ...core, estimateTranslation, readerStore, activationReason, isBundledDemoUrl, requestDemoContext,
+    ...core, createResultBatcher, platformTranslationProvider, translatePlatformImage, resolvePlatformOrigin, tokenBoundToOrigin, estimateTranslation, readerStore, activationReason, isBundledDemoUrl, requestDemoContext,
     GLOSSARY_MAX_PROMPT_CHARS, buildGlossaryPrompt, parseGlossary, createUsageRecorder,
     chrome, console, AbortController, DOMException, URL, crypto: globalThis.crypto,
     setTimeout, clearTimeout, queueMicrotask,

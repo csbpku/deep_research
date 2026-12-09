@@ -10,7 +10,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from openai.types.chat import ChatCompletionMessageParam
 import structlog
@@ -23,6 +23,7 @@ from ai_engine.llm.config import (
     parse_spec,
     resolve_route,
 )
+from ai_engine.llm.priority import PrioritySlots, interactive_call, is_interactive
 from ai_engine.llm.work_budget import WorkBudgetExceeded, reserve_attempt
 from ai_engine.llm.runtime_policy import LiveModelCallsDisabled, ensure_live_calls_allowed
 from ai_engine.llm.usage_audit import LlmUsageAttempt, record_llm_usage
@@ -45,7 +46,7 @@ _SECRET_RE = re.compile(r"(?:sk|key|token)[-_][A-Za-z0-9._-]{8,}", re.IGNORECASE
 _client_cache: dict[tuple[asyncio.AbstractEventLoop, type[Any], str, str, str], Any] = {}
 _loop_semaphores: dict[
     tuple[asyncio.AbstractEventLoop, int],
-    asyncio.Semaphore,
+    PrioritySlots,
 ] = {}
 _circuit_failures: dict[str, tuple[int, float]] = {}
 _circuit_lock = asyncio.Lock()
@@ -190,20 +191,20 @@ def llm_is_configured(llm_spec: str | None = None, *, tier: LlmTier = "light") -
     )
 
 
-def _llm_semaphore() -> asyncio.Semaphore:
+def _llm_semaphore() -> PrioritySlots:
     loop = asyncio.get_running_loop()
     concurrency = max(1, int(os.environ.get("RADAR_LLM_CONCURRENCY", "8")))
     key = (loop, concurrency)
     semaphore = _loop_semaphores.get(key)
     if semaphore is None:
-        semaphore = asyncio.Semaphore(concurrency)
+        semaphore = PrioritySlots(concurrency)
         _loop_semaphores[key] = semaphore
     return semaphore
 
 
 @asynccontextmanager
 async def _provider_slot(route: LlmRoute) -> AsyncIterator[None]:
-    async with _llm_semaphore():
+    async with _llm_semaphore().slot(interactive_call.get()):
         await require_quota_available(route)
         try:
             yield
@@ -401,7 +402,11 @@ async def _with_token_reservation(
         )
         with reserve_attempt(estimate) as attempt:
             try:
-                result = await original_call()
+                lane_token = interactive_call.set(is_interactive(operation))
+                try:
+                    result = await original_call()
+                finally:
+                    interactive_call.reset(lane_token)
             except BaseException:
                 if consumed_estimate is not None:
                     inp, out = consumed_estimate()
@@ -580,7 +585,8 @@ async def generate_text(
                     break
                 if not retryable:
                     raise
-                await _await_retry_backoff(retry_index)
+                if retry_index < retry_count:
+                    await _await_retry_backoff(retry_index)
                 continue
             await _circuit_success(route.endpoint_key)
             await _record_success(
@@ -618,10 +624,22 @@ async def generate_vision(
     operation: str = "llm.generate_vision",
     request_id: str | None = None,
     budget_user_id: str | None = None,
+    on_delta: Callable[[str], Awaitable[None]] | None = None,
 ) -> TextGenerationResult:
     """Generate text grounded in a browser-supplied image, with normal routing and audit."""
     if image_media_type not in {"image/png", "image/jpeg", "image/webp"}:
         raise ValueError("unsupported image media type")
+    emitted_parts: list[str] = []
+
+    async def emit(value: str) -> None:
+        if value and on_delta is not None:
+            emitted_parts.append(value)
+            await on_delta(value)
+
+    def consumed_estimate() -> tuple[int, int]:
+        return (count_text_tokens(user_prompt) + count_text_tokens(system_prompt or "") + 1536,
+                count_text_tokens("".join(emitted_parts))) if emitted_parts else (0, 0)
+
     primary_spec = _llm_spec("light", llm_spec)
     fallback_spec = _fallback_spec(primary_spec)
     routes = [primary_spec] + ([fallback_spec] if fallback_spec else [])
@@ -651,7 +669,12 @@ async def generate_vision(
                     system_prompt=system_prompt,
                     max_tokens=max_tokens + 1536,
                     budget_user_id=budget_user_id,
-                    call=lambda: _generate_vision_once(
+                    consumed_estimate=consumed_estimate,
+                    call=lambda: _stream_text_once(
+                        llm_spec=route_spec, user_prompt=user_prompt, system_prompt=system_prompt,
+                        tier="light", max_tokens=max_tokens, timeout=timeout, disable_thinking=True,
+                        emit=emit, image_media_type=image_media_type, image_base64=image_base64,
+                    ) if on_delta is not None else _generate_vision_once(
                         llm_spec=route_spec,
                         user_prompt=user_prompt,
                         system_prompt=system_prompt,
@@ -662,6 +685,8 @@ async def generate_vision(
                     ),
                 )
             except ProviderQuotaExhausted as error:
+                if emitted_parts:
+                    raise
                 last_error = error
                 break
             except Exception as error:
@@ -687,10 +712,13 @@ async def generate_vision(
                     circuit_state=circuit_state,
                 )
                 if hard_quota:
+                    if emitted_parts:
+                        raise
                     break
-                if not retryable:
+                if emitted_parts or not retryable:
                     raise
-                await _await_retry_backoff(retry_index)
+                if retry_index < retry_count:
+                    await _await_retry_backoff(retry_index)
                 continue
             await _circuit_success(route.endpoint_key)
             await _record_success(
@@ -944,7 +972,8 @@ async def stream_text(
                     break
                 if emitted or not retryable:
                     raise
-                await _await_retry_backoff(retry_index)
+                if retry_index < retry_count:
+                    await _await_retry_backoff(retry_index)
                 continue
             await _circuit_success(route.endpoint_key)
             await _record_success(
@@ -1018,6 +1047,8 @@ def _openai_generation_options(
     provider: str, model: str, max_tokens: int, *,
     tier: LlmTier = "light", disable_thinking: bool = False,
 ) -> dict[str, Any]:
+    if disable_thinking and provider == "openai" and model.casefold() in {"gpt-5.1", "gpt-5.2", "gpt-5.4"}:
+        return {"max_completion_tokens": max_tokens, "reasoning_effort": "none"}
     effort = minimax_reasoning_effort(model, tier=tier, disable_thinking=disable_thinking)
     if effort:
         return {"max_completion_tokens": max_tokens, "reasoning_effort": effort}
@@ -1146,6 +1177,8 @@ async def _stream_text_once(
     timeout: float,
     disable_thinking: bool,
     emit: Callable[[str], Awaitable[None]],
+    image_media_type: str | None = None,
+    image_base64: str | None = None,
 ) -> TextGenerationResult:
     """Run one provider stream and emit only user-facing text deltas."""
     purpose: LlmPurpose = "research" if tier == "heavy" else "utility"
@@ -1181,7 +1214,10 @@ async def _stream_text_once(
         kwargs: dict[str, Any] = {
             "model": model,
             "max_tokens": max_tokens,
-            "messages": [{"role": "user", "content": user_prompt}],
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": user_prompt},
+                {"type": "image", "source": {"type": "base64", "media_type": image_media_type, "data": image_base64}},
+            ] if image_base64 else user_prompt}],
             "timeout": timeout,
         }
         if system_prompt:
@@ -1216,7 +1252,10 @@ async def _stream_text_once(
         messages: list[ChatCompletionMessageParam] = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
-        messages.append({"role": "user", "content": user_prompt})
+        messages.append(cast(Any, {"role": "user", "content": [
+            {"type": "text", "text": user_prompt},
+            {"type": "image_url", "image_url": {"url": f"data:{image_media_type};base64,{image_base64}", "detail": "high"}},
+        ] if image_base64 else user_prompt}))
         async with _provider_slot(route):
             # Ask every OpenAI-protocol endpoint for a final usage chunk so the
             # budget settles real tokens; callers fall back to the reservation

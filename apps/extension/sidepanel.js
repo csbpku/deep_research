@@ -1,3 +1,4 @@
+import { platformTranslationProvider, translatePlatformImage } from './platform-translation.js';
 import { SEARCH_ORIGINS } from './web-search.js';
 import { renderMaterialConversation, renderMaterialEvidence, renderMaterialRecords, renderMaterialOptions, renderMaterialFollowups, renderMaterialFailures } from './components/material-runtime.tsx';
 import { t, getUiLanguage, setUiLanguage } from './i18n.js';
@@ -2520,7 +2521,7 @@ async function syncInsight(insight = lastSavedInsight) {
   updateReadingModeUi();
   try {
     const request = {
-      method: 'POST',
+      method: insight.platformResearchId && insight.platformOrigin === origin ? 'PUT' : 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${readerToken}` },
       body: JSON.stringify({
         idempotencyKey: insight.id,
@@ -2559,6 +2560,28 @@ async function syncInsight(insight = lastSavedInsight) {
     if (error instanceof Error && /令牌|连接|AUTH_NOT_AUTHENTICATED/u.test(error.message)) setPlatformConnected(false, t("平台令牌已失效，请重新连接"));
     setNotice(error instanceof Error ? error.message : t("研究库同步失败"));
   }
+}
+
+let progressSyncTimer;
+async function saveReadingProgress(progress) {
+  const context = documentContext || pageContext;
+  if (!context?.url) return;
+  const version = context.contentHash || null;
+  await readerStore.saveProgress(context.url, version, progress);
+  if (!platformModeReady()) return;
+  window.clearTimeout(progressSyncTimer);
+  const origin = platformUrl;
+  const generation = sessionGeneration;
+  progressSyncTimer = window.setTimeout(async () => {
+    if (generation !== sessionGeneration || origin !== platformUrl || !platformModeReady()) return;
+    const token = await readPlatformToken(origin);
+    if (!token || generation !== sessionGeneration) return;
+    await fetch(`${origin}/api/reading/session`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ clientId: await readerStore.getClientId(), document: { url: context.url, title: context.title || '当前网页', version },
+        progress: { scrollY: progress.scrollY, scrollHeight: progress.scrollHeight } }),
+    }).catch(() => undefined);
+  }, 1500);
 }
 
 async function syncCurrentSession({ quiet = false } = {}) {
@@ -2631,131 +2654,18 @@ async function syncCurrentSession({ quiet = false } = {}) {
 
 
 async function requestPlatformTranslations(context, blocks, options = {}) {
-  context = { ...context, targetLanguage: context.targetLanguage || currentTranslationLanguage() };
-  const readerToken = await readPlatformToken();
-  if (!readerToken) throw new Error(t("平台连接已失效，请重新连接"));
-  const tasks = splitTranslationBlocks(blocks);
-  const output = [];
-  const completedBySource = new Map();
-  const completedSourceIds = new Set();
-  const batches = translationBatches(tasks);
-  let nextBatch = 0;
-  let batchError = null;
-  async function processBatch(batchIndex) {
-    const batch = batches[batchIndex];
-    const offset = batchIndex * 24;
-    const requestIds = new Map(batch.map((block, index) => [block.id, `translation-${offset + index}`]));
-    const response = await fetch(`${platformUrl}/api/reading/translate`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${readerToken}` },
-      body: JSON.stringify({
-        url: context.url,
-        title: String(context.title || t("当前网页")).slice(0, 300),
-        language: (context.targetLanguage || currentTranslationLanguage()),
-        context: translationContext(context, batch),
-        blocks: batch.map(({ id, text }) => ({ id: requestIds.get(id), text })),
-      }),
-      signal: options.signal,
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      if (response.status === 401 || response.status === 403) setPlatformConnected(false, t("平台连接已失效，请重新连接"));
-      throw new Error(payload.message || t("平台 AI 翻译暂时不可用"));
-    }
-    const byId = new Map((Array.isArray(payload.translations) ? payload.translations : []).map((item) => [item.id, item]));
-    for (const block of batch) {
-      const result = byId.get(requestIds.get(block.id));
-      const translated = result?.text ? { ...block, text: result.text, sourceText: block.text } : {
-        ...block,
-        text: '',
-        sourceText: block.text,
-        error: result?.error || t("平台没有返回该段翻译"),
-      };
-      output.push(translated);
-      const sourceId = String(block.sourceBlockId || block.id);
-      if (!completedBySource.has(sourceId)) completedBySource.set(sourceId, []);
-      const parts = completedBySource.get(sourceId);
-      parts.push(translated);
-      if (parts.length === Number(block.partCount || 1)) {
-        const sourceBlock = blocks.find((item) => String(item.id) === sourceId);
-        const [combined] = combineTranslationParts(sourceBlock ? [sourceBlock] : [], parts);
-        if (combined) {
-          completedSourceIds.add(sourceId);
-          await options.onResult?.(combined);
-        }
-      }
-      options.onProgress?.(completedSourceIds.size, blocks.length, sourceId);
-    }
-  }
-  async function batchWorker() {
-    while (!batchError && nextBatch < batches.length) {
-      const batchIndex = nextBatch++;
-      if (options.signal?.aborted) {
-        batchError = new DOMException(t("翻译已取消"), 'AbortError');
-        return;
-      }
-      try {
-        await processBatch(batchIndex);
-      } catch (error) {
-        batchError ||= error;
-      }
-    }
-  }
-  // Smaller context-aware batches paint early. Six in-flight requests match the
-  // engine's LLM semaphore; measured wall time on a 287-block article dropped
-  // ~45% versus three requests, with no loss of translated blocks.
-  await Promise.all(Array.from({ length: Math.min(6, batches.length) }, () => batchWorker()));
-  if (batchError) throw batchError;
-  return blocks.map((block) => {
-    const parts = output.filter((item) => String(item.sourceBlockId || item.id) === String(block.id));
-    const [combined] = combineTranslationParts([block], parts);
-    return combined || { ...block, text: '', sourceText: block.text, error: t("正文片段翻译不完整，请重试") };
-  });
+  const token = await readPlatformToken();
+  if (!token) throw new Error(t('平台连接已失效，请重新连接'));
+  const provider = await platformTranslationProvider(platformUrl, token, context.targetLanguage || currentTranslationLanguage(), options.signal);
+  return translateBlocks(provider, makeDocument(context), blocks, { ...options, glossaryPrompt: currentGlossaryPrompt() });
 }
 
 async function requestPlatformImageTranslation(context, image, options = {}) {
-  context = { ...context, targetLanguage: context.targetLanguage || currentTranslationLanguage() };
-  const readerToken = await readPlatformToken();
-  if (!readerToken) throw new Error(t("平台连接已失效，请重新连接"));
-  const imageProvider = {
-    baseUrl: `${platformUrl}/api/reading`,
-    model: 'platform-reading-vision',
-    language: (context.targetLanguage || currentTranslationLanguage()),
-    visionReady: true,
-  };
-  return translateImage(imageProvider, makeDocument(context), image, {
-    signal: options.signal,
-    fetchImageBytes: true,
-    requireImageBytes: true,
-    requestVision: async ({ imageDataUrl, userText, signal }) => {
-      const response = await fetch(`${platformUrl}/api/reading/translate-image`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${readerToken}`,
-        },
-        body: JSON.stringify({
-          imageDataUrl,
-          alt: String(image.alt || '').slice(0, 500),
-          title: String(context.title || t("技术文章配图")).slice(0, 300),
-          language: (context.targetLanguage || currentTranslationLanguage()),
-          retry: userText.includes('上一轮没有返回可定位的文字区域'),
-        }),
-        signal,
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        if (response.status === 401 || response.status === 403) setPlatformConnected(false, t("平台连接已失效，请重新连接"));
-        throw new Error(payload.message || t("平台视觉模型暂时不可用"));
-      }
-      return payload;
-    },
-    requestText: async ({ userPrompt, signal }) => {
-      const [translated] = await requestPlatformTranslations(context, [{ id: `svg-${image.id}`, text: userPrompt }], { signal });
-      if (!translated?.text) throw new Error(translated?.error || t("SVG 图中文字翻译失败"));
-      return { choices: [{ message: { content: translated.text } }] };
-    },
-  });
+  const token = await readPlatformToken();
+  if (!token) throw new Error(t('平台连接已失效，请重新连接'));
+  const targetLanguage = context.targetLanguage || currentTranslationLanguage();
+  const provider = await platformTranslationProvider(platformUrl, token, targetLanguage, options.signal);
+  return translatePlatformImage(provider, makeDocument(context), image, options);
 }
 
 async function restoreCloudSession() {
@@ -3283,14 +3193,14 @@ async function processDocument(context, runId = activeTranslationRun) {
   // panel is a disposable view: closing it must not abort an in-flight job.
   // If the worker cannot accept the task, retain the local fallback below so
   // a browser with an unusual extension runtime still remains usable.
-  if (!usePlatform && job?.id && Number.isInteger(activeTabId)) {
+  if (job?.id && Number.isInteger(activeTabId)) {
     let accepted;
     try {
       accepted = await chrome.runtime.sendMessage({
         type: 'deep-research:translation-start',
         jobId: job.id,
         tabId: activeTabId,
-        context,
+        context: { ...context, executionMode: usePlatform ? 'platform' : 'local' },
         reapply: job.status === 'completed',
         glossaryPrompt: currentGlossaryPrompt(),
         translationModel: String(translationModel || '').trim(),
@@ -4357,7 +4267,7 @@ chrome.runtime.onMessage.addListener((message) => {
     }
   }
   if (message.type === 'deep-research:reading-progress' && message.progress?.url === pageContext?.url) {
-    pageContext = { ...pageContext, ...message.progress }; saveLocalSession();
+    pageContext = { ...pageContext, ...message.progress }; void saveReadingProgress(message.progress);
   }
   if (message.type === 'deep-research:full-document' && message.context) {
     if (Number.isInteger(message.tabId)) activeTabId = message.tabId;

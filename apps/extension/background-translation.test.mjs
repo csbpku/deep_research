@@ -229,3 +229,15 @@ test('worker does not record usage when the job fails before translating', async
   await waitFor(async () => (await readerStore.getJob('usage-fail'))?.status === 'failed', 5000);
   assert.equal(worker.chrome.storage.local.values.readerUsage, undefined);
 });
+
+
+test('a fast text translation model cannot override the tested vision model', async () => {
+  const models = [];
+  const worker = createBackgroundHarness({ translateImage: async selected => {
+    models.push(selected.model); return { id: 'vision', regions: [], noText: true };
+  } });
+  const input = { ...context(), blocks: [], images: [{ id: 'vision', src: 'https://example.test/image.png', width: 320, height: 180 }] };
+  await worker.dispatch({ type: 'deep-research:translation-start', jobId: 'vision-route', tabId: 1, context: input, translationModel: 'text-only-fast' });
+  await waitFor(async () => (await readerStore.getJob('vision-route'))?.status === 'completed');
+  assert.deepEqual(models, [provider.model]);
+});

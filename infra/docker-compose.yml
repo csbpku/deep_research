@@ -163,6 +163,7 @@ services:
       # compatibility with older gpt-researcher integrations.
       RESEARCH_LLM: ${RESEARCH_LLM:-}
       UTILITY_LLM: ${UTILITY_LLM:-}
+      TRANSLATION_LLM: ${TRANSLATION_LLM:-}
       FALLBACK_LLM: ${FALLBACK_LLM:-}
       LLM_FALLBACK_LLM: ${LLM_FALLBACK_LLM:-}
       SMART_LLM: ${SMART_LLM:-anthropic:deepseek-v4-pro}

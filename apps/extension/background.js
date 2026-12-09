@@ -1,9 +1,11 @@
+import { createResultBatcher } from './result-batcher.js';
+import { platformTranslationProvider, translatePlatformImage } from './platform-translation.js';
 import { t, initializeLocale } from './i18n.js';
 import './answer-worker.js';
 import { applyTextTranslations, boundTaskContext, loadProvider, makeDocument, mergeProcessedIds, mergeTranslationFailures, providerReady, translateBlocks, translateImage } from './reader-core.js';
 import { readerStore } from './reader-store.js';
 import { activationReason } from './activation.js';
-import { DEFAULT_WEB_APP_URL, resolvePlatformOrigin } from './platform-config.js';
+import { DEFAULT_WEB_APP_URL, resolvePlatformOrigin, tokenBoundToOrigin } from './platform-config.js';
 import { getTrustedReaderPlatformOrigin, validateRadarSourceUrl } from './reader-platform-bridge-utils.js';
 import { resumePendingInstall } from './reader-install-resume.js';
 import { createUsageRecorder } from './usage-persistence.js';
@@ -103,9 +105,27 @@ function sendWorkerEvent(payload) {
   return chrome.runtime.sendMessage(payload).catch(() => {});
 }
 
+const jobWrites = new WeakMap();
+function persistJob(job, terminal = false) {
+  let state = jobWrites.get(job);
+  if (!state) { state = { timer: null, tail: Promise.resolve() }; jobWrites.set(job, state); }
+  if (terminal) clearTimeout(state.timer);
+  else if (state.timer) return state.tail;
+  const write = () => {
+    state.timer = null;
+    const snapshot = { ...job };
+    state.tail = state.tail.catch(() => undefined).then(() => readerStore.saveJob(snapshot));
+    return state.tail;
+  };
+  if (terminal) return write();
+  state.timer = setTimeout(() => { void write(); }, 100);
+  return state.tail;
+}
+
 function patchJob(job, patch) {
+  const statusChanged = patch.status && patch.status !== job.status;
   Object.assign(job, patch, { updatedAt: new Date().toISOString() });
-  void readerStore.saveJob(job);
+  void persistJob(job, Boolean(statusChanged));
   return job;
 }
 
@@ -119,7 +139,7 @@ function patchJob(job, patch) {
  */
 async function commitJob(job, patch) {
   Object.assign(job, patch, { updatedAt: new Date().toISOString() });
-  await readerStore.saveJob(job);
+  await persistJob(job, true);
   return job;
 }
 
@@ -211,15 +231,30 @@ async function executeTranslationJob({ jobId, tabId, context, reapply = false, g
   // a recoverable queued task and will be reported explicitly on startup.
   job.inputReady = true;
   await readerStore.saveJob(job);
-  const emit = (type, extra = {}) => void sendWorkerEvent({ type, jobId, tabId, ...extra });
+  let lastProgress = 0;
+  const emit = (type, extra = {}) => {
+    if (type === 'deep-research:translation-progress') {
+      if (Date.now() - lastProgress < 100) return;
+      lastProgress = Date.now();
+    }
+    void sendWorkerEvent({ type, jobId, tabId, ...extra });
+  };
   try {
-    const provider = await loadProvider();
+    let provider;
+    if (boundedContext.executionMode === 'platform') {
+      const origin = await webAppUrl();
+      const stored = await chrome.storage.local.get(['readerToken', 'readerTokenOrigin', 'readerPlatformUrl']);
+      if (!stored.readerToken || !tokenBoundToOrigin(stored.readerTokenOrigin || stored.readerPlatformUrl, origin)) throw new Error('平台连接已失效，请重新连接');
+      provider = await platformTranslationProvider(origin, stored.readerToken, boundedContext.targetLanguage || 'zh-CN', controller.signal);
+    } else provider = await loadProvider();
     if (!providerReady(provider)) throw new Error('本地模型配置已失效，请重新打开设置测试连接');
     const readingProvider = {
       ...provider,
-      ...(translationConfig.translationModel ? { model: translationConfig.translationModel } : {}),
+      ...(!provider.platform && translationConfig.translationModel ? { model: translationConfig.translationModel } : {}),
       language: boundedContext.targetLanguage || provider.language || 'zh-CN',
     };
+    // A dedicated fast text model must not replace the tested vision route.
+    const visionProvider = { ...provider, language: readingProvider.language };
     const document = makeDocument(boundedContext);
     const blocks = Array.isArray(boundedContext.blocks) ? boundedContext.blocks : [];
     const images = Array.isArray(boundedContext.images) ? boundedContext.images : [];
@@ -248,15 +283,32 @@ async function executeTranslationJob({ jobId, tabId, context, reapply = false, g
       patchJob(job, { appliedTextIds: [...appliedTextIds] });
       return results;
     };
+    const appliedValues = new Map();
+    const resultBatcher = createResultBatcher(async items => {
+      if (controller.signal.aborted) return [];
+      const changed = items.filter(item => appliedValues.get(item.id) !== item.text);
+      if (!changed.length) return [];
+      const results = await applyTranslations(changed);
+      for (const result of results) if (result.text) appliedValues.set(result.id, result.text);
+      return results;
+    });
     let translations = await translateBlocks(readingProvider, document, translatableBlocks, {
       signal: controller.signal,
       glossaryPrompt: translationConfig.glossaryPrompt,
+      flushResults: () => resultBatcher.flush(),
+      onInvalidate: async ids => {
+        // A queued provisional paint must settle before its removal, otherwise
+        // the batch timer could resurrect a row after stream failure.
+        await resultBatcher.flush();
+        ids.forEach(id => { appliedValues.delete(id); appliedTextIds.delete(id); });
+        await sendToTab(tabId, { type: 'deep-research:remove-translations', documentUrl: boundedContext.url, ids });
+      },
       // The content script can paint a paragraph as soon as its model call
       // completes. The final aggregate below remains as a recovery pass for
       // a page that changed while the job was running.
       onResult: (item) => {
         if (!item?.text) return;
-        return applyTranslations([item]);
+        return resultBatcher.add(item);
       },
       onProgress: (done) => {
         patchJob(job, {
@@ -274,7 +326,8 @@ async function executeTranslationJob({ jobId, tabId, context, reapply = false, g
       ...translations.filter((item) => item.text || item.error).map((item) => item.id),
       ...blocks.filter((block) => block.kind === 'code').map((block) => block.id),
     ]);
-    const usableTranslations = translations.filter((item) => item.text);
+    await resultBatcher.flush();
+    const usableTranslations = translations.filter((item) => item.text && appliedValues.get(item.id) !== item.text);
     const renderedById = new Map((await applyTranslations(usableTranslations)).map((item) => [item.id, item]));
     translations = translations.map((item) => renderedById.get(item.id) || item);
 
@@ -282,7 +335,9 @@ async function executeTranslationJob({ jobId, tabId, context, reapply = false, g
     for (const image of images) {
       if (controller.signal.aborted) throw new DOMException('翻译已取消', 'AbortError');
       try {
-        const translated = await translateImage(readingProvider, document, image, { signal: controller.signal, fetchImageBytes: true });
+        const translated = await (visionProvider.platform
+          ? translatePlatformImage(visionProvider, document, image, { signal: controller.signal })
+          : translateImage(visionProvider, document, image, { signal: controller.signal, fetchImageBytes: true }));
         if (controller.signal.aborted) throw new DOMException('翻译已取消', 'AbortError');
         imageTranslations.push(translated);
         if (translated.regions?.length || translated.fallbackText || translated.fallbackRegions?.length) {
@@ -717,6 +772,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === 'deep-research:translation-start') {
+    if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(''))) {
+      sendResponse?.({ ok: false, error: 'untrusted-translation-sender' }); return false;
+    }
     const jobId = typeof message.jobId === 'string' ? message.jobId : '';
     const tabId = Number.isInteger(message.tabId) ? message.tabId : sender.tab?.id;
     if (!jobId || !message.context?.url || !Number.isInteger(tabId)) {

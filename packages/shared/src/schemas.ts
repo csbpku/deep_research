@@ -444,6 +444,11 @@ export const ReadingSessionSyncInputSchema = z.object({
 }).strict();
 export type ReadingSessionSyncInput = z.infer<typeof ReadingSessionSyncInputSchema>;
 
+export const ReadingSessionProgressInputSchema = ReadingSessionSyncInputSchema.pick({ clientId: true, document: true }).extend({
+  progress: ReadingSessionStateSchema.pick({ scrollY: true, scrollHeight: true }),
+}).strict();
+
+
 export const ReadingSessionSchema = ReadingSessionSyncInputSchema.extend({
   updatedAt: z.string().datetime(),
 }).strict();

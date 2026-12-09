@@ -69,7 +69,7 @@ try {
   await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
   await panel.evaluate(async baseUrl => {
-    const db = await new Promise((resolve, reject) => { const open = indexedDB.open('deep-research-reader', 4); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error); });
+    const db = await new Promise((resolve, reject) => { const open = indexedDB.open('deep-research-reader'); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error); });
     await new Promise((resolve, reject) => {
       const tx = db.transaction('settings', 'readwrite');
       tx.objectStore('settings').put({ id: 'provider', value: { providerKind: 'custom', baseUrl, model: 'grok-4.7', apiKey: 'mock-only', visionReady: true } });
@@ -84,12 +84,12 @@ try {
   await panel.locator('#composer-model').click();
   await panel.locator('#composer-reasoning-mode').selectOption('high');
   await panel.waitForFunction(async () => {
-    const db = await new Promise(resolve => { const open = indexedDB.open('deep-research-reader', 4); open.onsuccess = () => resolve(open.result); });
+    const db = await new Promise(resolve => { const open = indexedDB.open('deep-research-reader'); open.onsuccess = () => resolve(open.result); });
     const mode = await new Promise(resolve => { const read = db.transaction('settings').objectStore('settings').get('answerReasoningMode'); read.onsuccess = () => resolve(read.result?.value); });
     db.close(); return mode === 'high';
   });
   const savedEffort = await panel.evaluate(async () => {
-    const db = await new Promise(resolve => { const open = indexedDB.open('deep-research-reader', 4); open.onsuccess = () => resolve(open.result); });
+    const db = await new Promise(resolve => { const open = indexedDB.open('deep-research-reader'); open.onsuccess = () => resolve(open.result); });
     const result = await new Promise(resolve => { const read = db.transaction('settings').objectStore('settings').get('answerReasoningMode'); read.onsuccess = () => resolve(read.result?.value); });
     db.close(); return result;
   });

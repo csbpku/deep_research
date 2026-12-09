@@ -22,7 +22,7 @@ if (!executablePath) throw new Error('找不到 Chrome for Testing，请设置 C
 async function seedProvider(page) {
   await page.evaluate(async () => {
     const database = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('deep-research-reader', 4);
+      const request = indexedDB.open('deep-research-reader');
       request.onupgradeneeded = () => {
         const db = request.result;
         ['sessions', 'insights', 'annotations', 'settings', 'cache', 'jobs', 'taskInputs']

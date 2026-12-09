@@ -38,12 +38,13 @@ test('loopback model discovery omits empty authentication; cloud still requires 
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test('translation context includes section outline and adjacent paragraphs', async () => {
+test('translation prefix is immutable across batches and carries a compact outline', async () => {
   const { translationContext } = await import('./reader-core.js');
   const blocks = [{ id: 'a', kind: 'heading', text: 'Queues' }, { id: 'b', text: 'The queue holds work.' }, { id: 'c', text: 'It has a bounded capacity.' }, { id: 'd', text: 'This constraint protects memory.' }];
   const context = JSON.parse(translationContext({ title: 'Scheduling', blocks }, [blocks[2]]));
-  assert.match(context.before, /queue holds work/);
-  assert.match(context.after, /protects memory/);
+  assert.equal(context.before, undefined);
+  assert.equal(context.after, undefined);
+  assert.equal(translationContext({ title: 'Scheduling', blocks }, [blocks[0]]), JSON.stringify(context));
   assert.match(context.outline, /Queues/);
   assert.ok(JSON.stringify(context).length <= 3500);
 });
@@ -387,7 +388,8 @@ test('code blocks are preserved and never sent to the translation model', async 
     calls += 1;
     const body = JSON.parse(options.body);
     assert.match(body.messages[0].content, /避免逐词直译/u);
-    assert.match(body.messages[1].content, /文章标题（仅作术语语境/u);
+    assert.match(body.messages[0].content, /"title":/u);
+    assert.doesNotMatch(body.messages[1].content, /文章标题（仅作术语语境/u);
     assert.match(body.messages[1].content, /prose/u);
     return new Response(JSON.stringify({ choices: [{ message: { content: '译文' } }] }), { status: 200 });
   };
@@ -807,9 +809,8 @@ test('high-confidence no-text images are completed without being marked for retr
     assert.equal(result.noText, true);
     assert.equal(result.regions.length, 0);
     assert.equal(result.fallbackText, '');
-    // A no-text answer is confirmed once so a screenshot is not silently
-    // classified as a decorative photo on the first vision pass.
-    assert.equal(calls, 2);
+    // A >=0.9 explicit no-text result is terminal; low confidence still retries.
+    assert.equal(calls, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -1787,7 +1788,7 @@ test('a long page paints its leading batch while later batches are still pending
   globalThis.fetch = async (_url, options) => {
     const content = JSON.parse(options.body).messages.at(-1).content;
     const batch = JSON.parse(content.split('<<<TRANSLATION_BATCH>>>\n')[1]).blocks;
-    assert.match(content, /Architecture context/);
+    assert.match(JSON.parse(options.body).messages[0].content, /Architecture context/);
     batches.push(batch);
     if (!batch[0].text.startsWith('Paragraph 0:')) await gate;
     return Response.json({ choices: [{ message: { content: JSON.stringify({ translations: batch.map(item => ({ id: item.id, text: `译文：${item.text}` })) }) } }] });

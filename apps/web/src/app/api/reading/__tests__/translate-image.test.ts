@@ -1,16 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireReadingUser: vi.fn(),
   fetchAiEngine: vi.fn(),
+  fetch: vi.fn(),
 }));
 
-vi.mock('../../../../lib/api-handler', () => ({
-  apiHandler: (handler: unknown) => handler,
-  parseBody: async (req: Request, schema: { parse: (value: unknown) => unknown }) => schema.parse(await req.json()),
-}));
 vi.mock('../../../../lib/reading-auth', () => ({ requireReadingUser: mocks.requireReadingUser }));
-vi.mock('../../../../lib/ai-bff/fetch-ai-engine', () => ({ fetchAiEngine: mocks.fetchAiEngine }));
+vi.mock('../../../../lib/ai-bff/fetch-ai-engine', () => ({ fetchAiEngine: mocks.fetchAiEngine, aiEngineServiceAuthHeaders: () => ({ 'x-internal-token': 'test-only' }) }));
 vi.mock('../../../../lib/env', () => ({ getWebEnv: () => ({ AI_ENGINE_URL: 'http://ai.test' }) }));
 
 import { POST } from '../translate-image/route';
@@ -28,12 +25,16 @@ function request(body: unknown): Request {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubGlobal('fetch', mocks.fetch);
+  mocks.fetch.mockImplementation(async () => Response.json({ choices: [{ message: { content: '{"regions":[]}' }, finish_reason: 'stop' }] }));
   mocks.requireReadingUser.mockResolvedValue({ id: userId });
   mocks.fetchAiEngine.mockResolvedValue({
     ok: true,
     body: { suggestion: '{"regions":[]}', finishReason: 'stop', metrics: { model: 'vision-test' } },
   });
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('POST /api/reading/translate-image', () => {
   it('passes only authenticated browser-supplied image bytes to the engine', async () => {
@@ -46,16 +47,15 @@ describe('POST /api/reading/translate-image', () => {
     }) as never);
 
     expect(response.status).toBe(200);
-    expect(mocks.fetchAiEngine).toHaveBeenCalledWith(expect.objectContaining({
-      url: 'http://ai.test/api/ai/reading/translate-image',
-      body: expect.objectContaining({
-        requester_id: userId,
-        image_media_type: 'image/png',
-        image_base64: 'iVBORw0KGgo=',
-        image_alt: 'A system diagram',
-        retry: true,
-      }),
-    }));
+    const [url, options] = mocks.fetch.mock.calls[0];
+    expect(url).toBe('http://ai.test/api/ai/reading/translate-image/proxy');
+    expect(options.duplex).toBe('half');
+    expect(options.body).toBeInstanceOf(ReadableStream);
+    expect(options.headers).toMatchObject({ 'x-reading-user-id': userId, 'x-internal-token': 'test-only' });
+    const wire = await new Response(options.body).json();
+    expect(wire).toMatchObject({ imageDataUrl, title: 'Architecture', alt: 'A system diagram', retry: true });
+    expect(wire).not.toHaveProperty('requester_id');
+    expect(mocks.fetchAiEngine).not.toHaveBeenCalled();
     expect(await response.json()).toMatchObject({
       choices: [{ message: { content: '{"regions":[]}' }, finish_reason: 'stop' }],
     });

@@ -671,8 +671,9 @@ async def test_generate_text_falls_back_after_provider_502(
     assert getattr(audit_events[-1], "used_fallback") is True
 
 
+@pytest.mark.parametrize("capacity,operation,expected_peak", [(2, "radar.score", 1), (6, "reading.translate", 6)])
 async def test_generate_text_limits_global_concurrency(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, capacity: int, operation: str, expected_peak: int,
 ) -> None:
     active = 0
     max_active = 0
@@ -699,17 +700,18 @@ async def test_generate_text_limits_global_concurrency(
     monkeypatch.setattr("openai.AsyncOpenAI", Client)
     monkeypatch.setenv("OPENAI_API_KEY", "limit-key")
     monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:8318/v1")
-    monkeypatch.setenv("RADAR_LLM_CONCURRENCY", "2")
+    monkeypatch.setenv("RADAR_LLM_CONCURRENCY", str(capacity))
 
     await asyncio.gather(*(
         generate_text(
             llm_spec="openai:limited-model",
             user_prompt=f"request-{index}",
+            operation=operation,
         )
-        for index in range(6)
+        for index in range(18)
     ))
 
-    assert max_active == 2
+    assert max_active == expected_peak  # Background reserves a UI slot; Reader shares the global cap.
 
 
 async def test_endpoint_circuit_opens_after_configured_failures(

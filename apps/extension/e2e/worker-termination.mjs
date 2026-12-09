@@ -1,12 +1,16 @@
 import { createServer } from 'node:http';
-import { readFile, readFile as readTextFile, unlink } from 'node:fs/promises';
+import { cp, mkdtemp, writeFile, readFile, readFile as readTextFile, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { chromium } from '../../web/node_modules/@playwright/test/index.mjs';
 import { tempDir, tempPath } from './temp-paths.mjs';
 import { configureProvider as configureProviderFields, translateWholeArticle } from './panel-actions.mjs';
 
-const extensionPath = new URL('../.output/chrome-mv3', import.meta.url).pathname;
+const extensionPath = await mkdtemp(tempPath('reader-worker-extension-'));
+await cp(new URL('../.output/chrome-mv3', import.meta.url).pathname, extensionPath, { recursive: true });
+const manifest = JSON.parse(await readFile(`${extensionPath}/manifest.json`, 'utf8'));
+manifest.host_permissions = [...new Set([...(manifest.host_permissions || []), 'http://127.0.0.1/*'])];
+await writeFile(`${extensionPath}/manifest.json`, JSON.stringify(manifest));
 const fixturePath = new URL('./fixture.html', import.meta.url);
 const fixturePort = 8768;
 const providerPort = 8802;
@@ -79,7 +83,7 @@ async function readLocalState(page) {
     // Keep this reader-side inspection in lockstep with the extension's
     // IndexedDB migration. Version 4 adds the local annotations store while
     // preserving the jobs/taskInputs stores used by this recovery assertion.
-    const request = indexedDB.open('deep-research-reader', 4);
+    const request = indexedDB.open('deep-research-reader');
     request.onerror = () => reject(request.error || new Error('无法打开阅读数据库'));
     request.onsuccess = () => {
       const database = request.result;

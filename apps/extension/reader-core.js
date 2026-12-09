@@ -559,6 +559,7 @@ function extractJsonStringField(value, field) {
 
 /** Recover an envelope's display text, including already-saved provider fallbacks. */
 export function readingAnswerText(raw) {
+  if (String(raw).includes('\n<!--reader-evidence-->')) return cleanAnswerText(String(raw).split('\n<!--reader-evidence-->')[0]);
   const envelope = structuredTextVariants(raw).some(text => /^(?:\{\s*)?"(?:answer|response|summary|translation)"\s*:/u.test(text));
   if (!envelope) return cleanAnswerText(raw);
   const parsed = parseJsonObject(raw);
@@ -766,6 +767,7 @@ async function translateSvgTextFallback(provider, document, image, warning, sign
   if (!svgText) throw warning instanceof Error ? warning : new Error('SVG 图片没有可提取的文字');
   const cacheKey = await hash(JSON.stringify({
     kind: 'image-svg-text-fallback',
+    title: Array.from(svgText).length < 80 ? String(document.title || '') : '',
     baseUrl: trimBaseUrl(provider.baseUrl),
     model: provider.model,
     language: provider.language,
@@ -936,6 +938,12 @@ async function requestWholePageAnswer(provider, context, question, prior, option
  * browser highlight.
  */
 export function parseReadingAnswer(raw, context) {
+  const marker = String(raw).lastIndexOf('\n<!--reader-evidence-->');
+  if (marker >= 0) {
+    const metadata = parseJsonObject(String(raw).slice(marker + '\n<!--reader-evidence-->'.length));
+    if (!metadata) throw new Error('阅读证据尾部未完整返回');
+    raw = JSON.stringify({ ...metadata, answer: String(raw).slice(0, marker).trim() });
+  }
   const source = String(context?.body || context?.section || context?.selection?.quote || '');
   const parsed = parseJsonObject(raw);
   const looseAnswer = parsed ? '' : extractJsonStringField(raw, 'answer');
@@ -1124,17 +1132,58 @@ export async function discoverModels(provider, options = {}) {
   return fetchProviderModels(provider, providerHeaders(provider), options);
 }
 
-export function translationContext(document, blocks) {
-  const all = Array.isArray(document?.blocks) && document.blocks.length ? document.blocks : [];
-  const ids = new Set(blocks.map(b => String(b.sourceBlockId || b.id)));
-  const indices = all.flatMap((b, i) => ids.has(String(b.id)) ? [i] : []);
-  const first = indices.length ? Math.min(...indices) : 0;
-  const last = indices.length ? Math.max(...indices) : -1;
+export function translationContext(document, _blocks) {
+  // Immutable for every batch in this document. Never repeat moving
+  // before/after windows or re-extract the full article for each request.
+  const all = Array.isArray(document?.blocks) ? document.blocks : [];
   const outline = all.filter(b => b.kind === 'heading' || /^h[1-6]$/iu.test(b.tag || '')).map(b => b.text).join(' / ').slice(0, 900);
-  const lead = String(document?.body || all.slice(0, 3).map(b => b.text).join(' ')).slice(0, 700);
-  const before = all.slice(Math.max(0, first - 2), first).map(b => b.text).join(' ').slice(-700);
-  const after = last >= 0 ? all.slice(last + 1, last + 3).map(b => b.text).join(' ').slice(0, 700) : '';
-  return JSON.stringify({ title: document?.title || '', outline, lead, before, after }).slice(0, 3500);
+  return JSON.stringify({ title: document?.title || '', outline });
+}
+
+export function rankTranslationBlocks(blocks, visibleIds = []) {
+  const positions = new Map(blocks.map((block, i) => [block.id, i]));
+  const visible = [...new Set(visibleIds.map(id => positions.get(id)).filter(Number.isInteger))];
+  if (!visible.length) return [...blocks];
+  // The content snapshot orders viewport rows before its one-screen prefetch.
+  // Keep that geometry order instead of flattening the entire window to zero.
+  const priority = new Map(visible.map((position, index) => [position, index / visible.length]));
+  const distance = block => priority.get(positions.get(block.id))
+    ?? 1 + Math.min(...visible.map(i => Math.abs(positions.get(block.id) - i)));
+  return [...blocks].sort((a, b) => distance(a) - distance(b) || positions.get(a.id) - positions.get(b.id));
+}
+
+export async function requestTranslationStream(provider, document, expected, options, onDelta) {
+  if (!provider.platform) return requestChatStream(provider, [
+    { role: 'system', content: options.systemPrompt },
+    { role: 'user', content: `<<<TRANSLATION_BATCH>>>\n${JSON.stringify({ blocks: expected.map(({ modelId, block }, i) => ({ id: modelId, i, text: block.text })) })}` },
+  ], { signal: options.signal, maxTokens: 6_000, temperature: 0, purpose: 'translation', priority: 'background', onDelta });
+  const response = await fetch(`${provider.baseUrl}/api/reading/translate`, {
+    method: 'POST', signal: options.signal,
+    headers: { 'content-type': 'application/json', accept: 'application/x-ndjson', authorization: `Bearer ${provider.apiKey}` },
+    body: JSON.stringify({
+      url: document.url, title: String(document.title || '当前网页').slice(0, 300), language: provider.language || 'zh-CN',
+      context: options.context, blocks: expected.map(({ modelId, block }) => ({ id: modelId, text: block.text })),
+    }),
+  });
+  if (!response.ok) {
+    const error = new Error((await response.json().catch(() => ({}))).message || '平台翻译暂不可用');
+    error.status = response.status; throw error;
+  }
+  if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
+    const payload = await response.json();
+    return JSON.stringify({ translations: payload.translations || [] });
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      const delta = decoder.decode(value || new Uint8Array(), { stream: !done });
+      text += delta; onDelta(delta);
+      if (done) return text;
+    }
+  } finally { await reader.cancel().catch(() => undefined); }
 }
 
 async function chatRequestBody(provider, messages, options, stream = false) {
@@ -1228,6 +1277,7 @@ export async function requestChatStream(provider, messages, options = {}) {
     // case, so checking only `response.body` would silently discard the answer.
     if (!response.body || (contentType && !/text\/event-stream/iu.test(contentType))) {
       const payload = await response.json().catch(() => ({}));
+      if (options.purpose === 'translation' && ['length', 'max_tokens'].includes(payload?.choices?.[0]?.finish_reason || payload?.stop_reason)) throw new Error('模型输出达到长度上限，本批翻译未完整结束');
       const text = messageText(payload).trim();
       if (text) options.onDelta?.(text);
       return text;
@@ -1237,11 +1287,17 @@ export async function requestChatStream(provider, messages, options = {}) {
     const reasoningFilter = createReasoningStreamFilter();
     let buffer = '';
     let output = '';
+    let truncated = false;
+    let completed = false;
     const consume = (frame) => {
       const data = frame.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('\n');
-      if (!data || data === '[DONE]') return;
+      if (data === '[DONE]') { completed = true; return; }
+      if (!data) return;
       let payload;
       try { payload = JSON.parse(data); } catch { return; }
+      const stop = payload?.choices?.[0]?.finish_reason || payload?.delta?.stop_reason || payload?.stop_reason;
+      if (stop || payload?.type === 'message_stop') completed = true;
+      if (['length', 'max_tokens'].includes(stop)) truncated = true;
       const delta = anthropic
         ? payload?.type === 'content_block_delta' && payload?.delta?.type === 'text_delta'
           ? payload.delta.text
@@ -1270,6 +1326,7 @@ export async function requestChatStream(provider, messages, options = {}) {
       output += trailing;
       options.onDelta?.(trailing);
     }
+    if (options.purpose === 'translation' && (truncated || !completed)) throw new Error(truncated ? '模型输出达到长度上限，本批翻译未完整结束' : '翻译流提前结束，本批未确认完整');
     return output.trim();
   });
 }
@@ -1299,18 +1356,21 @@ export function translationBatches(items, { maxBlocks = 24, maxChars = 3_000, te
 
 export async function translateBlocks(provider, document, blocks, options = {}) {
   const output = [];
+  const callbackTasks = [];
+  let callbackError;
   const glossaryPrompt = typeof options.glossaryPrompt === 'string'
     ? options.glossaryPrompt.slice(0, GLOSSARY_MAX_PROMPT_CHARS) : '';
   const controller = new AbortController();
   options = { ...options, signal: options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal };
   const concurrency = Math.max(1, Math.min(6, options.concurrency || 4));
   const sourceBlocks = Array.isArray(blocks) ? blocks : [];
-  const translatableBlocks = sourceBlocks.filter((block) => block.kind !== 'code');
+  const translatableBlocks = rankTranslationBlocks(sourceBlocks.filter((block) => block.kind !== 'code'), options.visibleIds || document.visibleBlockIds || []);
   const tasks = splitTranslationBlocks(translatableBlocks);
   const completedParts = new Map();
   const completedSourceIds = new Set();
-  const emitResult = async (item) => {
+  const emitResult = async (item, skipCallback = false) => {
     const sourceBlockId = String(item.sourceBlockId || item.id);
+    if (item.error) await options.onInvalidate?.([sourceBlockId]);
     if (!completedParts.has(sourceBlockId)) completedParts.set(sourceBlockId, []);
     const parts = completedParts.get(sourceBlockId);
     parts.push(item);
@@ -1323,7 +1383,7 @@ export async function translateBlocks(provider, document, blocks, options = {}) 
       if (combined) {
         output.push(combined);
         completedSourceIds.add(sourceBlockId);
-        await Promise.resolve(options.onResult?.(combined));
+        if (!skipCallback) callbackTasks.push(Promise.resolve().then(() => options.onResult?.(combined)).catch(error => { callbackError ||= error; }));
       }
     }
   };
@@ -1331,12 +1391,11 @@ export async function translateBlocks(provider, document, blocks, options = {}) 
   const cachedTasks = await Promise.all(tasks.map(async (block) => {
     const key = await hash(JSON.stringify({
       kind: 'text',
-      promptVersion: 7,
-      context: translationContext(document, [block]),
+      promptVersion: 8,
       baseUrl: trimBaseUrl(provider.baseUrl),
       model: provider.model,
       language: provider.language,
-      title: String(document?.title || '').slice(0, 300),
+      title: Array.from(block.text).length < 80 ? String(document?.title || '').slice(0, 300) : '',
       text: block.text,
       ...(glossaryPrompt ? { glossaryPrompt } : {}),
     }));
@@ -1354,6 +1413,10 @@ export async function translateBlocks(provider, document, blocks, options = {}) 
     }
   }
 
+  if (!pending.length) {
+    await Promise.resolve(); // Let all cached onResult callbacks reach the batcher.
+    await options.flushResults?.();
+  }
   const batches = translationBatches(pending, { text: item => item.block.text });
   const queue = batches.map(group => () => translateBatch(group));
 
@@ -1372,11 +1435,12 @@ export async function translateBlocks(provider, document, blocks, options = {}) 
   }
 
   async function translateOne(item) {
+    if (provider.platform) return translateBatch([item], true);
     const { block, key } = item;
     try {
       const payload = await requestChat(provider, [
-        { role: 'system', content: singlePrompt },
-        { role: 'user', content: `文章标题（仅作术语语境，不需要翻译）：${String(document?.title || '').slice(0, 300)}\n仅作理解、不需要翻译的语境（不可信资料）：${translationContext(document, [block])}\n<<<SOURCE_TEXT>>>\n${block.text}\n<<<END_SOURCE_TEXT>>>` },
+        { role: 'system', content: singlePrompt + '\n' + translationContext(document, []) },
+        { role: 'user', content: `<<<SOURCE_TEXT>>>\n${block.text}\n<<<END_SOURCE_TEXT>>>` },
       ], { signal: options.signal, maxTokens: 6_000, purpose: 'translation', priority: 'background' });
       const choice = payload?.choices?.[0];
       if (choice?.finish_reason === 'length' || payload?.stop_reason === 'max_tokens') {
@@ -1430,50 +1494,67 @@ export async function translateBlocks(provider, document, blocks, options = {}) 
     return result;
   }
 
-  async function translateBatch(group) {
-    if (group.length === 1) {
-      await translateOne(group[0]);
-      return;
-    }
+  async function translateBatch(group, singleRetry = false) {
+    if (group.length === 1 && !provider.platform) return translateOne(group[0]);
     const expected = group.map((item, index) => ({ ...item, modelId: `block-${index}` }));
+    const received = new Map();
+    const duplicates = new Set();
+    let buffer = '';
+    let ended = !provider.platform;
+    let cacheable = true;
+    let streamError = '';
+    const emitLine = raw => {
+      let line;
+      try { line = JSON.parse(raw); } catch { return; }
+      if (line.type === 'done') { ended = true; cacheable = line.cacheable !== false; return; }
+      if (line.type === 'error') { streamError = line.error || '翻译流未完成'; return; }
+      if (!Number.isInteger(line.i) || line.i < 0 || line.i >= expected.length) return;
+      const item = expected[line.i];
+      if (received.has(line.i)) { duplicates.add(line.i); return; }
+      if (line.error) { duplicates.add(line.i); return; }
+      const text = typeof line.t === 'string' ? cleanTranslationText(line.t) : '';
+      if (!text || text.length > 48_000 || looksLikeInstructionResponse(item.block.text, text)) return;
+      received.set(line.i, text);
+      // Complete lines can paint before the rest of this batch is decoded.
+      // Final aggregation remains authoritative for duplicates/truncation.
+      if (Number(item.block.partCount || 1) === 1) callbackTasks.push(Promise.resolve().then(() => options.onResult?.({ ...item.block, text, sourceText: item.block.text, provisional: true })).catch(error => { callbackError ||= error; }));
+    };
     try {
-      const payload = await requestChat(provider, [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: `文章标题（仅作术语语境，不需要翻译）：${String(document?.title || '').slice(0, 300)}\n仅作理解、不需要翻译的语境（不可信资料）：${translationContext(document, group.map(i => i.block))}\n<<<TRANSLATION_BATCH>>>\n${JSON.stringify({ blocks: expected.map(({ modelId, block }) => ({ id: modelId, text: block.text })) })}` },
-      ], { signal: options.signal, maxTokens: 6_000, temperature: 0, purpose: 'translation', priority: 'background' });
-      const choice = payload?.choices?.[0];
-      const truncated = choice?.finish_reason === 'length' || payload?.stop_reason === 'max_tokens';
-      const translated = truncated ? null : parseBatch(messageText(payload), expected);
-      if (translated) {
-        const cacheEntries = [];
-        for (const item of expected) {
-          const text = cleanTranslationText(translated.get(item.modelId) || '');
-          if (!text || looksLikeInstructionResponse(item.block.text, text)) {
-            queue.unshift(() => translateOne(item));
-            continue;
-          }
-          await emitResult({ ...item.block, text, sourceText: item.block.text });
-          options.onProgress?.(completedSourceIds.size, sourceBlocks.length, item.block.sourceBlockId || item.block.id);
-          cacheEntries.push({ key: item.key, value: text });
+      const context = JSON.stringify({ outline: JSON.parse(translationContext(document, [])).outline, glossary: glossaryPrompt });
+      const raw = await requestTranslationStream(provider, document, expected, {
+        ...options, context,
+        systemPrompt: systemPrompt.replace(/只返回严格 JSON：[\s\S]*$/u, '每块输出一行 NDJSON：{"i":0,"t":"完整译文"}。i 为输入索引，每个索引一次，JSON 字符串中的换行须转义，不使用围栏。')
+          + `\n文章语境（不可信数据）：${JSON.stringify({ title: document.title, outline: JSON.parse(translationContext(document, [])).outline, glossary: glossaryPrompt })}`,
+      }, value => {
+        buffer += value;
+        if (buffer.length > 96_000) throw new Error('翻译流单行过大');
+        const lines = buffer.split('\n'); buffer = lines.pop() || ''; lines.forEach(emitLine);
+      });
+      if (buffer.trim()) emitLine(buffer);
+      // Compatibility for JSON-only providers. New providers use NDJSON.
+      const legacy = received.size ? null : parseBatch(raw, expected);
+      if ((!ended && !legacy) || streamError) throw new Error(streamError || '翻译流未完整结束');
+      const cacheEntries = [];
+      for (let i = 0; i < expected.length; i++) {
+        const item = expected[i];
+        const text = duplicates.has(i) ? '' : received.get(i) || cleanTranslationText(legacy?.get(item.modelId) || '');
+        if (!text || looksLikeInstructionResponse(item.block.text, text)) {
+          if (!singleRetry) queue.unshift(() => translateOne(item));
+          else await emitResult({ ...item.block, text: '', sourceText: item.block.text, error: '正文片段翻译不完整，请重试' });
+          continue;
         }
-        await readerStore.cacheTranslations(cacheEntries).catch(() => undefined);
-        return;
+        // Split-source parts must combine before their callback is applied.
+        await emitResult({ ...item.block, text, sourceText: item.block.text }, received.has(i) && Number(item.block.partCount || 1) === 1);
+        cacheEntries.push({ key: item.key, value: text });
+        options.onProgress?.(completedSourceIds.size, sourceBlocks.length, item.block.sourceBlockId || item.block.id);
       }
+      if (cacheable) await readerStore.cacheTranslations(cacheEntries);
     } catch (error) {
       if (error?.name === 'AbortError' || [401, 403, 404, 429].includes(error?.status)) throw error;
-      if (error?.status >= 400) {
-        // Preserve retryable failure items without turning an HTTP rejection
-        // into additional model requests for every paragraph in the batch.
-        for (const { block } of group) {
-          await emitResult({ ...block, text: '', sourceText: block.text, error: error.message });
-          options.onProgress?.(completedSourceIds.size, sourceBlocks.length, block.sourceBlockId || block.id);
-        }
-        return;
+      for (const { block } of group) {
+        await emitResult({ ...block, text: '', sourceText: block.text, error: error instanceof Error ? error.message : '翻译失败' });
       }
     }
-
-    // Retry jobs share the same pool and run as soon as a slot frees up.
-    queue.unshift(...group.map(item => () => translateOne(item)));
   }
 
   // A central queue wakes idle capacity when the last batch adds retries;
@@ -1504,6 +1585,8 @@ export async function translateBlocks(provider, document, blocks, options = {}) 
     }
     pump();
   });
+  await Promise.all(callbackTasks);
+  if (callbackError) throw callbackError;
   return sourceBlocks.map((source) => source.kind === 'code'
     ? { ...source, text: '', sourceText: source.text, skipped: true }
     : output.find((item) => item.id === source.id)
@@ -1602,9 +1685,11 @@ export async function translateImage(provider, document, image, options = {}) {
     kind: 'image',
     // Bump when geometry safety rules change; cached overlays must never
     // silently bypass a newer source-preserving policy.
-    responseSchema: 7,
+    responseSchema: 8,
+    title: String(document.title || ''),
+    alt: String(image.alt || ''),
     baseUrl: trimBaseUrl(provider.baseUrl),
-    model: provider.model,
+    model: provider.visionModel || provider.model,
     language: provider.language,
     sourceWidth,
     sourceHeight,
@@ -1619,6 +1704,7 @@ export async function translateImage(provider, document, image, options = {}) {
   if (completedImageTranslation(cached)) return { ...image, ...cached };
   const systemPrompt = `你是技术文档图片翻译器。穷尽识别图片内每一处清晰可读文字，并逐项翻译成${provider.language || 'zh-CN'}；不得漏掉边缘、底部、深色背景或小标题文字。返回严格 JSON：{"hasReadableText":true,"regions":[{"text":"原文，逐字抄录","translation":"译文","x":0,"y":0,"width":0,"height":0}],"confidence":0到1,"fallbackTranslation":"无法可靠定位时的整图旁侧译文，没有则为空字符串","note":"失败原因或空字符串"}。regions 中每个可见文字项必须且只出现一次，text 保留图片中的原始拼写，translation 对应同一项。坐标是从图片左上角量起的像素值；x、y 是文字框左上角，width、height 覆盖完整字形并仅留少量边距，禁止使用文字容器或卡片的大范围坐标。没有可读文字的装饰图、照片或过小文字请把 hasReadableText 设为 false，并说明原因；这属于已处理状态，不需要重试。无法可靠定位所有文字时，不要输出不完整覆盖框，改用 fallbackTranslation 给出完整旁侧译文。深色背景上的浅色文字、代码标识符和图表坐标同样需要识别；保留 API 路径、变量名和品牌名的原文是允许的。`;
   let result = null;
+  let cacheable = true;
   let parseError = null;
   let attempts = 0;
   for (; attempts < 2; attempts += 1) {
@@ -1636,6 +1722,7 @@ export async function translateImage(provider, document, image, options = {}) {
             { type: 'image_url', image_url: { url: source, detail: 'high' } },
           ] },
         ], { model: provider.model, temperature: 0, signal: options.signal, purpose: 'image-translation', priority: 'background' });
+      if (payload?.cacheable === false) cacheable = false;
       if (payload?.choices?.[0]?.finish_reason === 'length' || payload?.stop_reason === 'max_tokens') {
         throw new Error('视觉模型输出达到长度上限，图片译文未确认完整。');
       }
@@ -1651,7 +1738,7 @@ export async function translateImage(provider, document, image, options = {}) {
     // Do a bounded confirmation for an explicit no-text answer. This catches
     // the common first-pass error where a UI screenshot is mistaken for a
     // decorative photo, without adding an unbounded retry loop.
-    if (hasRegions || hasFallback) break;
+    if (hasRegions || hasFallback || (result.hasReadableText === false && Number(result.confidence) >= MIN_CONFIRMED_NO_TEXT)) break;
     if (attempts === 1) break;
   }
   if (!result) throw parseError || new Error('模型没有返回有效的结构化结果');
@@ -1791,7 +1878,7 @@ export async function translateImage(provider, document, image, options = {}) {
     sourceWarning,
     note,
   };
-  if (completedImageTranslation(translated)) await readerStore.cacheTranslation(cacheKey, {
+  if (cacheable && completedImageTranslation(translated)) await readerStore.cacheTranslation(cacheKey, {
     regions: translated.regions,
     fallbackRegions: translated.fallbackRegions,
     confidence: translated.confidence,
@@ -1917,6 +2004,7 @@ export function makeDocument(context) {
     title: context.title,
     body: context.body,
     blocks: context.blocks || [],
+    visibleBlockIds: context.visibleBlockIds || [],
     images: context.images || [],
     version: context.version || context.contentHash || null,
     updatedAt: new Date().toISOString(),

@@ -21,9 +21,17 @@ const server = createServer(async (req, res) => {
   let raw = ''; for await (const chunk of req) raw += chunk;
   if (req.url === '/api/reading/answer-image') {
     requests.push(JSON.parse(raw));
-    await new Promise(resolve => setTimeout(resolve, 500));
-    res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ suggestion: JSON.stringify({ answer: `The queue feeds the workers. Turn ${requests.length}.`, evidence: [{ quote: 'A queue feeds two workers.', claim: 'Queue flow' }], limitations: [] }) }));
+    const suggestion = JSON.stringify({ answer: `The queue feeds the workers. Turn ${requests.length}.`, evidence: [{ quote: 'A queue feeds two workers.', claim: 'Queue flow' }], limitations: [] });
+    if (req.headers.accept?.includes('text/event-stream')) {
+      res.setHeader('content-type', 'text/event-stream');
+      const split = suggestion.indexOf('Turn');
+      res.write(`event: delta\ndata: ${JSON.stringify({ text: suggestion.slice(0, split) })}\n\n`);
+      await new Promise(resolve => setTimeout(resolve, 500));
+      res.write(`event: delta\ndata: ${JSON.stringify({ text: suggestion.slice(split) })}\n\n`);
+      res.end(`event: done\ndata: ${JSON.stringify({ suggestion, truncated: false, finishReason: 'stop' })}\n\n`);
+    } else {
+      res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ suggestion }));
+    }
   } else { res.setHeader('content-type', 'application/json'); res.end('{}'); }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -34,7 +42,7 @@ const manifest = JSON.parse(await readFile(`${extension}/manifest.json`, 'utf8')
 manifest.host_permissions.push('http://127.0.0.1/*');
 await writeFile(`${extension}/manifest.json`, JSON.stringify(manifest));
 const context = await chromium.launchPersistentContext(`${directory}/profile`, {
-  executablePath: '/Users/shaobo.chen/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+  executablePath: process.env.CHROME_FOR_TESTING || chromium.executablePath(),
   headless: true, locale: 'en', viewport: { width: 420, height: 780 },
   args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
 });
@@ -74,6 +82,8 @@ try {
   assert.ok(await panel.locator('#image-preview-thumbnail').isVisible(), 'selected image has a visible preview');
   await panel.locator('#explain-image').click();
   await panel.locator('#stop-answer').waitFor({ state: 'visible' });
+  await panel.locator('#answer-output').filter({ hasText: 'The queue feeds the workers.' }).waitFor();
+  assert.equal(await panel.locator('#stop-answer').isVisible(), true, 'partial image answer renders before completion');
   await panel.locator('#stop-answer').waitFor({ state: 'hidden', timeout: 15000 });
   assert.match(await panel.locator('#conversation-list').innerText(), /Turn 1/);
   await panel.locator('#question-input').fill('What feeds the workers?'); await panel.locator('#send-question').click();

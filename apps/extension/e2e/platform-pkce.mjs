@@ -291,7 +291,7 @@ try {
   const localPlatformUrl = `http://127.0.0.1:${port}`;
   await panel.evaluate(async (url) => {
     const database = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('deep-research-reader', 4);
+      const request = indexedDB.open('deep-research-reader');
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });

@@ -101,9 +101,13 @@ PostgreSQL `Research` 是研究库权威数据源；AnythingLLM 只提供可选�
 
 ### 原网页阅读
 
-独立 Beta 在用户点击扩展按钮后通过 `activeTab` / `scripting` 注入当前页，提取正文块、选段和正文图片；侧栏直接调用用户配置的 OpenAI-compatible `/chat/completions` 或 Anthropic-compatible `/messages` 接口，不加载 Web iframe、不要求平台账号、不把 API Key 放进网页。正文翻译的长文首批缩小以提前显示，后续按最多约 3,000 字符批量处理，仍携带标题、提纲、开头及相邻段落语境；结构有效的部分结果只补译缺失或冲突项，截断结果仍完整重试。独立模式的正常批次与补译共享有界队列，翻译缓存按批次读写并保持 500 条上限。图片通过视觉模型返回文字区域与坐标，并在原图上生成可移除的译文覆盖层；Anthropic 图片请求在扩展边界转换为 base64，跨域图片无法读取时保留 URL并显示处理失败。正文、图片和页面内容始终按不可信资料处理，排除表单、密码和 `contenteditable`。
+独立 Beta 在用户点击扩展按钮后通过 `activeTab` / `scripting` 注入当前页，提取正文块、选段和正文图片。两种模式的全文翻译都由 MV3 worker 执行，关闭侧栏不会中断；独立模式直接使用用户配置的模型端点，平台模式只经鉴权的 Web `/api/reading/*` BFF。正文、图片和页面内容始终是不可信资料，排除表单、密码和 `contenteditable`；模型密钥不会进入网页或任务输入。
 
-侧栏的阅读会话、滚动位置、选段、讨论和收藏存储在 IndexedDB；全文翻译结果只作为有界缓存，API Key 不进入导出数据。选择整页问答/解释时，平台模式把完整提取正文送入服务端分块分析并汇总；选择选段/章节时则按明确范围处理。React 负责侧栏 UI，独立控制器连接 content script、MV3 worker、IndexedDB 和可选平台服务；页面状态和模型密钥不会写回网页。
+翻译按当前视口与一屏预取范围排序，保留全文覆盖；长文首批缩小，后续最多 24 块、约 3,000 字符。正常批次逐行处理 NDJSON `{"i":0,"t":"译文"}`；正文不携带重复的相邻 before/after 窗口，标题、紧凑提纲与术语置于固定系统前缀。JSON-only 供应商与旧平台客户端仍有兼容路径。缺失或冲突项只补对应段落；未完整结束的流撤销本批临时显示并保留失败项，不写成功缓存。
+
+IndexedDB 使用各运行上下文的持久连接，翻译缓存上限 10,000 块，按时间索引淘汰旧写入。平台每次任务先鉴权读取模型配置身份；服务端共享缓存受 10,000 项与 16MiB 双重上限约束，按模型/端点/协议/提示词版本、语言、原文及术语版本区分。少于 80 个 Unicode 字符的段落额外保留标题身份；fallback 结果不会冒充主模型缓存。网页结果通过合批 IPC 与 rAF 读写分离应用，共享一个来自设计系统 token 的调色板样式；图片仍逐张高清处理并逐张展示。
+
+阅读会话、选段、讨论和收藏留在 IndexedDB；滚动位置使用独立的小记录，云端 `PATCH /api/reading/session` 只合并位置字段，避免重传讨论历史。已关联的收藏直接 PUT 更新，仍保留幂等、所属用户与草稿状态校验。整页问答保留全文，单次提示词只携带一份正文；用于分块路由的阅读估算单独校准，金额账本仍使用保守估算与同步 PostgreSQL fail-closed 预留。超长文分析与每轮归并有界并发，失败时取消同轮任务。新平台客户端可先显示 Markdown 回答，再接收 JSON 证据尾部；逐字引用与安全锚点继续由服务端和客户端核对。
 
 Reader 聊天提供默认关闭、记忆选择的“联网补充”。只有显式追问按需规划关键词并检索公开来源，翻译/总结快捷动作不搜索。独立模式直接查询获授权的 Brave/Bing 站点，平台模式经鉴权的 `/api/reading/search` 复用 utility 模型（兼容 `RESEARCH_ASSISTANT_LLM`）和搜索客户端；模型规划调用计入现有额度账本。只向搜索服务发送关键词，不发送原文正文、聊天历史、图片或模型凭据；网络摘要作为单独的有界 `webContext` 输入，最多四条，不能进入原文证据数组。原文 `[1]` 与网络 `[W1]` 分开标记，来源随对应对话保存/同步；失败回到原文回答并明确未联网核实。
 
@@ -111,7 +115,9 @@ Reader 聊天提供默认关闭、记忆选择的“联网补充”。只有显�
 
 平台连接是可选层：连接后才调用 `/api/reading/answer`、`/api/reading/answer/stream`、`/api/reading/translate`、`/api/reading/translate-image`、`/api/reading/answer-image` 和 `/api/reading/save`，将用户确认的成果同步到研究库；平台不可用时，独立翻译、图片处理、讨论和本地收藏仍可用。研究库同步继续保留数据库幂等键和安全锚点校验。雷达的新外部原文入口不依赖 enrichment；`RADAR_READING_MODE=browser` 只停止全文持久化和后续 enrichment，不停止同步期间的临时全文抓取与评分。
 
-平台全文翻译的吞吐由批次与并发决定，不由模型决定。扩展按最多 24 块、约 3,000 字符打包请求，并最多同时发出 6 个请求；Web BFF 以同样的 24 块上限拆分并允许 6 个并发在途；AI engine 的 LLM 信号量 `RADAR_LLM_CONCURRENCY` 同样是 6（registry overlay 默认值，可用 `.env` 覆盖）。三者对齐后，287 块、41,215 字符的文章在生产链路的实测墙钟从约 96 秒降到约 52 秒，覆盖仍为 287/287。可重试的供应商失败（429/529/超时）先等待抖动指数退避再重试，避免立即重试把瞬时过载放大成连续失败；`LLM_RETRY_BACKOFF_SECONDS` 与 `LLM_RETRY_BACKOFF_MAX_SECONDS` 控制退避窗口。MiniMax 的 OpenAI 兼容端点只识别 `reasoning_effort`，不识别 Anthropic 协议的 `output_config.effort`。
+平台翻译执行器最多四个并发批次；独立供应商调度仍保持每端点总并发四、后台翻译三。AI engine 的全局上限继续由 `RADAR_LLM_CONCURRENCY` 控制，并区分 Reader/Chat 交互通道与 Radar/Research 后台通道：后台保留一个交互空位，交互优先且对后台作有界公平让行，不抢占已发送的请求。槽位覆盖完整响应，最后一次失败不再等待无下一次调用的退避。专用 `TRANSLATION_LLM` 为空时兼容回退工具型模型；支持的非思考型号使用明确参数，MiniMax M3.1 保持 low 而不强行关闭推理。
+
+图像请求在 BFF 中只做鉴权、Origin、MIME 和流式字节上限检查，通过 `duplex: 'half'` 原样流转；AI engine 校验完整字段、6MiB 图像上限、规范 base64 与 PNG/JPEG/WebP 签名。请求流总上限 10MiB 为合法正文/历史的 JSON 编码留足空间。Web 不解码或重新编码图像，也不转发浏览器 Cookie/Authorization 给内部服务；响应、取消和超时覆盖完整流生命周期。`answer-image` 支持 SSE，浏览器仍可接收旧 JSON 响应。显式无文字且置信度 ≥0.9 时跳过第二次视觉调用；其余高清串行 OCR 与原图保留契约不变。应用层流式透传仍有网络缓冲，不代表内核零拷贝或零外部内存。
 
 Reader 与 Monica 原网页交互的对照、技术阅读差异化、双模式权威数据边界和明确非目标见 [`READER_PRODUCT_DECISIONS.md`](./READER_PRODUCT_DECISIONS.md)。
 
@@ -152,6 +158,7 @@ Web 的主题模式由 next-themes 和 `dr-theme` 统一管理；旧 CSS 变量�
 | 重量级研究 | `RESEARCH_LLM` | gpt-researcher 主流程 |
 | 工具型调用 | `UTILITY_LLM` | 评分、摘要、审核、聊天、热点聚类 |
 | 统一备用 | `FALLBACK_LLM` | 主路由失败后的 fallback |
+| Reader 文本翻译 | `TRANSLATION_LLM` | 可选快速模型；为空兼容 RESEARCH_ASSISTANT_LLM / UTILITY_LLM |
 | Reader 图像翻译 | `READING_VISION_LLM` | 默认跟随 `UTILITY_LLM`；可单独指定可接收图片的模型 |
 
 格式统一为 `<provider>:<model>`。当前默认模型路由为 MiniMax M3.1 Flash（`minimax:MiniMax-M3.1-Flash`）主模型、DeepSeek fallback；凭据只通过运行时环境注入。旧的 `SMART_LLM`、`FAST_LLM`、`STRATEGIC_LLM`、`BRIEF_LLM` 只作为兼容镜像，不是业务真相源。M3.1 不支持关闭思考：共享客户端的工具型调用使用 `low`，重量级研究默认使用 `high`；gpt-researcher 的 OpenAI 兼容调用也显式设置研究思考档位，避免供应商默认 `max`。
