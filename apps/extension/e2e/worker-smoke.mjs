@@ -1,12 +1,16 @@
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chromium } from '../../web/node_modules/@playwright/test/index.mjs';
 import { tempDir, tempPath } from './temp-paths.mjs';
 import { configureProvider, translateWholeArticle } from './panel-actions.mjs';
 
-const extensionPath = new URL('../.output/chrome-mv3', import.meta.url).pathname;
+const extensionPath = await mkdtemp(tempPath('reader-worker-extension-'));
+await cp(new URL('../.output/chrome-mv3', import.meta.url).pathname, extensionPath, { recursive: true });
+const manifest = JSON.parse(await readFile(`${extensionPath}/manifest.json`, 'utf8'));
+manifest.host_permissions = [...new Set([...(manifest.host_permissions || []), 'http://127.0.0.1/*'])];
+await writeFile(`${extensionPath}/manifest.json`, JSON.stringify(manifest));
 const fixturePath = new URL('./fixture.html', import.meta.url);
 const fixtureServer = createServer(async (_request, response) => {
   response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });

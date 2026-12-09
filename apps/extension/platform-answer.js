@@ -8,6 +8,7 @@ export async function requestPlatformAnswer(sourceContext, question, scope, opti
     headers: {
       'content-type': 'application/json',
       accept: 'text/event-stream',
+      'x-reader-answer-format': 'markdown-trailer',
       authorization: `Bearer ${readerToken}`,
     },
     body: JSON.stringify({
@@ -22,6 +23,10 @@ export async function requestPlatformAnswer(sourceContext, question, scope, opti
     }),
     signal: options.signal,
   });
+  return consumePlatformAnswer(response, sourceContext, options);
+}
+
+async function consumePlatformAnswer(response, sourceContext, options) {
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     throw new Error(platformAnswerErrorMessage(payload, response.status));
@@ -48,7 +53,7 @@ export async function requestPlatformAnswer(sourceContext, question, scope, opti
       if (payload.truncated || ['length', 'max_tokens'].includes(payload.finishReason)) {
         throw new Error('平台回答被截断，本次未保存为完整结论。请缩短问题或稍后重试。');
       }
-      const reading = payload.reading || {
+      const reading = payload.reading || (payload.suggestion ? parseReadingAnswer(payload.suggestion, sourceContext) : null) || {
         answer: payload.answer || payload.suggestion || streamed,
         evidence: [],
         background: '',
@@ -127,12 +132,13 @@ export async function requestPlatformImageAnswer(context, image, question, optio
   if (!readerToken) throw new Error('平台连接已失效，请重新连接');
   const response = await fetch(`${options.platformUrl}/api/reading/answer-image`, {
     method: 'POST', signal: options.signal,
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${readerToken}` },
+    headers: { 'content-type': 'application/json', accept: 'text/event-stream', authorization: `Bearer ${readerToken}` },
     body: JSON.stringify({ webContext: options.webContext, imageDataUrl: image.dataUrl, alt: String(image.alt || '').slice(0, 500),
       title: String(context.title || '').slice(0, 300), body: String(context.body || '').slice(0, 24000),
       prompt: `${responseLanguageInstruction(options.replyLanguage || 'auto')}\n\nUser question:\n${String(question || 'Explain the selected diagram.').slice(0, 3500)}`, language: options.replyLanguage || 'auto',
       history: (options.history || []).slice(-12).map(item => ({ role: item.role === 'assistant' ? 'assistant' : 'user', content: readingHistoryText(item) })) }),
   });
+  if (response.headers.get('content-type')?.includes('text/event-stream')) return consumePlatformAnswer(response, { ...context, selection: undefined }, options);
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(platformAnswerErrorMessage(payload, response.status));
   if (payload.truncated) throw new Error(platformAnswerErrorMessage({ code: 'AI_RESPONSE_TRUNCATED', requestId: payload.requestId }));

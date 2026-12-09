@@ -109,7 +109,7 @@ try {
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
   await panel.evaluate(async () => {
     await new Promise((resolve, reject) => {
-      const request = indexedDB.open('deep-research-reader', 4);
+      const request = indexedDB.open('deep-research-reader');
       request.onupgradeneeded = () => {
         const database = request.result;
         ['sessions', 'insights', 'annotations', 'settings', 'cache', 'jobs', 'taskInputs']
@@ -161,7 +161,7 @@ try {
   // First translated text is not completion: image requests may still be in
   // flight. Wait for the complete durable job before measuring new navigation.
   const readTaskState = () => panel.evaluate(() => new Promise((resolve, reject) => {
-    const open = indexedDB.open('deep-research-reader', 4);
+    const open = indexedDB.open('deep-research-reader');
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const database = open.result;

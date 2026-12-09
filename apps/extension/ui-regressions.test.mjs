@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import nodeVm from 'node:vm';
-import { applyTextTranslations, mergeTranslationFailures, responseLanguageInstruction, translationBatches } from './reader-core.js';
+import { applyTextTranslations, mergeTranslationFailures, responseLanguageInstruction, translationBatches, translateBlocks } from './reader-core.js';
 import { answerTaskPresentation } from './answer-task.js';
 import { readerStore } from './reader-store.js';
 const t = (message, ...values) => message.replace(/\{(\d+)\}/gu, (_, index) => String(values[index] ?? ''));
@@ -896,6 +896,10 @@ test('platform translation keeps at most six requests in flight', async () => {
 
   const sandbox = {
     AbortController, DOMException,
+    translateBlocks,
+    makeDocument: context => context,
+    currentGlossaryPrompt: () => '',
+    platformTranslationProvider: async () => ({ platform: true, baseUrl: 'https://platform.test', apiKey: 'token', model: 'concurrency-test', language: 'zh-CN' }),
     blocks,
     t: (message) => message,
     readPlatformToken: async () => 'token',
@@ -906,23 +910,25 @@ test('platform translation keeps at most six requests in flight', async () => {
     translationBatches,
     translationContext: () => '{}',
     combineTranslationParts: (source, parts) => [parts[0]],
-    fetch: async () => {
+    fetch: async (_url, options) => {
       inFlight += 1;
       peak = Math.max(peak, inFlight);
       await new Promise((resolve) => setTimeout(resolve, 5));
       inFlight -= 1;
-      return {
-        ok: true,
-        json: async () => ({ translations: [] }),
-      };
+      const rows = JSON.parse(options.body).blocks.map((_, i) => JSON.stringify({ i, t: `translated ${i}` })).join('\n');
+      return new Response(rows + '\n{"type":"done"}\n', { headers: { 'content-type': 'application/x-ndjson' } });
     },
   };
   vm.createContext(sandbox);
   vm.runInContext(source.slice(start, end), sandbox);
 
-  await vm.runInContext("requestPlatformTranslations({ url: 'https://a.test', title: 'T' }, blocks)", sandbox);
-
-  assert.equal(peak, 6, 'platform translation saturates the engine semaphore without exceeding it');
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = sandbox.fetch;
+  try {
+    const results = await vm.runInContext("requestPlatformTranslations({ url: 'https://a.test', title: 'T' }, blocks)", sandbox);
+    assert.equal(results.filter(item => item.text).length, blocks.length);
+    assert.equal(peak, 4, 'shared executor bounds requests and leaves interactive capacity');
+  } finally { globalThis.fetch = previousFetch; }
 });
 
 test('a model list that resolves after the search filter keeps the filtered status', async () => {

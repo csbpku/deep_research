@@ -235,7 +235,7 @@ function appendRichText(parent, value) {
 // Structured answers arrive a JSON string fragment at a time. Decode only the
 // answer field so the stream never exposes the JSON envelope or partial escapes.
 export function streamingAnswerText(value) {
-  const text = String(value || '');
+  const text = String(value || '').split('\n<!--reader-evidence-->')[0].replace(/\n<!--reader-[^>]*$/u, '');
   const field = text.match(/"(?:answer|translation)"\s*:\s*"/u);
   if (!field) return /^\s*[\[{]/u.test(text) ? '' : text.trim();
   let output = '';

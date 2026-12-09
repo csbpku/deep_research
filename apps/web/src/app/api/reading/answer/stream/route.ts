@@ -68,6 +68,7 @@ export const POST = apiHandler<[NextRequest]>(async (req) => {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
+        ...(req.headers.get('x-reader-answer-format') === 'markdown-trailer' ? { 'x-reader-answer-format': 'markdown-trailer' } : {}),
         'x-request-id': requestId,
         ...aiEngineServiceAuthHeaders(),
       },

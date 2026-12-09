@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 import pytest
+import httpx
 
 from tools import spike as spike_mod
 
@@ -93,7 +94,14 @@ def test_render_summary_separates_real_and_stub() -> None:
     assert "NOT_IMPLEMENTED" in md
 
 
-def test_main_writes_per_topic_files_and_summary(tmp_path: Path) -> None:
+def test_main_writes_per_topic_files_and_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # FakeAdapter's example evidence must remain offline even when public DNS
+    # happens to resolve on a developer machine. Retain real HTTP status logic
+    # with a deterministic transport rather than escaping the network guard.
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr(spike_mod.httpx, "AsyncClient", lambda **kwargs: client_type(
+        **kwargs, transport=httpx.MockTransport(lambda request: httpx.Response(200)),
+    ))
     rc = spike_mod.main([
         "--adapter",
         "fake",

@@ -65,7 +65,7 @@ try {
       { id: 'c1', url: 'https://blog.example.net/c', title: 'Gamma notes', quote: 'Backpressure moves cost upstream.', note: '', aiAnswer: '容量决定延迟', tags: ['性能'], createdAt: '2026-11-03T02:00:00.000Z', updatedAt: '2026-11-03T02:00:00.000Z' },
     ];
     await new Promise((resolve, reject) => {
-      const request = indexedDB.open('deep-research-reader', 4);
+      const request = indexedDB.open('deep-research-reader');
       request.onupgradeneeded = () => {
         const database = request.result;
         ['sessions', 'insights', 'annotations', 'settings', 'cache', 'jobs', 'taskInputs']
@@ -158,7 +158,7 @@ try {
   // would read stale rows before those edits and overwrite/resurrect them.
   await panel.evaluate(async () => {
     const database = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('deep-research-reader', 4);
+      const request = indexedDB.open('deep-research-reader');
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -216,7 +216,7 @@ try {
   // Exercise them in the English UI to cover both rendering and translations.
   await panel.evaluate(async records => {
     const database = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('deep-research-reader', 4);
+      const request = indexedDB.open('deep-research-reader');
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });

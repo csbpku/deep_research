@@ -131,7 +131,7 @@ try {
   await panel.evaluate(async ({ origin, localId, radarId }) => {
     await chrome.storage.local.set({ readerUiLanguage: 'zh-CN', readerPlatformUrl: origin });
     const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('deep-research-reader', 4);
+      const request = indexedDB.open('deep-research-reader');
       request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
     });
     const tx = db.transaction(['settings', 'insights', 'annotations', 'sessions'], 'readwrite');

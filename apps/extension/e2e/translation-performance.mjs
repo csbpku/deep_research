@@ -7,7 +7,8 @@ import { readFile, mkdtemp, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { chromium } from '../../web/node_modules/@playwright/test/index.mjs';
 import { join } from 'node:path';
-import { tempDir, tempPath } from './temp-paths.mjs';
+import { tempDir } from './temp-paths.mjs';
+import { estimateTokens } from '../cost-estimate.js';
 
 const compareRef = process.env.READER_COMPARE_REF || '';
 const articleUrl = process.env.READER_PERF_ARTICLE_URL || '';
@@ -23,6 +24,8 @@ const server = createServer(async (req, res) => {
       const key = path.split('/')[2];
       const metric = metrics.get(key);
       metric.requests++;
+      metric.inputChars += input.messages.reduce((sum, item) => sum + item.content.length, 0);
+      metric.estimatedInputTokens += input.messages.reduce((sum, item) => sum + estimateTokens(item.content), 0);
       metric.active++;
       metric.peak = Math.max(metric.peak, metric.active);
       const batch = content.includes('<<<TRANSLATION_BATCH>>>')
@@ -63,7 +66,7 @@ const browser = await chromium.launch({ executablePath, headless: true });
 try {
   let document = {
     title: 'Translation scheduling benchmark',
-    blocks: Array.from({ length: 80 }, (_, i) => ({ id: `source-${i}`, kind: 'text', text: `Section ${i}. ${'A queue preserves context and applies each completed paragraph to the page. '.repeat(4)}` })),
+    blocks: Array.from({ length: 287 }, (_, i) => ({ id: `source-${i}`, kind: 'text', text: `Section ${i}. ${'A queue preserves context and applies each completed paragraph to the page. '.repeat(4)}` })),
   };
   if (articleUrl) {
     const article = await browser.newPage();
@@ -80,7 +83,7 @@ try {
   for (const scenario of ['normal', 'partial', 'malformed']) {
     for (const mode of compareRef ? ['baseline', 'current'] : ['current']) {
       const key = `${mode}-${scenario}`;
-      metrics.set(key, { scenario, requests: 0, active: 0, peak: 0 });
+      metrics.set(key, { scenario, requests: 0, inputChars: 0, estimatedInputTokens: 0, active: 0, peak: 0 });
       const context = await browser.newContext();
       try {
         const page = await context.newPage(); await page.goto(origin);
@@ -88,6 +91,9 @@ try {
           const { translateBlocks } = await import(`/${mode}/reader-core.js`);
           const { readerStore } = await import(`/${mode}/reader-store.js`);
           const blocks = document.blocks;
+          let transactions = 0;
+          const transact = IDBDatabase.prototype.transaction;
+          IDBDatabase.prototype.transaction = function (...args) { transactions++; return transact.apply(this, args); };
           let firstMs;
           const started = performance.now();
           const provider = { baseUrl: `${origin}/model/${key}/v1`, model: 'controlled-latency', apiKey: 'test', language: 'zh-CN' };
@@ -99,12 +105,13 @@ try {
             },
           });
           const totalMs = performance.now() - started;
+          const coldTransactions = transactions;
           const rendered = window.document.querySelectorAll('main p').length;
           const modelRequests = () => performance.getEntriesByType('resource').filter(entry => entry.name.includes('/chat/completions')).length;
           const beforeCache = modelRequests();
           const cacheStarted = performance.now();
           await translateBlocks(provider, document, blocks);
-          return { cacheRequests: modelRequests() - beforeCache, firstMs: Math.round(firstMs), totalMs: Math.round(totalMs), cacheMs: Math.round(performance.now() - cacheStarted), rendered, completed: output.filter(item => item.text && !item.error).length };
+          return { coldTransactions, warmTransactions: transactions - coldTransactions, cacheRequests: modelRequests() - beforeCache, firstMs: Math.round(firstMs), totalMs: Math.round(totalMs), cacheMs: Math.round(performance.now() - cacheStarted), rendered, completed: output.filter(item => item.text && !item.error).length };
         }, { mode, key, document, origin });
         if (document.blocks.length <= 500) assert.equal(report.cacheRequests, 0);
         assert.equal(report.completed, document.blocks.length);

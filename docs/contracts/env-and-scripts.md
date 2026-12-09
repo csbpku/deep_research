@@ -57,6 +57,7 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | `TAVILY_API_KEY` | secret | 外部搜索凭证；仅当 `RETRIEVER=tavily` 时必填，`duckduckgo` 不需要 | 条件必填 |
 | `RESEARCH_LLM` | `provider:model` | 完整 AI 调研主模型；gpt-researcher 兼容槽由它派生 | `minimax:MiniMax-M3.1-Flash` |
 | `UTILITY_LLM` | `provider:model` | 评分、摘要、审核、聊天等工具型任务主模型 | `minimax:MiniMax-M3.1-Flash` |
+| `TRANSLATION_LLM` | `provider:model` | Reader 文本翻译专用可选快速路由；复用 provider 轻量凭证；空值依次回退 RESEARCH_ASSISTANT_LLM / UTILITY_LLM | 可选 |
 | `FALLBACK_LLM` | `provider:model` | 所有共享调用的独立备用模型 | `deepseek:deepseek-v4-flash` |
 | `SMART_LLM` / `FAST_LLM` / `STRATEGIC_LLM` / `BRIEF_LLM` | `provider:model` | 仅供 gpt-researcher 兼容的 legacy mirror，不作为业务路由真源 | 由 canonical 路由派生 |
 | `ANTHROPIC_API_KEY` | secret | Anthropic 兼容 provider 的轻量任务凭证 | 按 provider 必填 |

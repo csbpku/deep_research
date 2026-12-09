@@ -170,6 +170,15 @@
   function readerDesignTokensFor(scheme) {
     return READER_DESIGN_TOKENS[scheme] || READER_DESIGN_TOKENS.light || {};
   }
+  let translationPaletteStyle = null;
+  function paintTranslationPalette() {
+    if (!translationPaletteStyle?.isConnected) {
+      translationPaletteStyle = document.createElement('style');
+      translationPaletteStyle.dataset.deepResearchTranslationPalette = 'true';
+      (document.head || document.documentElement).appendChild(translationPaletteStyle);
+    }
+    translationPaletteStyle.textContent = `[data-deep-research-translation] { color-scheme: ${readerColorScheme}; ${Object.entries(readerDesignTokensFor(readerColorScheme)).map(([name, value]) => `--reader-${name}:${value};`).join('')} }`;
+  }
   function paintReaderDesignHost(element) {
     element.dataset.deepResearchDesignHost = 'true';
     // Mirror the resolved mode onto the host as well, so a scheme change is
@@ -192,6 +201,7 @@
     const resolved = resolveReaderColorScheme(readerColorSchemePreference, readerDarkQuery?.matches === true);
     if (resolved === readerColorScheme) return;
     readerColorScheme = resolved;
+    if (translationPaletteStyle) paintTranslationPalette();
     for (const host of readerDesignHosts) {
       if (!host.isConnected) { readerDesignHosts.delete(host); continue; }
       paintReaderDesignHost(host);
@@ -614,14 +624,13 @@
     return { ...imageData, items };
   }
 
-  function visibleBlocks() {
-    const blocks = extractBlocks();
+  function visibleBlocks(blocks = extractBlocks()) {
     const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
     const nearby = blocks.filter((block) => {
       const node = document.querySelector(`[data-deep-research-block="${CSS.escape(block.id)}"]`);
       if (!node) return false;
       const rect = node.getBoundingClientRect();
-      return rect.bottom >= -viewportHeight * 0.5 && rect.top <= viewportHeight * 1.5;
+      return rect.bottom >= -viewportHeight && rect.top <= viewportHeight * 2;
     });
     return (nearby.length > 0 ? nearby : blocks.slice(0, 8)).slice(0, 24);
   }
@@ -652,7 +661,7 @@
     return warnings;
   }
 
-  function pageContext() {
+  function pageContext({ full = false, includeImages = true } = {}) {
     window.__deepResearchReaderRefresh();
     const blocks = extractBlocks();
     const fullBody = blocks.map((block) => block.text).join('\n\n');
@@ -685,7 +694,8 @@
       bodyCharCount: fullBody.length || fallback.length,
       bodyTruncated: false,
       blockCount: blocks.length,
-      blocks: blocks.slice(0, 24),
+      blocks: full ? blocks : blocks.slice(0, 24),
+      visibleBlockIds: visibleBlocks(blocks).map(block => block.id),
       scopeWarnings: scopeWarningsFor(blocks, body || fallback),
       scopeMode: readingScope.scope?.mode || 'site',
       scopeCoverage: readingScope.scope?.coverage ?? null,
@@ -695,7 +705,7 @@
       // translation queue without requiring a second full-page action. Raster
       // data URLs stay on the explicit full-document path to avoid filling
       // session storage with image bytes.
-      images: extractImages().items
+      images: (includeImages ? extractImages().items : [])
         .map(({ id, src, dataUrl, alt, width, height, modelWidth, modelHeight, status, inputWarning, isSvg, svgText }) => ({
           id, src, ...(dataUrl?.startsWith('data:image/svg+xml') ? { dataUrl } : {}), alt, width, height, modelWidth, modelHeight, status, inputWarning, isSvg, svgText,
         })),
@@ -719,24 +729,11 @@
     return digest ? { ...context, contentHash: digest } : context;
   }
 
-  function fullDocumentContext() {
-    const context = pageContext();
-    const allBlocks = extractBlocks();
-    const body = allBlocks.map((block) => block.text).join('\n\n');
-    return extractImagesForModel().then((imageData) => ({
-      ...context,
-      body: body || context.body,
-      bodyCharCount: body.length || context.bodyCharCount,
-      bodyTruncated: false,
-      blocks: allBlocks,
-      blockCount: allBlocks.length,
-      blocksTruncated: false,
-      images: imageData.items,
-      translatedImageIds: context.translatedImageIds || [],
-      imageCandidateCount: imageData.candidates,
-      imageTruncated: imageData.truncated,
-      full: true,
-    }));
+  async function translationDocumentContext() {
+    const context = pageContext({ full: true, includeImages: false });
+    const imageData = await extractImagesForModel();
+    return { ...context, blocksTruncated: false, images: imageData.items,
+      imageCandidateCount: imageData.candidates, imageTruncated: imageData.truncated, full: true };
   }
 
   function sectionForSelection(selection) {
@@ -954,7 +951,7 @@
       // The divider colors come from the shared design tokens, which the host
       // page does not define. Painting the translation node keeps the variables
       // scoped to our block instead of the page root.
-      applyReaderDesignTokens(translated);
+      if (!translationPaletteStyle?.isConnected) paintTranslationPalette();
       translated.setAttribute('data-deep-research-layout', 'stacked');
       original.setAttribute('data-deep-research-bilingual-source', 'true');
       // The pair may arrive here from `replace`, which left the source hidden.
@@ -1390,17 +1387,17 @@
   }
 
   async function sendPageContext() {
-    const context = await contextWithHash(pageContext());
-    send({ type: 'deep-research:page-context', context, blocks: visibleBlocks() });
+    const snapshot = pageContext({ full: true });
+    const byId = new Map(snapshot.blocks.map(block => [block.id, block]));
+    const blocks = snapshot.visibleBlockIds.map(id => byId.get(id)).filter(Boolean);
+    const context = await contextWithHash({ ...snapshot, blocks: snapshot.blocks.slice(0, 24) });
+    send({ type: 'deep-research:page-context', context, blocks });
   }
 
   async function sendFullDocument() {
-    send({ type: 'deep-research:full-document', context: await contextWithHash(await fullDocumentContext()) });
+    send({ type: 'deep-research:full-document', context: await contextWithHash(await translationDocumentContext()) });
   }
 
-  function sendViewportBlocks() {
-    send({ type: 'deep-research:viewport-blocks', blocks: visibleBlocks() });
-  }
 
   function removeSelectionTranslation() {
     document.querySelectorAll('[data-deep-research-selection-translation]').forEach((node) => node.remove());
@@ -2133,9 +2130,8 @@
     if (viewportTimer) return;
     viewportTimer = window.setTimeout(() => {
       viewportTimer = 0;
-      sendViewportBlocks();
       send({ type: 'deep-research:reading-progress', progress: { url: sourceUrl(), scrollY: Math.round(window.scrollY || 0), scrollHeight: Math.round(document.documentElement.scrollHeight || 0) } });
-    }, 250);
+    }, 1000);
   }, { passive: true });
 
   // A mutation that lands outside every current root can still be the article
@@ -2274,33 +2270,53 @@
       if (Number.isFinite(scrollY) && scrollY > 0) window.scrollTo({ top: Math.max(0, scrollY), behavior: 'auto' });
       if (message.anchor?.quote) window.setTimeout(() => void focusAnchor(message.anchor, { silent: true }), 180);
     }
+    if (message?.type === 'deep-research:remove-translations' && Array.isArray(message.ids)) {
+      if (message.documentUrl && message.documentUrl !== sourceUrl()) return;
+      for (const id of message.ids) {
+        const original = document.querySelector(`[data-deep-research-block="${CSS.escape(id)}"]`);
+        const translated = document.querySelector(`[data-deep-research-translation-for="${CSS.escape(id)}"]`);
+        if (original && translated) {
+          original.style.display = sourceDisplayFor(original, translated);
+          original.removeAttribute('data-deep-research-bilingual-source');
+          translated.remove();
+        }
+      }
+      sendResponse?.({ ok: true });
+      return;
+    }
     if (message?.type === 'deep-research:apply-translations') {
       const translations = Array.isArray(message.translations) ? message.translations : [];
       if (message.documentUrl && message.documentUrl !== sourceUrl()) {
         sendResponse?.({ ok: false, appliedIds: [] });
         return;
       }
+      requestAnimationFrame(() => {
       let appliedCount = 0;
       const appliedIds = [];
       const failedItems = [];
       const fail = (id, reason) => failedItems.push({ id, error: reason });
+      const sourcesById = new Map([...document.querySelectorAll('[data-deep-research-block]')].map(node => [node.dataset.deepResearchBlock, node]));
+      const translationsById = new Map([...document.querySelectorAll('[data-deep-research-translation-for]')].map(node => [node.dataset.deepResearchTranslationFor, node]));
+      const measured = new Map(translations.map(({ id }) => {
+        const node = sourcesById.get(id);
+        return [id, node ? { node, display: getComputedStyle(node).display, source: sourceBlockText(node) } : null];
+      }));
       translations.forEach(({ id, text, sourceText, targetLanguage }) => {
         if (id === 'selection') {
           if (applySelectionTranslation(text, sourceText)) { appliedCount += 1; appliedIds.push(id); }
           else fail(id, t("选段已变化，译文未显示；请重新选择后重试。"));
           return;
         }
-        const node = id === 'selection' && lastSelectionNode?.isConnected
-          ? lastSelectionNode
-          : document.querySelector(`[data-deep-research-block="${CSS.escape(id)}"]`);
+        const measure = measured.get(id);
+        const node = measure?.node;
         if (!node || !text) { fail(id, t("原文节点已变化，译文未显示；请重新开启全文翻译。")); return; }
         // DOM updates can reorder block ids between the request and the
         // response. Refuse to attach a translation to a different paragraph;
         // the user can retry after the viewport context is refreshed.
-        if (typeof sourceText === 'string' && sourceBlockText(node) !== clean(sourceText)) {
+        if (typeof sourceText === 'string' && measure.source !== clean(sourceText)) {
           fail(id, t("本段原文已变化，旧译文未显示；请重新开启全文翻译。")); return;
         }
-        const existing = document.querySelector(`[data-deep-research-translation-for="${CSS.escape(id)}"]`);
+        const existing = translationsById.get(id);
         if (existing) {
           existing.textContent = text;
           existing.dataset.deepResearchTargetLanguage = targetLanguage || '';
@@ -2310,10 +2326,10 @@
           appliedIds.push(id);
           return;
         }
-        if (getComputedStyle(node).display === 'none' && translatedOriginalDisplays.has(node)) {
+        if (measure.display === 'none' && translatedOriginalDisplays.has(node)) {
           node.style.display = translatedOriginalDisplays.get(node) || '';
         }
-        if (getComputedStyle(node).display === 'none') {
+        if (measure.display === 'none' && !translatedOriginalDisplays.has(node)) {
           fail(id, t("原文当前不可显示，译文未应用；请展开内容后重试。")); return;
         }
         const translated = document.createElement(node.tagName.toLowerCase());
@@ -2334,7 +2350,7 @@
         translated.dataset.deepResearchTargetLanguage = targetLanguage || '';
         translated.dataset.deepResearchTranslationFor = id;
         translated.textContent = text;
-        translated.dataset.deepResearchDisplay = getComputedStyle(node).display;
+        translated.dataset.deepResearchDisplay = measure.display === 'none' ? (translatedOriginalDisplays.get(node) || 'block') : measure.display;
         translated.tabIndex = 0;
         translated.title = t("右键或段落按钮可查看原文；Alt+Shift+O / Alt+单击也可切换");
         translated.dataset.deepResearchOriginalDisplay = node.style.display;
@@ -2348,6 +2364,8 @@
       const result = { ok: true, appliedIds, failedItems, count: appliedCount };
       sendResponse?.(result);
       send({ type: 'deep-research:translations-applied', ...result });
+      });
+      return true;
     }
     if (message?.type === 'deep-research:apply-image-translations') {
       const translations = Array.isArray(message.translations) ? message.translations : [];

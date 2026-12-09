@@ -275,6 +275,18 @@ jobs:
         env:
           E2E_BASE_URL: http://localhost:3000
 
+      - name: Native x86 Reader image proxy memory regression
+        run: node apps/extension/e2e/ci-image-proxy.mjs
+        timeout-minutes: 10
+
+      - name: Save native Reader image memory evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reader-image-proxy-native-amd64
+          path: ${{ runner.temp }}/reader-image-proxy-*/*
+          retention-days: 14
+
       - name: Upload Playwright report (on failure)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
@@ -599,6 +611,17 @@ jobs:
           CHROME_FOR_TESTING: ${{ steps.chrome.outputs.path }}
         run: pnpm --filter @deep-research/reader-extension e2e:full-page-translation
         timeout-minutes: 8
+
+      - name: Reader streaming, coverage, bilingual and image regressions
+        env:
+          CHROME_FOR_TESTING: ${{ steps.chrome.outputs.path }}
+          READER_HEADLESS: "1"
+        run: |
+          pnpm --filter @deep-research/reader-extension e2e:translation-coverage
+          pnpm --filter @deep-research/reader-extension e2e:answer-rendering
+          pnpm --filter @deep-research/reader-extension e2e:bilingual
+          pnpm --filter @deep-research/reader-extension e2e:platform-image
+          pnpm --filter @deep-research/reader-extension e2e:platform-worker
 
       - name: Reader selection explanation E2E
         env:

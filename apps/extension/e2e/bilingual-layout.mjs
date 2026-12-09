@@ -76,9 +76,9 @@ try {
   const panel = await context.newPage();
   await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
-  await panel.evaluate(async () => {
+  await panel.evaluate(async providerUrl => {
     await new Promise((resolve, reject) => {
-      const request = indexedDB.open('deep-research-reader', 4);
+      const request = indexedDB.open('deep-research-reader');
       request.onupgradeneeded = () => {
         const database = request.result;
         ['sessions', 'insights', 'annotations', 'settings', 'cache', 'jobs', 'taskInputs']
@@ -89,7 +89,7 @@ try {
         const transaction = database.transaction('settings', 'readwrite');
         transaction.objectStore('settings').put({
           id: 'provider',
-          value: { providerKind: 'custom', baseUrl: 'http://127.0.0.1:8799/v1', model: 'gpt-4o-mini', apiKey: '' },
+          value: { providerKind: 'custom', baseUrl: providerUrl, model: 'gpt-4o-mini', apiKey: '' },
           updatedAt: new Date().toISOString(),
         });
         transaction.oncomplete = () => { database.close(); resolve(); };
@@ -97,7 +97,7 @@ try {
       };
       request.onerror = () => reject(request.error);
     });
-  });
+  }, process.env.READER_FAKE_PROVIDER_URL || 'http://127.0.0.1:8799/v1');
   await panel.reload({ waitUntil: 'domcontentloaded' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
   await inject(worker, article);

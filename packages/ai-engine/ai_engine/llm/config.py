@@ -11,12 +11,13 @@ import os
 from dataclasses import dataclass, field
 from typing import Literal
 
-LlmPurpose = Literal["research", "utility"]
+LlmPurpose = Literal["research", "utility", "translation"]
 LlmTier = Literal["light", "heavy"]
 
 _DEFAULT_MODELS = {
     "research": "minimax:MiniMax-M3.1-Flash",
     "utility": "minimax:MiniMax-M3.1-Flash",
+    "translation": "minimax:MiniMax-M3.1-Flash",
 }
 _DEFAULT_FALLBACK = "deepseek:deepseek-v4-flash"
 _DEFAULT_BASE_URLS = {
@@ -70,6 +71,7 @@ def _purpose_spec(purpose: LlmPurpose) -> str:
     special = {
         "research": ("RESEARCH_LLM", "PRIMARY_LLM", "SMART_LLM"),
         "utility": ("UTILITY_LLM", "SMART_LLM", "BRIEF_LLM"),
+        "translation": ("TRANSLATION_LLM", "RESEARCH_ASSISTANT_LLM", "UTILITY_LLM", "SMART_LLM", "BRIEF_LLM"),
     }[purpose]
     return _env(*special) or _DEFAULT_MODELS[purpose]
 
@@ -201,10 +203,9 @@ def resolve_wire_spec(
 def config_snapshot() -> dict[str, object]:
     """Return a secret-free routing snapshot suitable for startup logs."""
     result: dict[str, object] = {}
-    for purpose in ("research", "utility"):
-        primary, fallback = resolve_primary_and_fallback(
-            purpose if purpose in {"research", "utility"} else "utility"
-        )
+    purposes: tuple[LlmPurpose, ...] = ("research", "utility", "translation")
+    for purpose in purposes:
+        primary, fallback = resolve_primary_and_fallback(purpose)
         result[purpose] = {
             "primary": {
                 "vendor": primary.vendor,
@@ -231,7 +232,7 @@ def config_snapshot() -> dict[str, object]:
 def resolved_route_lines() -> list[str]:
     """Human-readable, secret-free startup diagnostics."""
     lines: list[str] = []
-    purposes: tuple[LlmPurpose, LlmPurpose] = ("research", "utility")
+    purposes: tuple[LlmPurpose, ...] = ("research", "utility", "translation")
     for purpose in purposes:
         primary, fallback = resolve_primary_and_fallback(purpose)
         lines.append(

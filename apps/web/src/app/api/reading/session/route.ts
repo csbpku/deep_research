@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
-import { ReadingSessionStateSchema, ReadingSessionSyncInputSchema } from '@deep-research/shared/schemas';
+import { ReadingSessionStateSchema, ReadingSessionSyncInputSchema, ReadingSessionProgressInputSchema } from '@deep-research/shared/schemas';
 import { apiHandler, parseBody } from '../../../../lib/api-handler';
 import { prisma } from '../../../../lib/db';
 import { withRequestId } from '../../../../lib/log';
@@ -97,4 +97,19 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
     },
   });
   return NextResponse.json({ ok: true, sessions: rows.map(shapeSession), requestId });
+});
+
+/** Scroll does not resend or replace the conversation JSON. */
+export const PATCH = apiHandler<[NextRequest]>(async (req) => {
+  const requestId = withRequestId(req.headers);
+  const user = await requireReadingUser(req);
+  if (user instanceof Response) return user;
+  const input = await parseBody(req, ReadingSessionProgressInputSchema);
+  if (input instanceof NextResponse) return input;
+  const key = documentKey(input.document.url, input.document.version);
+  const updated = await prisma.$executeRaw`
+    UPDATE reading_sessions SET state = state || ${JSON.stringify(input.progress)}::jsonb,
+      "updatedAt" = NOW()
+    WHERE "userId" = ${user.id}::uuid AND "clientId" = ${input.clientId}::uuid AND "documentKey" = ${key}`;
+  return NextResponse.json({ ok: true, updated, requestId });
 });

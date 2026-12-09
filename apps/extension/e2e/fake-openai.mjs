@@ -94,4 +94,4 @@ const server = createServer(async (request, response) => {
 });
 
 const port = Number(process.env.PORT || 8799);
-server.listen(port, '127.0.0.1', () => console.log(`fake reader model listening on ${port}`));
+server.listen(port, '127.0.0.1', () => console.log(`fake reader model listening on ${server.address().port}`));

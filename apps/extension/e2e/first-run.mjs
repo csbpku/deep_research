@@ -119,7 +119,7 @@ try {
 
   const configured = await panel.evaluate(async () => {
     const database = await new Promise((resolve, reject) => {
-      const request = indexedDB.open('deep-research-reader', 4);
+      const request = indexedDB.open('deep-research-reader');
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });

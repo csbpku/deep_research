@@ -145,7 +145,7 @@ try {
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
   await panel.evaluate(async () => {
     await new Promise((resolve, reject) => {
-      const request = indexedDB.open('deep-research-reader', 4);
+      const request = indexedDB.open('deep-research-reader');
       request.onupgradeneeded = () => {
         const database = request.result;
         ['sessions', 'insights', 'annotations', 'settings', 'cache', 'jobs', 'taskInputs']

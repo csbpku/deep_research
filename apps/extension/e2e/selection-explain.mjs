@@ -95,7 +95,7 @@ try {
   // Seed the already-authenticated platform settings; PKCE has a separate E2E.
   await panel.evaluate(async origin => {
     const database = await new Promise((resolve, reject) => {
-      const open = indexedDB.open('deep-research-reader', 4);
+      const open = indexedDB.open('deep-research-reader');
       open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error);
     });
     const transaction = database.transaction('settings', 'readwrite');

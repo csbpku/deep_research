@@ -1,9 +1,9 @@
 import { editTags } from './reader-library.js';
 
 const DB_NAME = 'deep-research-reader';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const STORE_NAMES = ['sessions', 'insights', 'annotations', 'settings', 'cache', 'jobs', 'taskInputs'];
-const MAX_TRANSLATION_CACHE_ENTRIES = 500;
+const MAX_TRANSLATION_CACHE_ENTRIES = 10_000;
 const memoryStores = new Map(STORE_NAMES.map((name) => [name, new Map()]));
 
 function requestToPromise(request) {
@@ -13,19 +13,32 @@ function requestToPromise(request) {
   });
 }
 
+let databasePromise = null;
 function openDatabase() {
   if (!globalThis.indexedDB) return Promise.resolve(null);
-  return new Promise((resolve, reject) => {
+  if (databasePromise) return databasePromise;
+  databasePromise = new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
       const database = request.result;
       STORE_NAMES.forEach((name) => {
         if (!database.objectStoreNames.contains(name)) database.createObjectStore(name, { keyPath: 'id' });
       });
+      const cache = request.transaction.objectStore('cache');
+      if (!cache.indexNames.contains('updatedAt')) cache.createIndex('updatedAt', 'updatedAt');
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('无法打开本地阅读库'));
+    request.onsuccess = () => {
+      const database = request.result;
+      const reset = () => { database.close(); databasePromise = null; };
+      database.onversionchange = reset;
+      database.onclose = () => { databasePromise = null; };
+      resolve(database);
+    };
+    request.onerror = () => { databasePromise = null; reject(request.error || new Error('无法打开本地阅读库')); };
+    // Another live extension context receives versionchange and closes its
+    // handle. Never delete the database or discard existing local records.
   });
+  return databasePromise;
 }
 
 function fallbackKey(store, id) {
@@ -66,13 +79,12 @@ async function withStore(store, mode, operation) {
   if (!database) return operation(null);
   const transaction = database.transaction(store, mode);
   const objectStore = transaction.objectStore(store);
-  const result = await operation(objectStore);
-  await new Promise((resolve, reject) => {
+  const completed = new Promise((resolve, reject) => {
     transaction.oncomplete = resolve;
     transaction.onerror = () => reject(transaction.error || new Error('本地阅读库事务失败'));
     transaction.onabort = () => reject(transaction.error || new Error('本地阅读库事务中断'));
   });
-  database.close();
+  const [result] = await Promise.all([operation(objectStore), completed]);
   return result;
 }
 
@@ -282,8 +294,17 @@ export const readerStore = {
   async setSetting(id, value) {
     return put('settings', { id, value, updatedAt: new Date().toISOString() });
   },
+  async saveProgress(url, version, progress) {
+    return put('settings', { id: `progress:${sessionKey(url, version)}`, value: {
+      scrollY: Math.max(0, Number(progress.scrollY) || 0),
+      scrollHeight: Math.max(0, Number(progress.scrollHeight) || 0),
+    }, updatedAt: new Date().toISOString() });
+  },
+  async getProgress(url, version) {
+    return (await get('settings', `progress:${sessionKey(url, version)}`))?.value || {};
+  },
   async getSession(url, version = null) {
-    if (version) return get('sessions', sessionKey(url, version));
+    if (version) { const session = await get('sessions', sessionKey(url, version)); return session ? { ...session, ...await this.getProgress(url, version) } : null; }
     const normalized = pageKey(url);
     const matches = (await all('sessions')).filter((session) => pageKey(session.url) === normalized);
     return matches.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt) || '') || String(b.id).localeCompare(String(a.id)))[0] || null;
@@ -315,7 +336,7 @@ export const readerStore = {
       while (overlap && !incoming.slice(0, overlap).every((item, index) => equal(discussion[discussion.length - overlap + index], item))) overlap -= 1;
       discussion.push(...incoming.slice(overlap));
     }
-    return { ...latest, discussion, stale: Boolean(version && latest.version && version !== latest.version) };
+    return { ...latest, ...await this.getProgress(url, version || latest.version), discussion, stale: Boolean(version && latest.version && version !== latest.version) };
   },
   async saveSession(session) {
     const id = session.id || sessionKey(session.url, session.version);
@@ -593,9 +614,17 @@ export const readerStore = {
         return;
       }
       await Promise.all(values.map(value => requestToPromise(store.put(value))));
-      const all = await requestToPromise(store.getAll());
-      const stale = all.sort((a, b) => String(a.updatedAt).localeCompare(String(b.updatedAt))).slice(0, Math.max(0, all.length - MAX_TRANSLATION_CACHE_ENTRIES));
-      await Promise.all(stale.map(value => requestToPromise(store.delete(value.id))));
+      const count = await requestToPromise(store.count());
+      let excess = count - MAX_TRANSLATION_CACHE_ENTRIES;
+      if (excess > 0) await new Promise((resolve, reject) => {
+        const request = store.index('updatedAt').openCursor();
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor || excess-- <= 0) { resolve(); return; }
+          cursor.delete(); cursor.continue();
+        };
+      });
     }).catch(() => undefined);
   },
   async getCachedTranslations(keys) {
