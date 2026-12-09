@@ -4,16 +4,25 @@
 
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { prisma } from '../../../../lib/db';
 import { apiHandler } from '../../../../lib/api-handler';
 import { requireAdmin } from '../../../../lib/auth/session';
 import { withRequestId } from '../../../../lib/log';
+import { readDashboardInputs } from '../../../../lib/admin-dashboard-inputs';
 
 export const GET = apiHandler<[NextRequest]>(async (req) => {
   withRequestId(req.headers);
   const u = await requireAdmin(req);
   if (u instanceof NextResponse) return u;
 
+  if (!cached || Date.now() >= cached.expiresAt) {
+    const value = buildDashboard().catch(error => { cached = null; throw error; });
+    cached = { expiresAt: Date.now() + 10_000, value };
+  }
+  return NextResponse.json(await cached.value);
+});
+
+let cached: { expiresAt: number; value: Promise<unknown> } | null = null;
+async function buildDashboard() {
   const now = new Date();
   const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 3600 * 1000);
   const oneDayAgo = new Date(now.getTime() - 24 * 3600 * 1000);
@@ -55,131 +64,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
     topicViewedWithUnread7d,
     topicFollowed7d,
     topicUnfollowed7d,
-  ] = await Promise.all([
-    prisma.shareSubmission.count({ where: { status: 'pending' } }),
-    prisma.comment.count({ where: { promoteStatus: 'nominated' } }),
-    prisma.research.count({
-      where: { status: 'published', publishedAt: { gte: sevenDaysAgo } },
-    }),
-    prisma.aiResearchJob.count({
-      where: { createdAt: { gte: oneDayAgo } },
-    }),
-    prisma.aiResearchJob.count({
-      where: { status: 'failed', createdAt: { gte: oneDayAgo } },
-    }),
-    prisma.contentImportJob.count({
-      where: { status: 'failed' },
-    }),
-    prisma.aiResearchJob.aggregate({
-      where: { createdAt: { gte: oneMonthAgo }, status: { in: ['succeeded', 'partial'] } },
-      _sum: { costCents: true },
-    }),
-    prisma.radarSyncRun.findFirst({
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        status: true,
-        completedAt: true,
-        createdAt: true,
-        source: { select: { name: true, sourceType: true } },
-        errorCode: true,
-      },
-    }),
-    prisma.radarSyncRun.findMany({
-      where: { createdAt: { gte: todayStart, lt: tomorrowStart } },
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        status: true,
-        totalFetched: true,
-        totalNew: true,
-        totalSkipped: true,
-        totalFailed: true,
-        skippedExisting: true,
-        skippedRuleNoise: true,
-        skippedDistilledNoise: true,
-        skippedConflict: true,
-        errorCode: true,
-        createdAt: true,
-        completedAt: true,
-        source: { select: { name: true, sourceType: true } },
-      },
-    }),
-    prisma.summary.findMany({
-      where: {
-        source: 'daily',
-        syncRunId: { not: null },
-        createdAt: { gte: todayStart, lt: tomorrowStart },
-      },
-      select: {
-        distilledTotal: true,
-        distilledTier: true,
-        distilledTargetTier: true,
-        originalKind: true,
-        originalMeta: true,
-        enrichmentStatus: true,
-        readerQualityStatus: true,
-        tags: true,
-      },
-    }),
-    prisma.radarSyncDiagnostic.findMany({
-      where: {
-        kind: 'filtered',
-        createdAt: { gte: todayStart, lt: tomorrowStart },
-      },
-      distinct: ['canonicalUrl'],
-      select: { canonicalUrl: true, reasonCode: true },
-    }),
-    prisma.radarSyncDiagnostic.findMany({
-      where: {
-        kind: 'failed',
-        createdAt: { gte: todayStart, lt: tomorrowStart },
-      },
-      distinct: ['canonicalUrl'],
-      select: { canonicalUrl: true, createdAt: true },
-    }),
-    prisma.summary.findMany({
-      where: {
-        source: 'daily',
-        syncRunId: { not: null },
-        updatedAt: { gte: todayStart, lt: tomorrowStart },
-      },
-      distinct: ['canonicalUrl'],
-      select: { canonicalUrl: true, updatedAt: true },
-    }),
-    // P1.10: surface sources wedged into failure — consecutiveFailures ≥ 3.
-    // Independent of the today's runs aggregation so the operator sees chronic
-    // breakage even when today's runs haven't reported any failures yet.
-    prisma.radarSource.findMany({
-      where: { consecutiveFailures: { gte: 3 } } as Record<string, unknown>,
-      orderBy: [
-        { consecutiveFailures: 'desc' },
-        { lastErrorAt: 'desc' },
-      ] as unknown as never,
-      select: {
-        id: true,
-        name: true,
-        sourceType: true,
-        consecutiveFailures: true,
-        lastErrorCode: true,
-        lastErrorMessage: true,
-        lastErrorAt: true,
-        lastSyncAt: true,
-        autoPausedAt: true,
-        autoPauseReason: true,
-      } as unknown as never,
-    }),
-    // ADR 0010: 认知闭环 V2 关键产品事件计数
-    prisma.productEvent.count({ where: { eventName: 'topic_research_started', occurredAt: { gte: sevenDaysAgo } } }),
-    prisma.productEvent.count({ where: { eventName: 'research_plan_confirmed', occurredAt: { gte: sevenDaysAgo } } }),
-    prisma.productEvent.count({ where: { eventName: 'research_context_reused', occurredAt: { gte: sevenDaysAgo } } }),
-    prisma.productEvent.count({ where: { eventName: 'research_draft_opened', occurredAt: { gte: sevenDaysAgo } } }),
-    prisma.productEvent.count({ where: { eventName: 'research_reopened_from_topic', occurredAt: { gte: sevenDaysAgo } } }),
-    prisma.productEvent.count({ where: { eventName: 'topic_issue_viewed', occurredAt: { gte: sevenDaysAgo } } }),
-    prisma.productEvent.count({ where: { eventName: 'topic_viewed_with_unread', occurredAt: { gte: sevenDaysAgo } } }),
-    prisma.productEvent.count({ where: { eventName: 'topic_followed', occurredAt: { gte: sevenDaysAgo } } }),
-    prisma.productEvent.count({ where: { eventName: 'topic_unfollowed', occurredAt: { gte: sevenDaysAgo } } }),
-  ]);
+  ] = await readDashboardInputs(sevenDaysAgo, oneDayAgo, oneMonthAgo, todayStart, tomorrowStart);
 
   const radarRunSummary = todayRadarRuns.reduce(
     (summary, run) => {
@@ -365,7 +250,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
     { total: 0, running: 0, completed: 0, partial: 0, failed: 0 },
   );
 
-  return NextResponse.json({
+  return {
     // 待审核汇总
     pendingReviews: {
       total: pendingShares + pendingCommentNominations,
@@ -469,5 +354,5 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
       },
     },
     generatedAt: now.toISOString(),
-  });
-});
+  };
+}

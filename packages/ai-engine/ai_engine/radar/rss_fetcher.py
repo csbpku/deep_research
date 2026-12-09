@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
+
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timezone
 import html as html_lib
@@ -194,10 +197,10 @@ async def fetch_rss_candidates(
         # a dedicated path and retains its existing semantics.
         raw_feed_content = item.get("content", "").strip() or raw_description
         feed_excerpt = (
-            "" if is_wewe else _clean_wewe_content(raw_feed_content[:100_000])[:FEED_EXCERPT_MAX_CHARS]
+            "" if is_wewe else (await run_blocking(_clean_wewe_content, raw_feed_content[:100_000]))[:FEED_EXCERPT_MAX_CHARS]
         )
         description = (
-            _clean_wewe_content(raw_description)
+            (await run_blocking(_clean_wewe_content, raw_description))
             if is_wewe
             else raw_description[:2000]
         )

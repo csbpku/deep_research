@@ -66,10 +66,11 @@ def split_text_by_token_budget(text: str, max_tokens: int) -> list[TextChunk]:
     while start < len(text):
         remaining = len(text) - start
         size = min(remaining, max_tokens * 4)
-        while count_text_tokens(text[start:start + size]) > max_tokens:
-            token_count = count_text_tokens(text[start:start + size])
+        token_count = count_text_tokens(text[start:start + size])
+        while token_count > max_tokens:
             next_size = max(1, int(size * max_tokens / token_count * 0.9))
             size = min(size - 1, next_size) if size > 1 else 1
+            token_count = count_text_tokens(text[start:start + size])
 
         upper = start + size
         end = _preferred_boundary(text, start, upper)

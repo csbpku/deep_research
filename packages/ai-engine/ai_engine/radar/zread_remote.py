@@ -9,6 +9,8 @@ callers still fall back to the local CLI and then GitHub README.
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 import html as html_lib
 import json
@@ -358,7 +360,7 @@ async def fetch_zread_wiki(
                 max_clients=ZREAD_REMOTE_CONCURRENCY + 4,
             )
         else:
-            client_cm = httpx.AsyncClient(
+            client_cm = pooled_client(
                 follow_redirects=True,
                 timeout=httpx.Timeout(
                     ZREAD_REMOTE_REQUEST_TIMEOUT_SECONDS,

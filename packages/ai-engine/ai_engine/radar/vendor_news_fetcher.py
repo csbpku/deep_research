@@ -9,6 +9,8 @@ vendor is a YAML edit + a new ``radar_sources`` row, not a code change.
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import html as _html
 import logging
 import os
@@ -384,7 +386,7 @@ async def check_and_fetch_vendor_news(
         raise ValueError(f"unknown vendor: {vendor}")
 
     owns_client = client is None
-    http = client or httpx.AsyncClient(
+    http = client or pooled_client(
         timeout=15.0,
         headers={"User-Agent": "deep-research-vendor-news/0.1"},
         follow_redirects=True,

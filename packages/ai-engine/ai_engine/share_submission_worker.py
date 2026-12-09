@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
 import asyncio
 import hashlib
 import logging
@@ -239,7 +241,7 @@ async def run_one_share_submission(
     heartbeat_task = asyncio.create_task(_heartbeat_until_done(pool, lease, done))
     try:
         fetched = await fetcher(str(record["url"]))
-        markdown = html_to_markdown(fetched.content.decode("utf-8", errors="replace"))[:50000]
+        markdown = (await run_blocking(html_to_markdown, fetched.content.decode("utf-8", errors="replace")))[:50000]
         title = _infer_title(fetched, markdown)
         canonical = canonicalize_url(str(record["url"]))
         brief = await generate_brief(

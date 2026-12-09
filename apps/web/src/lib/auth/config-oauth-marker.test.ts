@@ -64,3 +64,21 @@ describe('OAuth provider marker', () => {
     expect(arg.update).not.toHaveProperty('oauthProviders');
   });
 });
+
+
+describe('session permission freshness', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('rejects a disabled account on the very next JWT check using only permission columns', async () => {
+    mocks.findUnique.mockResolvedValue({ id: 'u1', role: 'admin', disabledAt: new Date() });
+    const result = await (authConfig.callbacks!.jwt as Jwt)({ token: { uid: 'u1', role: 'admin' } } as never);
+    expect(result).toBeNull();
+    expect(mocks.findUnique).toHaveBeenCalledWith({ where: { id: 'u1' }, select: { id: true, role: true, disabledAt: true } });
+  });
+
+  it('applies demotion without waiting for a token or cache TTL', async () => {
+    mocks.findUnique.mockResolvedValue({ id: 'u1', role: 'member', disabledAt: null });
+    const result = await (authConfig.callbacks!.jwt as Jwt)({ token: { uid: 'u1', role: 'admin' } } as never);
+    expect(result).toMatchObject({ uid: 'u1', role: 'member', disabledAt: null });
+  });
+});

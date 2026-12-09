@@ -6,6 +6,8 @@ The reviewer decides whether a claim matches the resolved value.
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import json
 import os
 import re
@@ -50,7 +52,7 @@ async def _get_json(
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any] | None:
     owns_client = client is None
-    http_client = client or httpx.AsyncClient(timeout=10.0)
+    http_client = client or pooled_client(timeout=10.0)
     try:
         response = await http_client.get(url, headers=headers)
         response.raise_for_status()
@@ -194,7 +196,7 @@ async def resolve_arxiv_paper(
     """Resolve arXiv title/authors/date/version from the arXiv API feed."""
     url = f"https://export.arxiv.org/api/query?id_list={identifier}"
     owns_client = client is None
-    http_client = client or httpx.AsyncClient(timeout=10.0)
+    http_client = client or pooled_client(timeout=10.0)
     try:
         response = await http_client.get(url)
         response.raise_for_status()

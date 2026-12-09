@@ -385,6 +385,7 @@ async def _with_token_reservation(
     budget_user_id: str | None,
     call: Callable[[], Awaitable[TextGenerationResult]],
     consumed_estimate: Callable[[], tuple[int, int]] | None = None,
+    estimated_tokens: int | None = None,
 ) -> TextGenerationResult:
     """Reserve, run, settle.
 
@@ -395,11 +396,11 @@ async def _with_token_reservation(
     """
     ensure_live_calls_allowed()
     original_call = call
+    estimate = estimated_tokens if estimated_tokens is not None else estimate_call_tokens(
+        user_prompt=user_prompt, system_prompt=system_prompt, max_output_tokens=max_tokens,
+    )
 
     async def metered_call() -> TextGenerationResult:
-        estimate = estimate_call_tokens(
-            user_prompt=user_prompt, system_prompt=system_prompt, max_output_tokens=max_tokens,
-        )
         with reserve_attempt(estimate) as attempt:
             try:
                 lane_token = interactive_call.set(is_interactive(operation))
@@ -432,11 +433,7 @@ async def _with_token_reservation(
 
     reservation = await reserve_llm_tokens(
         operation=operation,
-        requested_tokens=estimate_call_tokens(
-            user_prompt=user_prompt,
-            system_prompt=system_prompt,
-            max_output_tokens=max_tokens,
-        ),
+        requested_tokens=estimate,
         user_id=budget_user_id,
     )
     try:
@@ -534,6 +531,7 @@ async def generate_text(
             started_at = time.monotonic()
             try:
                 result = await _with_token_reservation(
+                    estimated_tokens=max(1, estimated_input + max(0, max_tokens)),
                     operation=operation,
                     user_prompt=user_prompt,
                     system_prompt=system_prompt,
@@ -629,6 +627,7 @@ async def generate_vision(
     """Generate text grounded in a browser-supplied image, with normal routing and audit."""
     if image_media_type not in {"image/png", "image/jpeg", "image/webp"}:
         raise ValueError("unsupported image media type")
+    vision_estimate = count_text_tokens(user_prompt) + count_text_tokens(system_prompt or "")
     emitted_parts: list[str] = []
 
     async def emit(value: str) -> None:
@@ -637,7 +636,7 @@ async def generate_vision(
             await on_delta(value)
 
     def consumed_estimate() -> tuple[int, int]:
-        return (count_text_tokens(user_prompt) + count_text_tokens(system_prompt or "") + 1536,
+        return (vision_estimate + 1536,
                 count_text_tokens("".join(emitted_parts))) if emitted_parts else (0, 0)
 
     primary_spec = _llm_spec("light", llm_spec)
@@ -662,6 +661,7 @@ async def generate_vision(
             started_at = time.monotonic()
             try:
                 result = await _with_token_reservation(
+                    estimated_tokens=max(1, vision_estimate + max(0, max_tokens + 1536)),
                     operation=operation,
                     # Image payload tokens are provider-specific. Reserve a
                     # conservative fixed allowance without counting base64 as text.
@@ -896,13 +896,12 @@ async def stream_text(
         emitted_parts.append(value)
         await on_delta(value)
 
+    prompt_estimate = count_text_tokens(user_prompt) + count_text_tokens(system_prompt or "")
+
     def consumed_estimate() -> tuple[int, int]:
         if not emitted_parts:
             return (0, 0)
-        prompt = count_text_tokens(user_prompt) + (
-            count_text_tokens(system_prompt) if system_prompt else 0
-        )
-        return (prompt, count_text_tokens("".join(emitted_parts)))
+        return (prompt_estimate, count_text_tokens("".join(emitted_parts)))
 
     for route_index, route_spec in enumerate(routes):
         used_fallback = route_index > 0
@@ -926,6 +925,7 @@ async def stream_text(
                     max_tokens=max_tokens,
                     budget_user_id=budget_user_id,
                     consumed_estimate=consumed_estimate,
+                    estimated_tokens=max(1, prompt_estimate + max(0, max_tokens)),
                     call=lambda: _stream_text_once(
                         llm_spec=route_spec,
                         user_prompt=user_prompt,

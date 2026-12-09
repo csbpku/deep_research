@@ -23,6 +23,8 @@ before the sync pipeline has stored it or recorded a durable disposition.
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import html as _html
 import logging
 import re as _re
@@ -286,7 +288,7 @@ async def fetch_vendor_changelog(
     max_entries = max(1, min(60, int(config.get("max_entries", 30))))
 
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=15.0, headers={"User-Agent": _USER_AGENT}, follow_redirects=True)
+    http = client or pooled_client(timeout=15.0, headers={"User-Agent": _USER_AGENT}, follow_redirects=True)
     candidates: list[RadarCandidate] = []
     seen_urls: set[str] = set()
 

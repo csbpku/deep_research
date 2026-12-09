@@ -58,6 +58,7 @@ from ai_engine.scoring.scoring_profiles import (
 from ai_engine.llm.config import resolve_spec
 from ai_engine.llm.usage_audit import record_llm_degraded
 from ai_engine.llm.input_text import model_readable_text
+from ai_engine.blocking import run_blocking
 from ai_engine.llm.work_budget import WorkBudgetExceeded
 from ai_engine.text_chunking import TextChunk, count_text_tokens, split_text_by_token_budget
 
@@ -966,7 +967,7 @@ async def _anthropic_scorer_impl(
 
     llm_spec = resolve_spec("utility")
     async with _measure_scoring_stage("prepare"):
-        content_for_scoring = _prepare_scoring_content(
+        content_for_scoring = await run_blocking(_prepare_scoring_content,
             title,
             content,
             source_type=source_type,
@@ -2149,7 +2150,7 @@ async def score_with_llm(
     repeat the complete primary/fallback route and amplify outages. A custom
     scorer remains retryable for test and extension compatibility.
     """
-    content = model_readable_text(content)
+    content = await run_blocking(model_readable_text, content)
     profile = profile or active_profile()
     llm_spec = resolve_spec("utility")
     verified_arxiv_title = _verified_arxiv_source_title(

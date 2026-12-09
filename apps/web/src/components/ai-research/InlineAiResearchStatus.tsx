@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, Clock3, RotateCw } from 'lucide-react';
 import NextLink from 'next/link';
 
@@ -27,6 +27,8 @@ import { ReviewClaimsPanel, type ReviewClaimRun } from '@/components/ai-research
 import { ResearchChatPanel } from '@/components/ai-research/ResearchChatPanel';
 import { KnowledgeCardComposer } from '@/components/KnowledgeCardComposer';
 import type { AiResearchConversationDetail } from '@/lib/ai-research-chat';
+
+import { usePageVisible } from '@/lib/use-page-visible';
 
 interface InlineJob {
   jobId: string;
@@ -147,22 +149,40 @@ export function InlineAiResearchStatus({
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [reportOpen, setReportOpen] = useState(true);
+  const [streamOpen, setStreamOpen] = useState(false);
+  const visible = usePageVisible();
+  const reads = useRef({ jobId, full: true, etag: '' });
+  if (reads.current.jobId !== jobId) reads.current = { jobId, full: true, etag: '' };
   const query = useQuery<InlineJob>({
     queryKey: ['inline-ai-research', jobId],
+    enabled: visible,
     queryFn: async () => {
-      const response = await fetch(`/api/ai-research/${jobId}`, { cache: 'no-store' });
+      const old = queryClient.getQueryData<InlineJob>(['inline-ai-research', jobId]);
+      const full = reads.current.full || !old;
+      const response = await fetch(`/api/ai-research/${jobId}${full ? '' : '?view=progress'}`, {
+        cache: 'no-store', headers: !full && reads.current.etag ? { 'if-none-match': reads.current.etag } : {},
+      });
+      if (response.status === 304 && old) return old;
       if (!response.ok) throw await toApiHttpError(response, '读取调研状态失败');
-      return (await response.json()) as InlineJob;
+      reads.current.etag = full ? '' : response.headers.get('etag') ?? '';
+      const value = await response.json() as InlineJob;
+      reads.current.full = false;
+      if (!full && TERMINAL.has(value.finalStatus ?? value.status)) {
+        const detail = await fetch(`/api/ai-research/${jobId}`, { cache: 'no-store' });
+        if (!detail.ok) throw await toApiHttpError(detail, '读取调研结果失败');
+        return await detail.json() as InlineJob;
+      }
+      return full ? value : { ...old, ...value } as InlineJob;
     },
     retry: retryOnceAi,
-    refetchInterval: (data) => shouldPollInlineResearch(data.state.data) ? 5_000 : false,
+    refetchInterval: (data) => visible && !streamOpen && shouldPollInlineResearch(data.state.data) ? 5_000 : false,
   });
 
   const liveStatus = query.data?.finalStatus ?? query.data?.status;
   const liveTerminal = !!liveStatus && TERMINAL.has(liveStatus) && !shouldPollInlineResearch(query.data);
 
   useEffect(() => {
-    if (liveTerminal) return;
+    if (liveTerminal || !visible) return;
     const controller = new AbortController();
     let cancelled = false;
 
@@ -174,6 +194,7 @@ export function InlineAiResearchStatus({
         });
         if (!response.ok || !response.body) return;
 
+        setStreamOpen(true);
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
@@ -187,7 +208,8 @@ export function InlineAiResearchStatus({
             const dataLine = frame.split('\n').find((line) => line.startsWith('data: '));
             if (!dataLine) continue;
             const payload = JSON.parse(dataLine.slice(6)) as Partial<InlineJob> & { finalStatus?: string | null };
-            if (payload.status === 'failed' || payload.finalStatus === 'failed') {
+            if (TERMINAL.has(payload.finalStatus ?? payload.status ?? '')) {
+              reads.current.full = true;
               queryClient.invalidateQueries({ queryKey: ['inline-ai-research', jobId] });
             }
             queryClient.setQueryData<InlineJob>(['inline-ai-research', jobId], (old) => {
@@ -197,7 +219,9 @@ export function InlineAiResearchStatus({
           }
         }
       } catch {
-        // Polling remains active as the durable fallback when SSE is unavailable.
+        // Polling resumes as the durable fallback when SSE is unavailable.
+      } finally {
+        if (!cancelled) setStreamOpen(false);
       }
     }
 
@@ -205,8 +229,9 @@ export function InlineAiResearchStatus({
     return () => {
       cancelled = true;
       controller.abort();
+      setStreamOpen(false);
     };
-  }, [jobId, liveTerminal, queryClient]);
+  }, [jobId, liveTerminal, queryClient, visible]);
 
   if (query.isLoading) {
     return (

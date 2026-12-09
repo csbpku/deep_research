@@ -18,6 +18,8 @@ Reference: https://hn.algolia.com/api
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
@@ -60,7 +62,7 @@ async def fetch_hn_algolia(
     )
 
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=timeout)
+    http = client or pooled_client(timeout=timeout)
     candidates: list[RadarCandidate] = []
 
     try:

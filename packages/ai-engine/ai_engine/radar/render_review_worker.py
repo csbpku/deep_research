@@ -16,6 +16,8 @@ fail enrichment; they are persisted as ``unavailable`` or
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 import json
 import logging
@@ -392,7 +394,7 @@ async def _run_browser_service(
     )
     endpoint = service_url.rstrip("/") + "/review"
     try:
-        async with httpx.AsyncClient(timeout=timeout_seconds + 5) as client:
+        async with pooled_client(timeout=timeout_seconds + 5) as client:
             response = await client.post(
                 endpoint,
                 headers={

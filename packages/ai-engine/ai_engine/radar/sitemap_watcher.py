@@ -9,6 +9,8 @@ Storage uses a state JSON file on disk (no DB dependency).
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import json
 import logging
 import os
@@ -142,7 +144,7 @@ async def check_updates(
         raise ValueError(f"unknown vendor: {vendor}")
 
     owns_client = client is None
-    http = client or httpx.AsyncClient(
+    http = client or pooled_client(
         timeout=15.0,
         headers={"User-Agent": "deep-research-sitemap-watcher/0.1"},
     )

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
 from dataclasses import dataclass, replace
 import json
 
@@ -22,7 +24,7 @@ async def prepare_shared_evidence(title: str, content: str, *, is_excerpt: bool 
     from ai_engine.llm.config import resolve_spec
     from ai_engine.radar.distilled_scorer import _extract_scoring_evidence
 
-    readable = model_readable_text(content)
+    readable = await run_blocking(model_readable_text, content)
     chunks = split_text_by_token_budget(readable, 6000)
     if len(chunks) <= 1:
         return SharedEvidence(readable, is_excerpt, len(chunks), len(chunks))

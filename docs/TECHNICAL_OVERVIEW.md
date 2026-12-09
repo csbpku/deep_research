@@ -35,6 +35,16 @@ Deep Research 是面向个人和小团队的技术调研平台，负责：
 
 ## 3. 核心数据流
 
+### 后台队列与进度
+
+AI engine 用一条独立非池化 PostgreSQL `LISTEN` 连接唤醒调研、事实审核、分享抓取、导入、雷达投稿与证据交接 worker。通知只携带队列名；启动及重连执行全量检查，独立巡检每 60 秒用一个 SQL 快照检查待处理状态与过期租约。通知不替代持久队列，领取仍用 `FOR UPDATE SKIP LOCKED`，保留重试时间、心跳和租约恢复；导入与调研共享进程连接池及统一 reaper。退出时先取消并等待全部 worker 与统一 reaper，再 drain 审计，随后关闭 LISTEN 与 HTTP 池，最后关闭数据库连接池；中间资源关闭异常时仍按该顺序完成后续清理。
+
+调研 checkpoint 做脏值校验，同阶段最多每 4 秒落盘一次，阶段变化和终态立即落盘；来源仅 upsert 新增或变更项，成功终态仍清理最终未采用来源。Web 用共享 `LISTEN ai_job_progress` 读取轻量 SSE 快照，保留重连检查、60 秒数据库兜底及 20 秒无查询心跳；SSE 打开时暂停客户端 5 秒轮询，隐藏页面暂停监听和定时刷新。`?view=progress` 支持私有 ETag/304，任务列表直接读 Prisma。完整结果以 `artifact.content` 和 `reviewRun.claims` 为准，原始正文可通过 `?include=raw` 显式读取。
+
+鉴权没有跨请求的允许结果缓存：JWT 每次窄查 `id / role / disabledAt`，Reader 每次用一条 SQL 同查用户和令牌吊销；客户端会话只用于展示。Admin 数据聚合缓存 10 秒，每次 HTTP 请求仍重新鉴权。待审与未读横幅在独立 Suspense 中加载。
+
+HTTP 调用在应用 lifespan 内共享 HTTP/2 keep-alive transport，Cookie 与请求头按客户端隔离；SSRF 抓取逐跳异步解析并验证全部 IP，固定 IP 的连接池按原始 origin 隔离。HTML/PDF 等同步解析在线程中执行，最多一个解析并发，取消后待线程结束才释放容量。应用存活期间将 CPython GIL 调度片限制至 0.5ms，最后一个 lifespan 结束后恢复。该调度优化不改变解析内容、预算校验或 Reader/OCR 协议。
+
 ### 雷达
 
 ```text
@@ -199,7 +209,7 @@ Token 用量预算由 `LLM_TOKEN_BUDGET_USER_LIMIT`、`LLM_TOKEN_BUDGET_USER_PER
 
 Radar 列表和 summary surface 使用数据库生成的 `isPublicScoreValid`、`isReaderItem` 与有界 excerpt，公开分页最多 100 项。搜索使用持久向量及 GIN 候选、单次窗口计数，分页后再高亮和补齐研究详情；排序仍保留判断时效与个人草稿权限。研究库列表返回 excerpt，详情保留完整正文与安全披露，历史审核快照通过 `?include=audits` 按需加载。
 
-噪声引用保护使用 20 表同步维护的 `url_references` 候选索引，最终比较复用原有 URL/UUID 规范化规则，索引回填未就绪时拒绝作出无引用判断。导入 worker 复用应用连接池，保留自己的租约回收。预算原子计数与原始账本同事务提交，用户窗口精确滚动、平台窗口按 UTC；Radar 单篇首次真实模型调用前统一预留，缓存/墓碑跳过不写额度账本。独立 CLI 保留显式连接生命周期。usage audit 单独使用非阻塞的有界异步批量队列：溢出或毒丸行告警计数后降级，瞬态故障退避重试；服务退出在关闭连接池前尝试 drain，默认 10 秒截止，逾期取消并告警未确认落盘数量。无损空间维护、迁移锁与恢复步骤见 [数据库维护手册](./operations/database-maintenance.md)。
+噪声引用保护使用 20 表同步维护的 `url_references` 候选索引，最终比较复用原有 URL/UUID 规范化规则，索引回填未就绪时拒绝作出无引用判断。导入 worker 复用应用连接池，表级租约恢复规则由进程统一 reaper 执行。预算原子计数与原始账本同事务提交，用户窗口精确滚动、平台窗口按 UTC；Radar 单篇首次真实模型调用前统一预留，缓存/墓碑跳过不写额度账本。独立 CLI 保留显式连接生命周期。usage audit 单独使用非阻塞的有界异步批量队列：溢出或毒丸行告警计数后降级，瞬态故障退避重试；服务退出在关闭连接池前尝试 drain，默认 10 秒截止，逾期取消并告警未确认落盘数量。无损空间维护、迁移锁与恢复步骤见 [数据库维护手册](./operations/database-maintenance.md)。
 
 ## 5. 认证与权限
 

@@ -18,11 +18,15 @@ summary 候选）并把状态推进到 completed / duplicate / failed。
 
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
 import asyncio
 import hashlib
 import logging
 import os
 import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -42,9 +46,17 @@ MAX_ATTEMPTS = int(os.environ.get("WORKER_MAX_RETRIES", "3"))
 CONCURRENCY = int(os.environ.get("RADAR_SUBMISSION_CONCURRENCY", "2"))
 
 # 来自 apps/web/src/lib/radar/submissions/detect.ts —— 必须保持一致
+def _default_web_data_dir() -> str:
+    # Source checkouts and the shallow /app container layout are both valid.
+    for parent in Path(__file__).resolve().parents:
+        web = parent / "apps" / "web"
+        if web.is_dir():
+            return str(web / "data")
+    return "/app/data"
+
+
 IMPORT_TMP_DIR = os.environ.get("IMPORT_TEMP_DIR") or os.path.join(
-    os.environ.get("APP_WEB_DATA_DIR", "/Users/shaobo.chen/deep_research/apps/web/data"),
-    "import-tmp",
+    os.environ.get("APP_WEB_DATA_DIR") or _default_web_data_dir(), "import-tmp",
 )
 
 EXT_BY_KIND: dict[str, str] = {
@@ -73,6 +85,7 @@ async def _claim_one(pool: Any) -> dict[str, Any] | None:
                     FROM "radar_submissions"
                     WHERE "status" IN ('type_detected', 'extracting', 'scoring')
                       AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" < now())
+                      AND ("nextRetryAt" IS NULL OR "nextRetryAt" <= now())
                     ORDER BY "createdAt" ASC
                     FOR UPDATE SKIP LOCKED
                     LIMIT 1
@@ -176,8 +189,7 @@ def _url_kind(url: str) -> str:
 
 
 async def _read_file(path: str) -> bytes:
-    with open(path, "rb") as f:
-        return f.read()
+    return await asyncio.to_thread(Path(path).read_bytes)
 
 
 class PdfTextExtractionError(ValueError):
@@ -290,7 +302,7 @@ async def _create_summary_for_file(
     new_id = str(__import__("uuid").uuid4())
     canonical_url = f"upload://{file_kind}/{sha256}"
     title = filename or f"upload-{sha256[:8]}"
-    text = _markdown_or_text(content, file_kind)
+    text = (await run_blocking(_markdown_or_text, content, file_kind))
     snippet = text[:500]
     async with pool.connection() as conn:
         async with conn.transaction():
@@ -467,7 +479,7 @@ async def _process_one(pool: Any, row: dict[str, Any]) -> bool:
                 status="type_detected",
                 error_code=type(exc).__name__,
                 error_message=str(exc)[:500],
-                next_retry_at="now() + interval '30 seconds'",
+                next_retry_at=datetime.now(timezone.utc) + timedelta(seconds=30),
                 clear_lease=True,
             )
         logger.warning(

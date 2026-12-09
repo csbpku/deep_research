@@ -31,6 +31,8 @@ fast path (no embedding calls).
 
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
@@ -2599,7 +2601,7 @@ async def _hydrate_source_snippets(
                 content_type = document.content_type.split(";", 1)[0].strip().lower()
                 if content_type in {"text/html", "application/xhtml+xml"}:
                     html = document.content.decode("utf-8", errors="replace")
-                    body = _extract_source_body(html, url)
+                    body = (await run_blocking(_extract_source_body, html, url))
                 elif content_type in {"text/plain", "text/markdown"}:
                     body = document.content.decode("utf-8", errors="replace")
                 else:
@@ -5488,9 +5490,9 @@ class GptResearcherAdapter(ResearchEngineAdapter):
                 source = fetched.adapter_source
                 document = getattr(fetched, "fetched_doc", None)
                 if document is not None and "html" in document.content_type.lower():
-                    relevant = select_relevant_user_source_sections(
+                    relevant = (await run_blocking(select_relevant_user_source_sections,
                         document.content.decode("utf-8", errors="replace"), job.request.topic,
-                    )
+                    ))
                     if relevant and _usable_source_snippet(relevant):
                         source = replace(source, snippet=relevant)
                 job.sources = _merge_sources(job.sources, [source])
@@ -5608,7 +5610,7 @@ class GptResearcherAdapter(ResearchEngineAdapter):
             return
 
         topic = job.request.topic
-        context = model_readable_text((job.request.context or "").strip())
+        context = await run_blocking(model_readable_text, (job.request.context or "").strip())
         is_chat = job.request.request_id.startswith("chat-")
         # Source refs can be hydrated from arbitrary web pages, and the
         # persisted context often contains the extracted body of the same
@@ -5622,11 +5624,14 @@ class GptResearcherAdapter(ResearchEngineAdapter):
             sanitized, _ = _sanitize_external_instruction_text(raw)
             return sanitized.strip()
 
-        src_lines = "\n".join(
-            f"- 标题: {untrusted_fragment(s.title or s.canonical_key)}\n"
-            f"  原文摘录: {untrusted_fragment(s.snippet or '')}"
-            for s in job.sources
-        ) if job.sources else ""
+        source_snapshot = tuple(job.sources)
+        def source_lines() -> str:
+            return "\n".join(
+                f"- 标题: {untrusted_fragment(s.title or s.canonical_key)}\n"
+                f"  原文摘录: {untrusted_fragment(s.snippet or '')}"
+                for s in source_snapshot
+            ) if source_snapshot else ""
+        src_lines = await run_blocking(source_lines)
 
         token_input_total = 0
         token_output_total = 0

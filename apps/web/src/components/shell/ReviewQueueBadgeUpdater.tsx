@@ -13,12 +13,13 @@ interface Counts {
  *  The badge's initial number is server-rendered; this only replaces the DOM
  *  text after the first client fetch or a review-queue invalidation.
  */
-export function ReviewQueueBadgeUpdater({ initial }: { initial: number }) {
+export function ReviewQueueBadgeUpdater({ initial, initialCounts }: { initial: number; initialCounts?: Counts }) {
   const [count, setCount] = useState(initial);
-  const [overdue, setOverdue] = useState(0);
-  const [learningStale, setLearningStale] = useState(0);
+  const [overdue, setOverdue] = useState(initialCounts?.judgementOverdue ?? 0);
+  const [learningStale, setLearningStale] = useState(initialCounts?.learningStale ?? 0);
   const { data } = useQuery<Counts>({
     queryKey: ['review-queue-count'],
+    initialData: initialCounts ?? { total: initial },
     queryFn: async () => {
       const res = await fetch('/api/review/count');
       if (!res.ok) throw new Error('count failed');
@@ -35,7 +36,9 @@ export function ReviewQueueBadgeUpdater({ initial }: { initial: number }) {
 
   useEffect(() => {
     document.querySelectorAll('[data-review-queue-badge]').forEach(node => {
-      node.textContent = count > 99 ? '99+' : String(count);
+      const label = node.querySelector('.MuiChip-label') ?? node;
+      label.textContent = count > 99 ? '99+' : String(count);
+      (node as HTMLElement).style.display = count > 0 ? 'inline-flex' : 'none';
       const hints: string[] = [];
       if (overdue > 0) hints.push(`${overdue} 条判断长期未复核`);
       if (learningStale > 0) hints.push(`${learningStale} 篇学习长期未复习`);

@@ -163,6 +163,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     // same visible control before inspecting the plan; all ordering and
     // submission assertions below remain unchanged.
     await expandThread();
+    await assertOrder();
     await chat.getByText(/^我会围绕/u).scrollIntoViewIfNeeded();
     await page.screenshot({ path: `test-results/research-reliability-${viewport.width}.png`, fullPage: true });
     await page.getByRole('button', { name: '开始调研', exact: true }).click();

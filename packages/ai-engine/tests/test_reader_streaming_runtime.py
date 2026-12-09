@@ -167,3 +167,8 @@ async def test_fallback_model_output_is_returned_but_never_cached_under_primary(
     assert rows[0]["t"] == "fallback translation"
     assert rows[-1] == {"type": "done", "cacheable": False}
     assert not tr._cache
+
+
+@pytest.mark.parametrize("text,expected", [("中A文B", 5), ("中 文\n中", 6), ("abcd中文", 4), ("😀中😀", 8), ("", 0)])
+def test_reading_estimate_rounds_cjk_once_across_grouped_runs(text: str, expected: int) -> None:
+    assert count_text_tokens(text, reading_context=True) == expected

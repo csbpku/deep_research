@@ -394,7 +394,9 @@ describe('GET /api/ai-research/[jobId] evidence workspace', () => {
     const response = await GET(request(), { params: Promise.resolve({ jobId: JOB_ID }) });
     const payload = await response.json();
 
-    expect(payload.review).toMatchObject({ phase: 'queued', status: 'queued', claims: [] });
+    expect(payload.review).toMatchObject({ phase: 'queued', status: 'queued' });
+    expect(payload.review.claims).toBeUndefined();
+    expect(payload.reviewRun.claims).toEqual([]);
     expect(payload.reviewRun).toMatchObject({ executionStatus: 'queued', isCurrentRevision: true });
   });
 
@@ -464,7 +466,8 @@ describe('GET /api/ai-research/[jobId] evidence workspace', () => {
     const payload = await response.json();
 
     expect(currentRevisionHash).not.toBe('old-revision');
-    expect(payload.review).toMatchObject({ status: 'stale', claims: [], summary: null });
+    expect(payload.review).toMatchObject({ status: 'stale', summary: null });
+    expect(payload.review.claims).toBeUndefined();
     expect(payload.reviewRun).toMatchObject({ executionStatus: 'stale', isCurrentRevision: false });
   });
 

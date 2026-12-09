@@ -5,6 +5,9 @@ are server-owned snapshots; callers cannot supply arbitrary field updates.
 """
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
+
 import fcntl
 import hashlib
 import json
@@ -532,7 +535,7 @@ async def recover(pool: Any, actor: str, batch: str, *, limit: int = 1) -> dict[
                     fetched = await safe_fetch(url, allowed_hosts=(parts.hostname,), max_bytes=512_000, timeout=15.0, max_redirects=2)
                     if fetched.status != 200 or urlsplit(fetched.url).hostname != parts.hostname:
                         raise ValueError('source identity or status mismatch')
-                    text = _extract_article_content(fetched.content.decode('utf-8', errors='replace'), fetched.url, target['sourceType'], max_chars=18_000)
+                    text = (await run_blocking(_extract_article_content, fetched.content.decode('utf-8', errors='replace'), fetched.url, target['sourceType'], max_chars=18_000))
                 if not _usable_content(text, source_type=target['sourceType'], url=url):
                     raise ValueError('source unavailable or insufficient evidence')
                 state['evidence'] = {'url': url, 'chars': len(text), 'sha256': hashlib.sha256(text.encode()).hexdigest()}

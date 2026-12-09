@@ -1,7 +1,4 @@
-// SSE progress stream for AI research jobs.
-// The job engine currently exposes snapshots, not token deltas. This route
-// turns those snapshots into a low-latency progress stream for the UI while
-// keeping the existing GET endpoint as the durable/fallback read path.
+// Shared PostgreSQL wakeups accelerate durable private snapshots; 60s sweeps recover notification loss.
 
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
@@ -12,65 +9,11 @@ import { apiHandler } from '../../../../../lib/api-handler';
 import { requireUser } from '../../../../../lib/auth/session';
 import { toApiErrorResponse } from '../../../../../lib/errors';
 import { withRequestId } from '../../../../../lib/log';
-import { getWebEnv } from '../../../../../lib/env';
-import { fetchAiEngine } from '../../../../../lib/ai-bff/fetch-ai-engine';
+import { readJobProgress } from '../../../../../lib/ai-bff/job-progress';
+import { progressListener } from '../../../../../lib/ai-bff/progress-listener';
 
 const IdParam = z.object({ jobId: z.string().uuid() });
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'partial']);
-
-interface UpstreamJobSnapshot {
-  status: string;
-  final_status?: string | null;
-  current_step?: string | null;
-  sources_count?: number;
-  partial_sources_count?: number;
-  failed_sources_count?: number;
-  error_stage?: string | null;
-  error_code?: string | null;
-  error_message?: string | null;
-  review?: Record<string, unknown> | null;
-  research_progress?: Record<string, unknown> | null;
-}
-
-interface StreamJobSnapshot {
-  status: string;
-  finalStatus: string | null;
-  currentStep: string | null;
-  sourcesCount: number;
-  partialSourcesCount: number;
-  failedSourcesCount: number;
-  errorStage: string | null;
-  errorCode: string | null;
-  errorMessage: string | null;
-  review: Record<string, unknown> | null;
-  researchProgress: Record<string, unknown> | null;
-}
-
-function toStreamSnapshot(value: UpstreamJobSnapshot): StreamJobSnapshot {
-  return {
-    status: value.status,
-    finalStatus: value.final_status ?? null,
-    currentStep: value.current_step ?? null,
-    sourcesCount: value.sources_count ?? 0,
-    partialSourcesCount: value.partial_sources_count ?? 0,
-    failedSourcesCount: value.failed_sources_count ?? 0,
-    errorStage: value.error_stage ?? null,
-    errorCode: value.error_code ?? null,
-    errorMessage: value.error_message ?? null,
-    review: value.review ?? null,
-    researchProgress: value.research_progress ?? null,
-  };
-}
-
-function waitFor(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => {
-      clearTimeout(timer);
-      resolve();
-    }, { once: true });
-  });
-}
 
 export const GET = apiHandler<[NextRequest, { params: Promise<{ jobId: string }> }]>(async (req, ctx) => {
   const requestId = withRequestId(req.headers);
@@ -100,42 +43,51 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ jobId: string }>
     });
   }
 
-  const upstreamUrl = `${getWebEnv().AI_ENGINE_URL.replace(/\/$/u, '')}/api/ai/jobs/${parsed.data.jobId}`;
+  const jobId = parsed.data.jobId;
   const encoder = new TextEncoder();
+  const abort = new AbortController();
+  req.signal.addEventListener('abort', () => abort.abort(), { once: true });
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const send = (event: string, data: unknown) => {
-        controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
-      };
-
+      let dirty = true;
+      let wake: (() => void) | undefined;
+      const notify = () => { dirty = true; wake?.(); };
+      const unsubscribe = progressListener.subscribe(jobId, notify);
+      let last = '';
+      let lastRead = 0;
       try {
-        while (!req.signal.aborted) {
-          const fetched = await fetchAiEngine<UpstreamJobSnapshot>({
-            url: upstreamUrl,
-            requestId,
-            context: 'ai.bff.progress_stream',
-            retry: false,
-            // Keep the stream's snapshot read budget aligned with the
-            // durable status endpoint. A transient DB-pool wait should end
-            // one SSE connection only after 15s; polling remains the fallback.
-            timeoutMs: 15_000,
-          });
-          if (!fetched.ok) {
-            send('error', { code: fetched.code, message: fetched.message });
-            break;
+        while (!abort.signal.aborted && !req.signal.aborted) {
+          if (dirty || Date.now() - lastRead >= 60_000) {
+            dirty = false;
+            const snapshot = await readJobProgress(jobId, user.id);
+            lastRead = Date.now();
+            if (!snapshot) break; // disabled/deleted/ownership changed: fail closed
+            const data = JSON.stringify(snapshot);
+            if (data !== last) {
+              controller.enqueue(encoder.encode(`event: progress\ndata: ${data}\n\n`));
+              last = data;
+            }
+            if (TERMINAL.has(snapshot.finalStatus) &&
+                !['queued', 'reviewing'].includes(snapshot.review?.status ?? snapshot.review?.phase ?? '')) break;
           }
-
-          const snapshot = toStreamSnapshot(fetched.body);
-          send('progress', snapshot);
-          if (TERMINAL.has(snapshot.finalStatus ?? snapshot.status)) break;
-          await waitFor(1_000, req.signal);
+          if (dirty) continue;
+          await new Promise<void>(resolve => {
+            const done = () => { clearTimeout(timer); abort.signal.removeEventListener('abort', done); wake = undefined; resolve(); };
+            const timer = setTimeout(done, 20_000);
+            wake = done;
+            abort.signal.addEventListener('abort', done, { once: true });
+            if (abort.signal.aborted) done();
+          });
+          if (!abort.signal.aborted) controller.enqueue(encoder.encode(': keepalive\n\n'));
         }
-      } catch (error) {
-        send('error', { code: ERROR_CODES.AI_ENGINE_UNAVAILABLE, message: String(error) });
+      } catch {
+        // Closing restores client polling; never expose raw database errors.
       } finally {
-        controller.close();
+        unsubscribe();
+        if (!abort.signal.aborted) controller.close();
       }
     },
+    cancel() { abort.abort(); },
   });
 
   return new Response(stream, {

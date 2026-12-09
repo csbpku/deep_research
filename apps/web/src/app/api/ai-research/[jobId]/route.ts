@@ -1,10 +1,7 @@
-// BFF handler: 查询 AI 调研任务状态（架构 §七 GET /api/ai-research/{id}/status）。
-//
-// 前端每 5s 轮询本端，本端反代 ai-engine GET /api/ai/jobs/{id}。
-// 验收 4：状态轮询 ≤5s 间隔 —— 由前端 useQuery { refetchInterval: 5000 } 负责；
-// BFF 的单次上游等待预算独立于轮询间隔，不能用 5s 硬超时截断一次正常状态读取。
+// Full result read, plus a private ETag-enabled ?view=progress projection.
 
 import { NextResponse } from 'next/server';
+import { progressResponse, readJobProgress } from '../../../../lib/ai-bff/job-progress';
 import type { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { ERROR_CODES } from '@deep-research/shared/errors';
@@ -98,6 +95,12 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ jobId: string }>
       requestId,
       details: parsed.error.flatten(),
     });
+  }
+
+  if (new URL(req.url).searchParams.get('view') === 'progress') {
+    const snapshot = await readJobProgress(parsed.data.jobId, u.id);
+    if (!snapshot) return toApiErrorResponse({ code: ERROR_CODES.AI_JOB_NOT_FOUND, message: '任务不存在', requestId });
+    return progressResponse(req, snapshot);
   }
 
   // 归属校验（W9 code review 修订，S0 越权）：
@@ -522,7 +525,7 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ jobId: string }>
         version: reportVersion,
         mimeType: 'text/markdown',
         content: reportContent,
-        rawContent: rawReportContent,
+        ...(new URL(req.url).searchParams.get('include') === 'raw' ? { rawContent: rawReportContent } : {}),
         payload: null,
         sourceRefs: allEvidenceSources.map((source) => ({
           type: sourceRefType(source.sourceRef),
@@ -571,14 +574,16 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ jobId: string }>
     context: parsedBrief.success ? parsedBrief.data.context ?? job.context : job.context,
     sourceRefs: storedSourceRefs,
     brief: parsedBrief.success ? parsedBrief.data : null,
-    outputText: up.output_text ?? null,
+    outputText: artifact?.content ? null : up.output_text ?? null,
     errorCode: up.error_code ?? null,
     errorMessage: up.error_message ?? null,
     errorDetails: up.error_details ?? null,
     startedAt: up.started_at ?? null,
     createdAt: up.created_at ?? null,
     completedAt: up.completed_at ?? null,
-    review: effectiveReview,
+    review: effectiveReview && reviewRun
+      ? Object.fromEntries(Object.entries(effectiveReview).filter(([key]) => key !== 'claims'))
+      : effectiveReview,
     reviewRun: reviewRun
       ? {
           id: reviewRun.id,

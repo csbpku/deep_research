@@ -12,6 +12,10 @@ Each source returns a list of normalized dicts with keys:
 
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 import html as _html
 import io
@@ -65,7 +69,7 @@ async def fetch_rss_feeds(
     results: list[dict[str, Any]] = []
     successful_feeds = 0
 
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+    async with pooled_client(timeout=timeout, follow_redirects=True) as client:
         for feed_url in urls:
             try:
                 resp = await client.get(feed_url)
@@ -74,7 +78,7 @@ async def fetch_rss_feeds(
                 successful_feeds += 1
 
                 # Parse XML manually to avoid extra dependency on feedparser.
-                items = _parse_rss_xml_simple(text)
+                items = await run_blocking(_parse_rss_xml_simple, text)
                 for item in items[:max_per_feed]:
                     title = item.get("title", "Untitled").strip()
                     link = item.get("link", "").strip()
@@ -147,7 +151,7 @@ async def fetch_arxiv(
 
     results: list[dict[str, Any]] = []
 
-    async with httpx.AsyncClient(
+    async with pooled_client(
         timeout=timeout,
         headers={"User-Agent": _ARXIV_USER_AGENT, "Accept": _ARXIV_ACCEPT},
         follow_redirects=True,
@@ -357,7 +361,7 @@ async def _fetch_arxiv_rss_fallback(
         try:
             response = await client.get(f"{_ARXIV_RSS_BASE}/{category}")
             response.raise_for_status()
-            for item in _parse_rss_xml_simple(response.text)[:per_category]:
+            for item in (await run_blocking(_parse_rss_xml_simple, response.text))[:per_category]:
                 url = str(item.get("link") or "").strip()
                 title = str(item.get("title") or "").strip()
                 if not url or not title:

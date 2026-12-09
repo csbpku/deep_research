@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -39,7 +41,7 @@ async def fetch_hackernews_candidates(
     )
 
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=10.0)
+    http = client or pooled_client(timeout=10.0)
     candidates: list[RadarCandidate] = []
 
     try:
@@ -191,7 +193,7 @@ async def fetch_reddit_candidates(
     cutoff_ts = datetime.now(timezone.utc).timestamp() - max_age_hours * 3600
 
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=10.0, headers={"User-Agent": _REDDIT_UA})
+    http = client or pooled_client(timeout=10.0, headers={"User-Agent": _REDDIT_UA})
     candidates: list[RadarCandidate] = []
     seen_urls: set[str] = set()
     failures = 0
@@ -305,7 +307,7 @@ async def fetch_lobsters_candidates(
     max_age_hours = float(config.get("max_age_hours", 168))
     cutoff_ts = datetime.now(timezone.utc).timestamp() - max_age_hours * 3600
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=10.0)
+    http = client or pooled_client(timeout=10.0)
     by_url: dict[str, tuple[RadarCandidate, int]] = {}
     failures = 0
     last_error: Exception | None = None
@@ -388,7 +390,7 @@ async def fetch_devto_candidates(
         else None
     )
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=10.0, headers={"User-Agent": "deep-research-radar/0.1"})
+    http = client or pooled_client(timeout=10.0, headers={"User-Agent": "deep-research-radar/0.1"})
     by_url: dict[str, tuple[RadarCandidate, int]] = {}
     failures = 0
     last_error: Exception | None = None

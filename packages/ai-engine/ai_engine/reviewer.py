@@ -7,6 +7,8 @@ unverified claim to ``verified``.
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 import json
 import logging
@@ -1066,7 +1068,7 @@ async def _fetch_github_stars(
     client: httpx.AsyncClient | None = None,
 ) -> tuple[int, str, str] | None:
     owns_client = client is None
-    http_client = client or httpx.AsyncClient(timeout=10.0)
+    http_client = client or pooled_client(timeout=10.0)
     try:
         response = await http_client.get(
             f"https://api.github.com/repos/{repo}",
