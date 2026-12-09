@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import os
 import re
 from collections.abc import Mapping
@@ -93,7 +95,7 @@ async def fetch_producthunt_candidates(
         raise RuntimeError("producthunt_fetch_failed: PRODUCTHUNT_API_TOKEN 未配置")
 
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=15.0)
+    http = client or pooled_client(timeout=15.0)
     candidates: list[tuple[RadarCandidate, int]] = []
     now = datetime.now(timezone.utc)
 

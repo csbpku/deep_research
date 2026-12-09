@@ -6,6 +6,8 @@ cached originals; deleted rows are archived outside the database before commit.
 """
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
 import asyncio
 import base64
 import fcntl
@@ -375,19 +377,19 @@ async def acquire_evidence(row: dict[str, Any]) -> Evidence:
             raise RepairFailure('SOURCE_IDENTITY_MISMATCH', '跳转后来源身份不匹配', retryable=False)
         html = doc.content.decode('utf-8', errors='replace')
         if re.search(r'<title[^>]*>\s*Security Check\s*</title>', html, re.I):
-            envelope = BeautifulSoup(html, 'html.parser')
+            envelope = (await run_blocking(BeautifulSoup, html, 'html.parser'))
             heading = envelope.find('h1')
             heading_text = heading.get_text(' ', strip=True).casefold() if heading else ''
             if re.search(r'checking.*(?:not a robot|human)', heading_text):
                 raise RepairFailure('SOURCE_INSUFFICIENT', '来源返回机器人验证页，未取得文章正文')
             del envelope
         if host == 'arxiv.org' and parts.path.startswith('/abs/'):
-            result = _arxiv_abstract_input(html, doc.url)
+            result = (await run_blocking(_arxiv_abstract_input, html, doc.url))
             if result is None:
                 raise RepairFailure('SOURCE_ABSTRACT_MISSING', 'arXiv摘要或标题不可验证')
             return Evidence(result[0], 'source_abstract', False)
-        text = _extract_article_content(html, doc.url, source_type, max_chars=200_001)
-        complete = not large_page and complete_article(html, text, url)
+        text = (await run_blocking(_extract_article_content, html, doc.url, source_type, max_chars=200_001))
+        complete = not large_page and (await run_blocking(complete_article, html, text, url))
         kind = 'article' if complete else 'source_excerpt'
     if not _usable_content(text, source_type=source_type, url=url):
         raise RepairFailure('SOURCE_INSUFFICIENT', '抓取成功但正文为空、过短或属于错误/登录页面')

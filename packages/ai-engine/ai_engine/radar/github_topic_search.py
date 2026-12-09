@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import os
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
@@ -43,7 +45,7 @@ async def fetch_github_topic_search(
 
     owns_client = client is None
     token = os.getenv("GH_TOKEN")
-    http = client or httpx.AsyncClient(timeout=timeout, headers=_headers(token))
+    http = client or pooled_client(timeout=timeout, headers=_headers(token))
     candidates: list[RadarCandidate] = []
     seen_urls: set[str] = set()
 

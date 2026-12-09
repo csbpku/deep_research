@@ -1,4 +1,5 @@
 'use client';
+import { usePageVisible } from '@/lib/use-page-visible';
 
 import { formatResearchRelativeTime as relativeTime } from '@/lib/ai-research-state';
 
@@ -114,6 +115,7 @@ export function RecentResearchArtifacts({
 }: {
   openTaskHistoryOnLoad?: boolean;
 }) {
+  const visible = usePageVisible();
   const router = useRouter();
   const pathname = usePathname();
   const queryClient = useQueryClient();
@@ -132,7 +134,7 @@ export function RecentResearchArtifacts({
     refetchOnMount: (query) => !(query.state.error instanceof ApiHttpError && query.state.error.status === 401),
     refetchOnWindowFocus: (query) => !(query.state.error instanceof ApiHttpError && query.state.error.status === 401),
     refetchOnReconnect: (query) => !(query.state.error instanceof ApiHttpError && query.state.error.status === 401),
-    refetchInterval: (data) => (
+    refetchInterval: (data) => visible && (
       !(data.state.error instanceof ApiHttpError && data.state.error.status === 401)
       && data.state.data?.items.some((item) => item.status === 'queued' || item.status === 'running')
         ? 8_000

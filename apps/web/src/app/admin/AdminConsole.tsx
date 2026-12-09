@@ -1,4 +1,5 @@
 'use client';
+import { usePageVisible } from '@/lib/use-page-visible';
 
 // Admin 控制台客户端组件 —— Week 8：仪表板 + 调研库管理 + 3 个审核队列。
 // 由 app/admin/page.tsx（Server Component）做鉴权拦截后渲染。
@@ -341,6 +342,7 @@ interface AdminResearchListResponse {
 }
 
 export default function AdminConsole() {
+  const visible = usePageVisible();
   const [tab, setTab] = useState<Tab>('dashboard');
   return (
     <Box sx={[adminRootSx, { mx: 'auto', width: '100%', maxWidth: 1280 }]}>
@@ -444,6 +446,7 @@ function QueueSkeleton() {
 // ──────────────────────────────────────────────────────────────────────
 
 function DashboardTab() {
+  const visible = usePageVisible();
   const queryClient = useQueryClient();
   const [radarActionMessage, setRadarActionMessage] = useState('');
   const [radarDate, setRadarDate] = useState(() => shanghaiDateValue());
@@ -456,7 +459,7 @@ function DashboardTab() {
       if (!r.ok) throw new Error('加载失败');
       return r.json();
     },
-    refetchInterval: 5_000,
+    refetchInterval: visible ? 15_000 : false,
   });
   const runsQ = useQuery<RadarRunStatus[]>({
     queryKey: ['admin-radar-runs', radarDate],
@@ -466,7 +469,7 @@ function DashboardTab() {
       if (!r.ok) throw new Error('加载逐源同步状态失败');
       return r.json();
     },
-    refetchInterval: 30_000,
+    refetchInterval: visible ? 30_000 : false,
   });
   const syncMut = useMutation({
     mutationFn: async () => {
@@ -1356,6 +1359,7 @@ function RunFailureDetails({ runId, sourceName }: { runId: string; sourceName: s
 }
 
 function RadarGovernanceTab() {
+  const visible = usePageVisible();
   const queryClient = useQueryClient();
   const [kind, setKind] = useState<'filtered' | 'failed'>('filtered');
   const [status, setStatus] = useState<'pending' | 'promoted' | 'dismissed' | 'all'>('pending');
@@ -1397,32 +1401,14 @@ function RadarGovernanceTab() {
   const countsQ = useQuery({
     queryKey: ['admin-radar-diagnostic-counts', date],
     queryFn: async () => {
-      const combinations = [
-        ['filtered', 'pending'],
-        ['filtered', 'promoted'],
-        ['filtered', 'dismissed'],
-        ['failed', 'pending'],
-        ['failed', 'all'],
-      ] as const;
-      const responses = await Promise.all(
-        combinations.map(async ([nextKind, nextStatus]) => {
-          const r = await fetch(
-            `/api/admin/radar/diagnostics?kind=${nextKind}&status=${nextStatus}&date=${date}&per_page=1`,
-            { cache: 'no-store' },
-          );
-          if (!r.ok) throw new Error('加载队列统计失败');
-          return r.json() as Promise<{ total: number }>;
-        }),
-      );
-      return {
-        filteredPending: responses[0].total,
-        filteredPromoted: responses[1].total,
-        filteredDismissed: responses[2].total,
-        failedPending: responses[3].total,
-        failedTotal: responses[4].total,
-      };
+      const response = await fetch(`/api/admin/radar/diagnostics/counts?date=${date}`, { cache: 'no-store' });
+      if (!response.ok) throw new Error('加载队列统计失败');
+      return response.json() as Promise<{
+        filteredPending: number; filteredPromoted: number; filteredDismissed: number;
+        failedPending: number; failedTotal: number;
+      }>;
     },
-    refetchInterval: 5_000,
+    refetchInterval: visible ? 15_000 : false,
   });
   const actionMut = useMutation({
     mutationFn: async (input: { id: string; action: 'promote' | 'dismiss' }) => {

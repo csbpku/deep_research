@@ -23,6 +23,10 @@ Design points:
 
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 import json
 import hashlib
@@ -675,7 +679,7 @@ async def enrich_github_item_candidate(
     owner, repo, number_or_tag, kind = parsed
 
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with pooled_client(timeout=15.0) as client:
             item, comments = await _fetch_github_item(
                 client, owner, repo, number_or_tag, kind,
             )
@@ -844,7 +848,7 @@ async def enrich_web_candidate(
     if doc is not None and not fetched_markdown:
         html = doc.content.decode("utf-8", errors="replace")
         fetched_markdown = _strip_nul(
-            _extract_article_content(html, canonical_url, "web")
+            (await run_blocking(_extract_article_content, html, canonical_url, "web"))
         )
         fetched_markdown = fetched_markdown[:ARXIV_MARKDOWN_MAX_BYTES]
 
@@ -1510,7 +1514,7 @@ async def enrich_github_candidate(
     existing_meta = current.get("originalMeta") if isinstance(current, dict) else None
     existing_zread = existing_meta.get("zread") if isinstance(existing_meta, dict) else None
 
-    async with httpx.AsyncClient(follow_redirects=True) as client:
+    async with pooled_client(follow_redirects=True) as client:
         repo_meta = await _fetch_repo_meta(client, owner, repo)
         default_branch = (repo_meta or {}).get("defaultBranch") or "main"
         head_sha = await _fetch_repo_head_sha(client, owner, repo, default_branch)
@@ -1791,7 +1795,7 @@ async def _fetch_arxiv_html(arxiv_id: str) -> tuple[str, str] | None:
         f"https://arxiv.org/html/{arxiv_id}",
         f"https://arxiv.org/html/{arxiv_id}v1",
     )
-    async with httpx.AsyncClient(
+    async with pooled_client(
         timeout=30.0,
         follow_redirects=True,
         headers={"User-Agent": "deep-research-radar-enrichment/1.0"},
@@ -2110,7 +2114,7 @@ async def _parse_arxiv_html_document(
     try:
         from bs4 import BeautifulSoup
 
-        soup = BeautifulSoup(html, "html.parser")
+        soup = (await run_blocking(BeautifulSoup, html, "html.parser"))
         # trafilatura intentionally drops MathML. Preserve the TeX source as
         # readable inline/display math so the reader never sees blank
         # equations or flattened table-like math fragments.
@@ -2129,12 +2133,12 @@ async def _parse_arxiv_html_document(
         # extraction, this retains paragraph and heading boundaries.
         from ai_engine.radar.sync_runner import _extract_article_content
 
-        markdown = _extract_article_content(
+        markdown = (await run_blocking(_extract_article_content,
             str(soup),
             source_url,
             "arxiv",
             max_chars=ARXIV_MARKDOWN_MAX_BYTES,
-        ).strip()
+        )).strip()
         # GFM's table normalizer can expose MathML display equations as
         # one- or multi-row tables. Restore them to display-math blocks before
         # the Markdown reaches either the database or ReactMarkdown.
@@ -2155,7 +2159,7 @@ async def _parse_arxiv_html_document(
     try:
         from bs4 import BeautifulSoup
 
-        title_node = BeautifulSoup(html, "html.parser").select_one("h1.ltx_title_document")
+        title_node = (await run_blocking(BeautifulSoup, html, "html.parser")).select_one("h1.ltx_title_document")
         paper_title = " ".join(title_node.get_text(" ", strip=True).split()) if title_node else ""
         markdown = _clean_arxiv_html_markdown(markdown, paper_title)
         if paper_title:
@@ -2171,8 +2175,8 @@ async def _parse_arxiv_html_document(
     return (
         markdown[:ARXIV_MARKDOWN_MAX_BYTES],
         _sections_from_markdown(markdown),
-        _arxiv_html_authors(html),
-        _arxiv_html_figures(html, source_url),
+        (await run_blocking(_arxiv_html_authors, html)),
+        (await run_blocking(_arxiv_html_figures, html, source_url)),
         source_url,
     )
 
@@ -2681,7 +2685,7 @@ async def enrich_arxiv_candidate(
                 claim_id=claim_id,
             )
 
-        markdown, sections, authors, figures = _parse_arxiv_pdf(pdf_bytes)
+        markdown, sections, authors, figures = (await run_blocking(_parse_arxiv_pdf, pdf_bytes))
         extraction_method = "arxiv-pdf-fallback-v1"
     if not markdown:
         logger.warning(

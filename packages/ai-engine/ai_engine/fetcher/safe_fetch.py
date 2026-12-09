@@ -40,12 +40,13 @@ Logs:
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 import ipaddress
 import logging
 import os
 import socket
-import time
 from dataclasses import dataclass
 from typing import Final
 from urllib.parse import urljoin, urlsplit
@@ -147,7 +148,7 @@ def raise_for_document_status(doc: FetchedDocument, *, host: str | None = None) 
     )
 
 
-def _resolve_ips(host: str) -> list[str]:
+async def _resolve_ips(host: str) -> list[str]:
     """Resolve ``host`` once and return **every** distinct address.
 
     ``socket.gaierror`` used to escape this function and was later collapsed
@@ -161,12 +162,11 @@ def _resolve_ips(host: str) -> list[str]:
     """
     last_error: socket.gaierror | None = None
     for attempt in range(_DNS_RETRIES + 1):
-        # The local development network is IPv4-first. Asking for IPv4
-        # explicitly avoids intermittent IPv6 resolver failures while
-        # retaining a normal-family fallback for public IPv6-only hosts.
-        for family in (socket.AF_INET, socket.AF_UNSPEC):
+        # Request both address families in one asynchronous resolution.
+        # Reject the complete answer if any address is non-public.
+        for family in (socket.AF_UNSPEC,):
             try:
-                infos = socket.getaddrinfo(
+                infos = await asyncio.get_running_loop().getaddrinfo(
                     host,
                     None,
                     family=family,
@@ -184,7 +184,7 @@ def _resolve_ips(host: str) -> list[str]:
                 last_error = exc
         if last_error is not None:
             if attempt < _DNS_RETRIES and _DNS_BACKOFF_SECONDS:
-                time.sleep(_DNS_BACKOFF_SECONDS * (2**attempt))
+                await asyncio.sleep(_DNS_BACKOFF_SECONDS * (2**attempt))
 
     if last_error is None:
         raise SafeFetchError(
@@ -202,9 +202,9 @@ def _resolve_ips(host: str) -> list[str]:
     ) from last_error
 
 
-def _resolve_ip(host: str) -> str:
+async def _resolve_ip(host: str) -> str:
     """Backward-compatible single-address resolver (first record)."""
-    return _resolve_ips(host)[0]
+    return (await _resolve_ips(host))[0]
 
 
 def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
@@ -256,9 +256,9 @@ def _is_blocked_ip(ip_str: str) -> tuple[bool, str]:
     return False, "ok"
 
 
-def _validate_resolved(host: str, *, allow_localhost: bool) -> list[str]:
+async def _validate_resolved(host: str, *, allow_localhost: bool) -> list[str]:
     """Resolve once; reject if ANY address is blocked; return validated IPs."""
-    ips = _resolve_ips(host)
+    ips = await _resolve_ips(host)
     for ip in ips:
         blocked, reason = _is_blocked_ip(ip)
         if blocked and not (allow_localhost and reason == "loopback"):
@@ -274,7 +274,7 @@ def _pin_request(client: httpx.AsyncClient, url: str, ip: str) -> httpx.Request:
     """Build a GET request connecting to ``ip`` while preserving Host + SNI."""
     parsed = httpx.URL(url)
     headers = {"Host": parsed.netloc.decode("ascii")}
-    extensions: dict[str, object] = {}
+    extensions: dict[str, object] = {"safe_origin": f"{parsed.scheme}://{parsed.netloc.decode('ascii')}@{ip}"}
     if parsed.scheme == "https":
         extensions["sni_hostname"] = parsed.host
     return client.build_request(
@@ -405,7 +405,7 @@ async def safe_fetch(
     if owns_client:
         # We disable httpx's auto-redirect so we can re-validate every
         # hop manually (DNS resolution + IP allow-list per hop).
-        client = httpx.AsyncClient(
+        client = pooled_client(
             timeout=timeout,
             follow_redirects=False,
             headers={"User-Agent": "deep-research-ai-engine/0.1 (+SSRF-safe)"},
@@ -438,7 +438,7 @@ async def safe_fetch(
                     host=cur_host,
                 )
             # Resolve ONCE per hop and validate EVERY returned address.
-            ips = _validate_resolved(cur_host, allow_localhost=allow_localhost)
+            ips = await _validate_resolved(cur_host, allow_localhost=allow_localhost)
             last_host = cur_host
 
             resp: httpx.Response | None = None

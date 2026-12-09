@@ -15,6 +15,8 @@ research impact without paying a request on every page render.
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import logging
 import os
 import re as _re
@@ -80,7 +82,7 @@ async def fetch_paper_metrics(
     """Fetch citation counts for a single arxiv id. Returns None on error."""
     paper_id = _format_paper_id(arxiv_id)
     owns_client = client is None
-    http = client or httpx.AsyncClient(
+    http = client or pooled_client(
         timeout=timeout if timeout is not None else float(
             os.environ.get("SEMANTIC_SCHOLAR_TIMEOUT_SECONDS", "10")
         ),

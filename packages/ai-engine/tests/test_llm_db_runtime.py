@@ -247,38 +247,135 @@ async def test_lazy_task_reserves_once_and_settles_the_aggregate(runtime: LlmDbR
     await assert_oracle(runtime)
 
 
-async def test_real_lifespan_drains_before_closing_its_shared_pool(runtime: LlmDbRuntime, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("close_failure", [None, "producer", "audit", "wakeups", "http"])
+async def test_real_lifespan_drains_before_closing_its_shared_pool(
+    runtime: LlmDbRuntime, monkeypatch: pytest.MonkeyPatch, close_failure: str | None,
+) -> None:
+    from contextlib import nullcontext
     from fastapi import FastAPI
     from ai_engine.server import app as server
     from ai_engine.adapters.fake import FakeAdapter
     from ai_engine.job_runner.db_store import DbJobStore
+    from ai_engine.job_runner.wakeups import WorkerWakeups
     from ai_engine.llm.db_runtime import current_llm_runtime
+    from ai_engine import http_pool
+
     for flag in ['SHARE_WORKER_ENABLED','AI_JOB_WORKER_ENABLED','FACT_REVIEW_WORKER_ENABLED',
                  'EVIDENCE_RECONCILIATION_ENABLED','IMPORT_WORKER_ENABLED','RADAR_SYNC_CRON_ENABLED',
                  'RADAR_ENRICHMENT_RECOVERY_ENABLED','LLM_RECOVERY_ENABLED','RADAR_RENDER_REVIEW_ENABLED',
                  'RADAR_REVIEW_RECONCILIATION_ENABLED','SUBMISSION_WORKER_ENABLED','TOPIC_PROPOSAL_ENABLED',
                  'TOPIC_SYNTHESIS_ENABLED','TOPIC_ISSUE_ENABLED','ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED']:
         monkeypatch.setenv(flag, '0')
+    monkeypatch.setenv('SHARE_WORKER_ENABLED', '1')
     store = DbJobStore(dsn=DSN, min_size=1, max_size=2)
     monkeypatch.setattr(server, 'build_store', lambda: store)
     monkeypatch.setattr(server, 'build_adapter', FakeAdapter)
     app = FastAPI()
     uid = await user(runtime)
     marker = uuid4().hex
-    async with server._lifespan(app):
-        active = current_llm_runtime()
-        assert active is app.state.llm_db_runtime
-        assert active.pool is app.state.db_pool
-        with budget.bind_budget_user(uid):
-            await audit.record_llm_usage(audit.LlmUsageAttempt(operation='fixture.lifespan',provider='fake',requested_model='fake',request_id=marker))
-        assert active.audit_writer.pending == 1
-        pool = active.pool
+    events: list[str] = []
+    ready = asyncio.Event()
+
+    async def producer(_app: FastAPI) -> None:
+        ready.set()
+        try:
+            await asyncio.Future()
+        finally:
+            assert current_llm_runtime() is _app.state.llm_db_runtime
+            with budget.bind_budget_user(uid):
+                await audit.record_llm_usage(audit.LlmUsageAttempt(
+                    operation='fixture.shutdown', provider='fake', requested_model='fake',
+                    request_id=marker + ':shutdown',
+                ))
+            events.append('producer_stopped')
+            if close_failure == 'producer':
+                raise RuntimeError('fixture worker failure')
+
+    monkeypatch.setattr(server, '_share_submission_worker_loop', producer)
+    audit_close = audit.UsageAuditWriter.close
+    wakeups_close = WorkerWakeups.close
+    http_close = http_pool.close_http_pool
+    store_close = DbJobStore.close
+
+    async def close_audit(self: Any, **kwargs: Any) -> None:
+        if self is runtime.audit_writer:
+            await audit_close(self, **kwargs)
+            return
+        assert events == ['producer_stopped']
+        assert not store.pool.closed
+        await audit_close(self, **kwargs)
+        events.append('audit')
+        if close_failure == 'audit':
+            raise RuntimeError('fixture close failure: audit')
+
+    async def close_wakeups(self: Any) -> None:
+        assert events[-1] == 'audit'
+        assert not store.pool.closed
+        await wakeups_close(self)
+        events.append('wakeups')
+        if close_failure == 'wakeups':
+            raise RuntimeError('fixture close failure: wakeups')
+
+    async def close_http(pool: Any) -> None:
+        assert events[-1] == 'wakeups'
+        assert not store.pool.closed
+        await http_close(pool)
+        events.append('http')
+        if close_failure == 'http':
+            raise RuntimeError('fixture close failure: http')
+
+    async def close_store(self: Any) -> None:
+        assert events[-1] == 'http'
+        await store_close(self)
+        events.append('store')
+
+    monkeypatch.setattr(audit.UsageAuditWriter, 'close', close_audit)
+    monkeypatch.setattr(WorkerWakeups, 'close', close_wakeups)
+    monkeypatch.setattr(http_pool, 'close_http_pool', close_http)
+    monkeypatch.setattr(DbJobStore, 'close', close_store)
+    expectation = (pytest.raises(RuntimeError, match=f'fixture close failure: {close_failure}')
+                   if close_failure in {"audit", "wakeups", "http"} else nullcontext())
+    with expectation:
+        async with server._lifespan(app):
+            active = current_llm_runtime()
+            assert active is app.state.llm_db_runtime
+            assert active.pool is app.state.db_pool
+            assert app.state.import_store.pool is active.pool
+            assert not app.state.import_store._owns_pool
+            await asyncio.wait_for(ready.wait(), timeout=2)
+            with budget.bind_budget_user(uid):
+                await audit.record_llm_usage(audit.LlmUsageAttempt(
+                    operation='fixture.lifespan',provider='fake',requested_model='fake',request_id=marker,
+                ))
+            pool = active.pool
+    assert events == ['producer_stopped', 'audit', 'wakeups', 'http', 'store']
     assert active.audit_writer.pending == 0
     assert pool.closed
     assert current_llm_runtime() is None
     async with runtime.pool.connection() as connection:
-        row = await (await connection.execute('SELECT "userId"::text AS owner FROM llm_usage_events WHERE "requestId"=%s',(marker,))).fetchone()
-        assert row == {'owner': uid}
+        rows = await (await connection.execute(
+            'SELECT "requestId" AS request, "userId"::text AS owner FROM llm_usage_events WHERE "requestId" IN (%s,%s)',
+            (marker, marker + ':shutdown'),
+        )).fetchall()
+        assert {row['request'] for row in rows} == {marker, marker + ':shutdown'}
+        assert {row['owner'] for row in rows} == {uid}
+
+
+async def test_table_views_and_constructor_borrow_the_existing_pool(runtime: LlmDbRuntime) -> None:
+    from ai_engine.job_runner.db_store import DbJobStore
+    owner = DbJobStore(dsn=DSN, pool=runtime.pool)
+    await owner.open()
+    view = owner.table_view('content_import_jobs')
+    assert owner.pool is view.pool is runtime.pool
+    assert not owner._owns_pool and not view._owns_pool
+    await view.close()
+    await owner.close()
+    assert not runtime.pool.closed
+    await view.open()
+    assert view.pool is runtime.pool
+    async with view.pool.connection() as connection:
+        assert await (await connection.execute('SELECT 1 AS alive')).fetchone() == {'alive': 1}
+    await view.close()
 
 
 async def test_request_binding_and_child_task_inheritance(runtime: LlmDbRuntime) -> None:

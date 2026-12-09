@@ -485,7 +485,7 @@ jobs:
         env:
           REVIEW_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pr61_65_test
           TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pr56_publication_test
-        run: uv run pytest tests/test_published_review_db.py -q
+        run: uv run pytest tests/test_published_review_db.py tests/test_event_wakeups.py -q
 
       - name: Python E2E (real PG + fake adapter)
         working-directory: packages/ai-engine

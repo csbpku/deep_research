@@ -3,7 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, Menu as MenuIcon, Search as SearchIcon } from 'lucide-react';
 import Box from '@mui/material/Box';
 import CircularProgress from '@mui/material/CircularProgress';
@@ -21,6 +21,9 @@ import { SidebarNav, type NavItem } from './SidebarNav';
 import { ThemeToggle } from './ThemeToggle';
 import { UserMenu, type ShellUser } from './UserMenu';
 
+import { usePageVisible } from '@/lib/use-page-visible';
+import { AI_JOB_CHANGE } from '@/lib/ai-job-events';
+
 interface AiJobsResponse {
   total: number;
   items: Array<{ jobId: string; topic: string; status: string; currentStep: string | null; finalStatus: string | null }>;
@@ -30,13 +33,32 @@ interface AiJobsResponse {
 function AiResearchIndicator() {
   const [anchor, setAnchor] = React.useState<HTMLElement | null>(null);
   const id = React.useId();
+  const visible = usePageVisible();
+  const client = useQueryClient();
+  React.useEffect(() => {
+    const refresh = () => { if (!document.hidden) void client.invalidateQueries({ queryKey: ['topbar', 'ai-research', 'in-flight'] }); };
+    const storage = (event: StorageEvent) => { if (event.key === AI_JOB_CHANGE) refresh(); };
+    window.addEventListener(AI_JOB_CHANGE, refresh);
+    window.addEventListener('storage', storage);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener(AI_JOB_CHANGE, refresh);
+      window.removeEventListener('storage', storage);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [client]);
   const { data } = useQuery<AiJobsResponse>({
     queryKey: ['topbar', 'ai-research', 'in-flight'],
     queryFn: async () => {
       const response = await fetch('/api/ai-research/jobs?status=queued,running&limit=5', { cache: 'no-store' });
-      return response.ok ? response.json() : { total: 0, items: [] };
+      if (!response.ok) throw new Error('读取进行中任务失败');
+      return response.json();
     },
-    refetchInterval: 15_000, staleTime: 10_000, refetchOnWindowFocus: false,
+    enabled: visible,
+    refetchInterval: query => visible && (query.state.data?.total ?? 0) > 0 ? 15_000 : false,
+    staleTime: 10_000, refetchOnWindowFocus: false,
   });
   const jobs = data?.items ?? [];
   const count = data?.total ?? jobs.length;

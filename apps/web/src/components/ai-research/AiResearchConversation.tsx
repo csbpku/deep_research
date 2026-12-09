@@ -1,5 +1,7 @@
 'use client';
 
+import { notifyAiJobsChanged } from '@/lib/ai-job-events';
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import NextLink from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -576,11 +578,9 @@ export function AiResearchConversation({
       if (!response.ok) throw await toApiHttpError(response, '读取调研状态失败');
       return await response.json() as InlineJobSnapshot;
     },
-    refetchInterval: (query) => {
-      const snapshot = query.state.data;
-      const status = snapshot?.finalStatus ?? snapshot?.status;
-      return status && TERMINAL_JOB_STATUSES.has(status) ? false : 5_000;
-    },
+    // InlineAiResearchStatus owns SSE and its durable polling fallback.
+    // This observer consumes the shared query cache without a second timer.
+    refetchInterval: false,
   });
   const activeJobStatus = activeJobQuery.data?.finalStatus ?? activeJobQuery.data?.status;
   const activeJobTerminal = Boolean(activeJobStatus && TERMINAL_JOB_STATUSES.has(activeJobStatus));
@@ -1062,6 +1062,7 @@ export function AiResearchConversation({
             return;
           }
           const body = await response.json() as { jobId: string };
+          notifyAiJobsChanged();
           markSubmitted(lockOwner, lockTarget, body.jobId);
           writeLastSubmitted(body.jobId, topic.trim());
           setActiveJobId(body.jobId);

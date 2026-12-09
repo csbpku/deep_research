@@ -7,6 +7,8 @@ snippets or model memory.
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -105,7 +107,7 @@ async def verify_github_star_claims(
         return FactVerificationResult(report=report)
 
     owns_client = client is None
-    http_client = client or httpx.AsyncClient(timeout=10.0)
+    http_client = client or pooled_client(timeout=10.0)
     try:
         repo = next(iter(repos))
         try:

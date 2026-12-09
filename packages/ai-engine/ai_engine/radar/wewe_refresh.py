@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 from collections.abc import Mapping
 import os
 from typing import Any
@@ -51,7 +53,7 @@ async def refresh_wewe_articles(
     if auth_code:
         headers["Authorization"] = str(auth_code)
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=2.0))
+    http = client or pooled_client(timeout=httpx.Timeout(8.0, connect=2.0))
     try:
         log.info("wewe.refresh_started", endpoint=endpoint)
         response = await http.post(endpoint, json=payload, headers=headers)

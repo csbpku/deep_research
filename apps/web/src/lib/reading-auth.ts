@@ -142,15 +142,6 @@ function readReadingToken(token: string): ReadingTokenPayload | null {
   }
 }
 
-async function isReadingTokenRevoked(jti: string | undefined): Promise<boolean> {
-  if (!jti) return false;
-  const revoked = await prisma.productEvent.findUnique({
-    where: { dedupeKey: `reading-revoke:${jti}` },
-    select: { id: true },
-  });
-  return Boolean(revoked);
-}
-
 /** Revoke one bearer grant without disabling the user's other sessions. */
 export async function revokeReadingToken(token: string, userId: string): Promise<boolean> {
   const parsed = readReadingToken(token);
@@ -181,9 +172,23 @@ export async function requireReadingUser(req: Request): Promise<SessionUser | Re
   // from silently saving account A's reading result into B's library.
   if (token) {
     const tokenPayload = readReadingToken(token);
-    if (tokenPayload && !(await isReadingTokenRevoked(tokenPayload.jti))) {
-      const row = await prisma.user.findUnique({ select: { id: true, email: true, name: true, avatarUrl: true, role: true, disabledAt: true }, where: { id: tokenPayload.sub } });
-      if (row && !row.disabledAt) return { id: row.id, email: row.email, name: row.name, image: row.avatarUrl, role: row.role as 'member' | 'admin', disabledAt: null };
+    if (tokenPayload) {
+      // One fresh, indexed read checks identity and grant revocation in the
+      // same snapshot. No process cache: disable/demotion/revoke is immediate.
+      const rows = await prisma.$queryRaw<Array<{
+        id: string; email: string; name: string; avatarUrl: string | null;
+        role: 'member' | 'admin';
+      }>>(Prisma.sql`
+        SELECT u.id, u.email, u.name, u."avatarUrl", u.role
+        FROM users u
+        WHERE u.id = ${tokenPayload.sub}::uuid AND u."disabledAt" IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM product_events e
+            WHERE e."dedupeKey" = ${tokenPayload.jti ? `reading-revoke:${tokenPayload.jti}` : null}
+          )
+      `);
+      const row = rows[0];
+      if (row) return { id: row.id, email: row.email, name: row.name, image: row.avatarUrl, role: row.role, disabledAt: null };
     }
     return toApiErrorResponse({ code: ERROR_CODES.AUTH_NOT_AUTHENTICATED, message: '阅读令牌已失效，请重新连接 Deep Research', requestId: req.headers.get('x-request-id') || 'unknown' });
   }

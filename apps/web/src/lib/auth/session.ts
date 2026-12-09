@@ -6,6 +6,7 @@
 //   - 已登录 → 返回 SessionUser，业务 handler 继续执行。
 
 import { NextResponse } from 'next/server';
+import { cache } from 'react';
 import { auth } from './config';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 import { toApiErrorResponse } from '../errors';
@@ -27,7 +28,7 @@ export type SessionUserOrNull = SessionUser | null;
  *
  * disabledAt 非空视为已禁用，强制返回 null（即便 token 还在）。这是兜底校验，防止 jwt 阶段漏判。
  */
-export async function getCurrentUser(): Promise<SessionUserOrNull> {
+export const getCurrentUser = cache(async (): Promise<SessionUserOrNull> => {
   const session = await auth();
   if (!session?.user?.id) return null;
   if (session.user.disabledAt) return null;
@@ -39,7 +40,7 @@ export async function getCurrentUser(): Promise<SessionUserOrNull> {
     role: session.user.role,
     disabledAt: session.user.disabledAt ?? null,
   };
-}
+});
 
 /**
  * 取当前 user 的 id（快捷）。未登录返回 null。

@@ -6,6 +6,9 @@ attempt.
 
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
+
 import base64
 import json
 import logging
@@ -165,15 +168,15 @@ async def transient_scoring_input(
         if fetched.status != 200 or urlsplit(fetched.url).hostname not in allowed_hosts:
             return excerpt_input
         if source_type == "arxiv" and host == "arxiv.org":
-            return _arxiv_abstract_input(
+            return (await run_blocking(_arxiv_abstract_input,
                 fetched.content.decode("utf-8", errors="replace"), fetched.url,
-            ) or excerpt_input
-        text = _extract_article_content(
+            )) or excerpt_input
+        text = (await run_blocking(_extract_article_content,
             fetched.content.decode("utf-8", errors="replace"),
             fetched.url,
             source_type,
             max_chars=18_000,
-        )
+        ))
     except Exception as exc:
         logger.warning(
             "radar.score_input_fetch_failed source_type=%s host=%s error_kind=%s code=%s",

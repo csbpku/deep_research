@@ -13,6 +13,8 @@ Plus a few additional safety checks (canonical_key, no-query logging,
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 from typing import Any, Callable
 
 import httpx
@@ -85,7 +87,7 @@ def patch_resolver(monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], None
             )
         return str(infos[0][4][0])
 
-    monkeypatch.setattr(sf, "_resolve_ips", lambda h: [_resolve(h)])
+    monkeypatch.setattr(sf, "_resolve_ips", AsyncMock(side_effect=lambda h: [_resolve(h)]))
     return table.__setitem__
 
 

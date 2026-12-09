@@ -6,6 +6,8 @@ read-scoped ``query`` and ``think`` tools and never imports its database schema.
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import os
 import uuid
 from typing import Any
@@ -44,7 +46,7 @@ class GBrainClient:
         if params is not None:
             payload["params"] = params
         own_client = self._client is None
-        client = self._client or httpx.AsyncClient(timeout=self.timeout)
+        client = self._client or pooled_client(timeout=self.timeout)
         try:
             response = await client.post(
                 self.mcp_url,

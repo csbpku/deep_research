@@ -8,6 +8,8 @@ failing source does not flood the channel on every tick.
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 import base64
 import hashlib
@@ -153,7 +155,7 @@ async def _send(
         payload = _generic_payload(key, title, lines, severity)
 
     owned = client is None
-    http = client or httpx.AsyncClient(timeout=_TIMEOUT_SECONDS)
+    http = client or pooled_client(timeout=_TIMEOUT_SECONDS)
     try:
         token = _private_request.set(True)
         try:

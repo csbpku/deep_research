@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import asyncio
 import socket
 import threading
@@ -116,7 +118,7 @@ def test_pin_request_preserves_host_and_sni() -> None:
 
 @pytest.mark.asyncio
 async def test_oversized_body_aborts_early(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sf, "_resolve_ips", lambda h: ["93.184.216.34"])
+    monkeypatch.setattr(sf, "_resolve_ips", AsyncMock(return_value=["93.184.216.34"]))
     consumed = {"n": 0}
 
     class Body(httpx.AsyncByteStream):
@@ -139,7 +141,7 @@ async def test_oversized_body_aborts_early(monkeypatch: pytest.MonkeyPatch) -> N
 async def test_declared_content_length_rejected_without_reading(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(sf, "_resolve_ips", lambda h: ["93.184.216.34"])
+    monkeypatch.setattr(sf, "_resolve_ips", AsyncMock(return_value=["93.184.216.34"]))
     consumed = {"n": 0}
 
     class Body(httpx.AsyncByteStream):
@@ -162,7 +164,7 @@ async def test_declared_content_length_rejected_without_reading(
 
 @pytest.mark.asyncio
 async def test_slow_drip_body_hits_overall_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sf, "_resolve_ips", lambda h: ["93.184.216.34"])
+    monkeypatch.setattr(sf, "_resolve_ips", AsyncMock(return_value=["93.184.216.34"]))
 
     class Body(httpx.AsyncByteStream):
         async def __aiter__(self):  # type: ignore[no-untyped-def]

@@ -368,6 +368,7 @@ async def run_once(
                 review_details=_review_details(status.output_metadata),
                 output_text=status.output_text,
                 prune_sources=status.status == AI_JOB_STATUS["SUCCEEDED"],
+                force=True,
             )
             terminal = status
             break

@@ -13,6 +13,8 @@ import { getReviewQueueCounts } from '@/lib/review-queue-count';
 import { ReviewQueueBadgeUpdater } from './ReviewQueueBadgeUpdater';
 import { prisma } from '@/lib/db';
 import styles from './shell.module.css';
+import { ClientSessionProvider } from '@/lib/auth/client';
+import type { SessionUserOrNull } from '@/lib/auth/session';
 
 /**
  * AppShell —— 全站外壳（RSC）。
@@ -30,9 +32,8 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
   const user = await getCurrentUser();
   const isAdmin = user?.role === 'admin';
 
-  const reviewCounts = user ? await getReviewQueueCounts(prisma, user.id).catch(() => null) : null;
-  const navItems: NavItem[] = (isAdmin ? [...PRIMARY_NAV, ADMIN_NAV] : PRIMARY_NAV).map(item =>
-    item.href === '/review' && reviewCounts ? { ...item, badge: reviewCounts.total } : item,
+  const navItems: NavItem[] = (isAdmin ? [...PRIMARY_NAV, ADMIN_NAV] : [...PRIMARY_NAV]).map(item =>
+    item.href === '/review' ? { ...item, badge: 0 } : item,
   );
 
   // 传给 client 组件的必须是可序列化的纯数据。
@@ -41,13 +42,13 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
     : null;
 
   return (
+    <ClientSessionProvider user={user ? { id: user.id, name: user.name, role: user.role } : null}>
     <div className={styles.shell}>
       <a href="#main-content" className={styles.skipLink}>跳到主要内容</a>
       <Topbar navItems={navItems} user={navUser} />
-      {reviewCounts ? <ReviewQueueBadgeUpdater initial={reviewCounts.total} /> : null}
       <ContextualShellBanner>
         <Suspense fallback={null}>
-          <UnreadIssuesBanner user={user} />
+          <ShellBadges user={user} />
         </Suspense>
       </ContextualShellBanner>
       <main id="main-content" tabIndex={-1} className={styles.main}>
@@ -56,5 +57,15 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
         <Suspense fallback={<LoadingState label="正在加载页面…" />}>{children}</Suspense>
       </main>
     </div>
+    </ClientSessionProvider>
   );
+}
+
+async function ShellBadges({ user }: { user: SessionUserOrNull }) {
+  if (!user) return null;
+  const [counts, unread] = await Promise.all([
+    getReviewQueueCounts(prisma, user.id).catch(() => null),
+    UnreadIssuesBanner({ user }),
+  ]);
+  return <>{counts ? <ReviewQueueBadgeUpdater initial={counts.total} initialCounts={counts} /> : null}{unread}</>;
 }

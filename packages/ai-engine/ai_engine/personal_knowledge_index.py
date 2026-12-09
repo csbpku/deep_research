@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 import hashlib
 import logging
@@ -12,7 +14,6 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlsplit, urlunsplit
 
-import httpx
 
 logger = logging.getLogger("ai_engine.personal_knowledge_index")
 _DOCUMENT_TITLE_PREFIX = "dr-private-knowledge:"
@@ -185,7 +186,7 @@ class AnythingLLMClient:
         *,
         payload: dict[str, object] | None = None,
     ) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+        async with pooled_client(timeout=self.timeout_seconds) as client:
             response = await client.request(
                 method,
                 f"{self.base_url}/api/v1{path}",

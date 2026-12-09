@@ -24,6 +24,8 @@ Notes on test design:
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import socket
 from typing import Any, Callable
 
@@ -87,7 +89,7 @@ def _client(transport: httpx.AsyncBaseTransport) -> httpx.AsyncClient:
 async def test_pdf_mime_is_explicit_and_does_not_allow_other_binary(
     monkeypatch: Any, allow_pdf: bool, mime: str, accepted: bool,
 ) -> None:
-    monkeypatch.setattr('ai_engine.fetcher.safe_fetch._resolve_ips', lambda host: ['8.8.8.8'])
+    monkeypatch.setattr('ai_engine.fetcher.safe_fetch._resolve_ips', AsyncMock(return_value=['8.8.8.8']))
     transport = _MockTransport({'example.org': lambda req: _ok_response(b'%PDF-content', mime)})
     async with _client(transport) as client:
         if accepted:
@@ -170,11 +172,11 @@ async def test_unspecified_redirect_limit_still_uses_environment(
     assert transport.record == ['https://public.example/article']
 
 
-def test_dns_resolver_retries_transient_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_dns_resolver_retries_transient_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     """Transient resolver failures should recover before becoming URL_FETCH_DNS."""
     calls = 0
 
-    def flaky_getaddrinfo(host: str, port: Any, **kwargs: Any) -> list[tuple[Any, ...]]:
+    def flaky_getaddrinfo(host: str, port: Any, *args: Any, **kwargs: Any) -> list[tuple[Any, ...]]:
         nonlocal calls
         calls += 1
         if calls < 3:
@@ -185,7 +187,7 @@ def test_dns_resolver_retries_transient_errors(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr("ai_engine.fetcher.safe_fetch._DNS_RETRIES", 2)
     monkeypatch.setattr("ai_engine.fetcher.safe_fetch._DNS_BACKOFF_SECONDS", 0.0)
 
-    assert _resolve_ip("temporary.example") == "8.8.8.8"
+    assert await _resolve_ip("temporary.example") == "8.8.8.8"
     assert calls == 3
 
 
@@ -212,7 +214,7 @@ def patch_resolver(monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], None
         return str(infos[0][4][0])
 
     monkeypatch.setattr(
-        "ai_engine.fetcher.safe_fetch._resolve_ips", lambda h: [_resolve(h)]
+        "ai_engine.fetcher.safe_fetch._resolve_ips", AsyncMock(side_effect=lambda h: [_resolve(h)])
     )
     return table.__setitem__
 
@@ -325,7 +327,7 @@ async def test_ssrf_07_dns_rebinding_rejected(
 
     # Override resolver directly so we can mutate per-call.
     prev = sf._resolve_ips
-    sf._resolve_ips = lambda h: [_resolve_rebind(h)]  # type: ignore[assignment]
+    sf._resolve_ips = AsyncMock(side_effect=lambda h: [_resolve_rebind(h)])  # type: ignore[assignment]
 
     def _resolve_safe(host: str) -> str:
         return "8.8.8.8"
@@ -342,10 +344,10 @@ async def test_ssrf_07_dns_rebinding_rejected(
     client = _client(transport)
 
     try:
-        sf._resolve_ips = lambda h: [_resolve_safe(h)]  # type: ignore[assignment]
+        sf._resolve_ips = AsyncMock(side_effect=lambda h: [_resolve_safe(h)])  # type: ignore[assignment]
         # The redirect path calls _validate_url_shape + _resolve_ip
         # again; restore the rebind variant for that.
-        sf._resolve_ips = lambda h: [_resolve_rebind(h)]  # type: ignore[assignment]
+        sf._resolve_ips = AsyncMock(side_effect=lambda h: [_resolve_rebind(h)])  # type: ignore[assignment]
         with pytest.raises(SafeFetchError) as exc_info:
             await safe_fetch("http://public.example/", client=client)
         assert exc_info.value.code == "URL_FETCH_BLOCKED"

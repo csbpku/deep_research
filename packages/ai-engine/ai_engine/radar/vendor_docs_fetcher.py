@@ -10,6 +10,8 @@ Hugging Face (huggingface.co/docs), LangChain (python.langchain.com/docs).
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import logging
 import re as _re
 from collections.abc import Mapping
@@ -123,7 +125,7 @@ async def fetch_vendor_doc_page(
     tags = list(config.get("tags", ("vendor_docs", vendor)))
 
     owns_client = client is None
-    http = client or httpx.AsyncClient(
+    http = client or pooled_client(
         timeout=15.0,
         headers={"User-Agent": "deep-research-vendor-docs/0.1"},
         follow_redirects=True,

@@ -38,6 +38,8 @@ Errors:
 
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
 import asyncio
 import hashlib
 import json
@@ -436,7 +438,7 @@ async def run_share_worker(
             return
 
         # 2. Convert to Markdown — never store raw HTML.
-        body_md = html_to_markdown(doc.content.decode("utf-8", errors="replace"))
+        body_md = (await run_blocking(html_to_markdown, doc.content.decode("utf-8", errors="replace")))
         title = _infer_title(doc, body_md)
         body_sha = _sha256_hex(body_md)
 

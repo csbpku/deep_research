@@ -19,6 +19,8 @@ up via ``original_kind="arxiv"`` (HF exposes the arxiv id like '2608.10720').
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -124,7 +126,7 @@ async def fetch_huggingface_papers(
     retries = _retry_count(config)
 
     owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=request_timeout)
+    http = client or pooled_client(timeout=request_timeout)
     candidates: list[RadarCandidate] = []
 
     try:

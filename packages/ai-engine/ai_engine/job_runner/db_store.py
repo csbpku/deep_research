@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -53,6 +54,16 @@ logger = logging.getLogger("ai_engine.job_runner.db_store")
 AI_TABLE = "ai_research_jobs"
 IMPORT_TABLE = "content_import_jobs"
 SHARED_TABLES: tuple[str, ...] = (AI_TABLE, IMPORT_TABLE)
+
+
+@dataclass(frozen=True, slots=True)
+class _ProgressCheckpoint:
+    digest: str
+    persisted_at: float
+    step: AiJobStep | None
+    sources: dict[str, dict[str, object]]
+    lease_key: tuple[str, datetime]
+
 
 # W2 review 修正:InMemoryJobStore 测试路径(无真 DB)succeeded 时,
 # 工厂把 fake draft id 写到这里,让 runner 拿到非 None id。生产不依赖。
@@ -386,6 +397,7 @@ class DbJobStore(JobStore):
         self._pool_open: bool = False
         self._reaper_task: asyncio.Task[None] | None = None
         self._reaper_stop = asyncio.Event()
+        self._progress_state: dict[str, _ProgressCheckpoint] = {}
 
     @property
     def table_name(self) -> str:
@@ -396,6 +408,20 @@ class DbJobStore(JobStore):
         if self._pool is None or not self._pool_open:
             raise RuntimeError("DbJobStore pool is not open")
         return self._pool
+
+    @property
+    def dsn(self) -> str:
+        return self._dsn
+
+    @property
+    def stale_heartbeat_seconds(self) -> int:
+        return self._stale_heartbeat_seconds
+
+    def table_view(self, table: str) -> DbJobStore:
+        """A table-specific store borrowing this lifespan's open pool."""
+        view = DbJobStore(dsn=self._dsn, table_name=table, pool=self.pool)
+        view._pool_open = True
+        return view
 
     async def open(self) -> None:
         if not self._pool_open:
@@ -944,6 +970,7 @@ class DbJobStore(JobStore):
         review_details: dict[str, object] | None = None,
         output_text: str | None = None,
         prune_sources: bool = False,
+        force: bool = False,
     ) -> None:
         # content_import_jobs doesn't have currentStep / tokenInputTotal / partialSources
         # columns — record_progress is a no-op for the import table. The import worker
@@ -970,10 +997,29 @@ class DbJobStore(JobStore):
             for s in source_items
         ]
         sources_json = json.dumps(source_payloads, ensure_ascii=False)
+        digest = hashlib.sha256(json.dumps(
+            [current_step, token_in, token_out, cost_cents, source_payloads, review_details, output_text],
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        ).encode()).hexdigest()
+        now = time.monotonic()
+        previous = self._progress_state.get(lease.job_id)
+        lease_key = (lease.worker_id, lease.lease_expires_at)
+        if previous is not None and previous.lease_key != lease_key:
+            previous = None  # a recovered lease must rebuild its durable checkpoint
+        by_key: dict[str, dict[str, object]] = {str(payload["canonical_key"]): dict(payload) for payload in source_payloads}
+        if previous is not None and not (force or prune_sources):
+            if digest == previous.digest:
+                return
+            if current_step == previous.step and now - previous.persisted_at < 4.0:
+                return
+        changed_sources = [
+            (payload, source) for payload, source in zip(source_payloads, source_items, strict=True)
+            if previous is None or previous.sources.get(str(payload["canonical_key"])) != payload
+        ]
         column_sources_json = json.dumps(
             [
                 {**payload, "snippet": _clip_db_text(source.snippet, 2000)}
-                for payload, source in zip(source_payloads, source_items, strict=True)
+                for payload, source in changed_sources
             ],
             ensure_ascii=False,
         )
@@ -988,7 +1034,7 @@ class DbJobStore(JobStore):
         )
         async with self.pool.connection() as conn:
             async with conn.transaction():
-                await conn.execute(
+                updated = await conn.execute(
                     sql,
                     (
                         current_step,
@@ -1002,7 +1048,9 @@ class DbJobStore(JobStore):
                         lease.worker_id,
                     ),
                 )
-                if source_items:
+                if updated.rowcount != 1:
+                    raise LeaseLostError(lease.job_id)
+                if changed_sources:
                     await conn.execute(
                         'INSERT INTO "ai_research_sources" '
                         '("jobId", "sourceRef", "canonicalKey", "title", "snippet", "score", "stepCaptured") '
@@ -1017,7 +1065,11 @@ class DbJobStore(JobStore):
                         '  "title" = EXCLUDED."title", '
                         '  "snippet" = EXCLUDED."snippet", '
                         '  "score" = EXCLUDED."score", '
-                        '  "stepCaptured" = EXCLUDED."stepCaptured"',
+                        '  "stepCaptured" = EXCLUDED."stepCaptured" '
+                        'WHERE (ai_research_sources."sourceRef", ai_research_sources.title, '
+                        'ai_research_sources.snippet, ai_research_sources.score, ai_research_sources."stepCaptured") '
+                        'IS DISTINCT FROM (EXCLUDED."sourceRef", EXCLUDED.title, EXCLUDED.snippet, '
+                        'EXCLUDED.score, EXCLUDED."stepCaptured")',
                         (lease.job_id, column_sources_json),
                     )
                 if prune_sources:
@@ -1036,6 +1088,9 @@ class DbJobStore(JobStore):
                             (lease.job_id,),
                         )
 
+        # Publish only after COMMIT. Failures retry the complete diff.
+        self._progress_state[lease.job_id] = _ProgressCheckpoint(digest, now, current_step, by_key, lease_key)
+
     async def mark_terminal(
         self,
         lease: JobLease,
@@ -1049,6 +1104,7 @@ class DbJobStore(JobStore):
         error_details: dict[str, object] | None = None,
         review_details: dict[str, object] | None = None,
     ) -> None:
+        self._progress_state.pop(lease.job_id, None)
         await self.open()
         t = f'"{self._table_name}"'
         params: tuple[object, ...]

@@ -11,6 +11,8 @@ source_quality_hint 0.85 (same as ``fetch_github``).
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import re
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -158,7 +160,7 @@ async def fetch_github_trending(
     }
 
     owns_client = client is None
-    http_client = client or httpx.AsyncClient(timeout=timeout, headers=headers)
+    http_client = client or pooled_client(timeout=timeout, headers=headers)
     parsed_items: list[dict[str, Any]] = []
     try:
         resp = await http_client.get(url)
@@ -181,7 +183,7 @@ async def fetch_github_trending(
     needs_readme = [item for item in parsed_items if not item["description"]]
     if needs_readme:
         owns_client = client is None
-        readme_client = client or httpx.AsyncClient(timeout=timeout, headers=headers)
+        readme_client = client or pooled_client(timeout=timeout, headers=headers)
         try:
             for item in needs_readme:
                 try:

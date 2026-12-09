@@ -15,6 +15,8 @@ later edits to the underlying summary don't mutate the chat history.
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 import json
 import os
@@ -24,7 +26,6 @@ import uuid
 from typing import Annotated, Any, AsyncIterator, cast
 
 import structlog
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -162,7 +163,7 @@ async def _anythingllm_chat(
         "mode": "chat",
         "sessionId": f"radar-{snapshot.get('id')}-{session_id}",
     }
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with pooled_client(timeout=120.0) as client:
         response = await client.post(
             f"{base_url}/api/v1/workspace/{workspace}/chat",
             headers=headers,

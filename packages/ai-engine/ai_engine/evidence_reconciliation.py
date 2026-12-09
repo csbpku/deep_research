@@ -342,7 +342,7 @@ def _interval_seconds() -> float:
     return min(max(value, 1.0), 60.0)
 
 
-async def reconciliation_loop(pool: Any) -> None:
+async def reconciliation_loop(pool: Any, *, wakeups: Any = None) -> None:
     """Keep evidence handoffs progressing without a browser session."""
     interval = _interval_seconds()
     while True:
@@ -352,7 +352,10 @@ async def reconciliation_loop(pool: Any) -> None:
             raise
         except Exception:
             logger.warning("evidence reconciliation loop failed", exc_info=True)
-        await asyncio.sleep(interval)
+        if wakeups is not None:
+            await wakeups.wait("evidence")
+        else:
+            await asyncio.sleep(interval)
 
 
 __all__ = [

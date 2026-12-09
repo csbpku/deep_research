@@ -7,6 +7,8 @@ No LLM is involved in this path.
 
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
 import asyncio
 import json
 import os
@@ -230,7 +232,7 @@ async def run_one_import_job(
         if len(raw) > MAX_FILE_BYTES:
             raise ValueError("file exceeds 5MB")
         content = raw.decode("utf-8", errors="strict")
-        markdown, warnings = convert_to_markdown(content, extension)
+        markdown, warnings = (await run_blocking(convert_to_markdown, content, extension))
         if not markdown:
             raise ValueError("file is empty")
         if heartbeat_task.done():

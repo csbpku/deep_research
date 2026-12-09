@@ -19,6 +19,8 @@ Week 1 review 修正：原版在 HTTP 请求内 `await run_one_available_job(...
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 import base64
 import hashlib
@@ -200,6 +202,9 @@ async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     # W2 review 修正:process-level store singleton,所有 endpoint / 后台
     # task 共享同一个 instance。否则每次请求新建,POST 写进去的 job 在
     # 下一个 GET 不可见。lifespan 创建并绑定到 app.state.job_store。
+    from ai_engine.http_pool import close_http_pool, start_http_pool
+
+    http_pool = start_http_pool()
     store = build_store()
     app_instance.state.job_store = store
     # Start the process-level DB pool once. Radar routes and the share
@@ -220,6 +225,7 @@ async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     render_review_task: asyncio.Task[None] | None = None
     review_reconciliation_task: asyncio.Task[None] | None = None
     evidence_reconciliation_task: asyncio.Task[None] | None = None
+    reaper_task: asyncio.Task[None] | None = None
     audit_writer: UsageAuditWriter | None = None
     reset_llm_runtime: Callable[[], None] | None = None
     # asyncio tasks can start immediately, so publish the adapter before any
@@ -236,7 +242,13 @@ async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         # in middleware, since ASGI lifespan/request tasks are siblings.
         reset_llm_runtime = install_llm_runtime(llm_runtime)
         app_instance.state.radar_sync_lock = asyncio.Lock()
-        await store.start_reaper()
+        from ai_engine.job_runner.wakeups import WorkerWakeups
+        app_instance.state.import_store = store.table_view("content_import_jobs")
+        wakeups = WorkerWakeups(store.dsn, pool=store.pool,
+            import_stale_seconds=app_instance.state.import_store.stale_heartbeat_seconds)
+        app_instance.state.worker_wakeups = wakeups
+        await wakeups.start()
+        reaper_task = asyncio.create_task(_unified_reaper_loop(app_instance), name="lease-reaper")
         if os.environ.get("SHARE_WORKER_ENABLED", "1") == "1":
             share_worker_task = asyncio.create_task(
                 _share_submission_worker_loop(app_instance),
@@ -327,84 +339,45 @@ async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
                 personal_knowledge_index_worker_loop(store.pool),
                 name="personal-knowledge-index-worker",
             )
-    try:
-        yield
-    finally:
-        if share_worker_task is not None:
-            share_worker_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await share_worker_task
-        if ai_job_worker_task is not None:
-            ai_job_worker_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await ai_job_worker_task
-        if fact_review_worker_task is not None:
-            fact_review_worker_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await fact_review_worker_task
-        if evidence_reconciliation_task is not None:
-            evidence_reconciliation_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await evidence_reconciliation_task
-        if import_worker_task is not None:
-            import_worker_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await import_worker_task
-        if radar_sync_task is not None:
-            radar_sync_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await radar_sync_task
-        if submission_task is not None:
-            submission_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await submission_task
-        if topic_proposal_task is not None:
-            topic_proposal_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await topic_proposal_task
-        if topic_synth_task is not None:
-            topic_synth_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await topic_synth_task
-        if topic_issue_task is not None:
-            topic_issue_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await topic_issue_task
-        if personal_knowledge_index_task is not None:
-            personal_knowledge_index_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await personal_knowledge_index_task
-        if enrichment_recovery_task is not None:
-            enrichment_recovery_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await enrichment_recovery_task
-        if llm_recovery_task is not None:
-            llm_recovery_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await llm_recovery_task
-        if render_review_task is not None:
-            render_review_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await render_review_task
-        if review_reconciliation_task is not None:
-            review_reconciliation_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await review_reconciliation_task
-        if isinstance(store, DbJobStore):
-            try:
-                from ai_engine.radar.enrichment_worker import release_enrichment_leases
+    from ai_engine.blocking import parser_scheduler
 
-                released = await release_enrichment_leases(store.pool)
-                if released:
-                    structlog.get_logger("ai_engine.server").info(
-                        "ai-engine.radar.enrichment.leases_released",
-                        released=released,
+    with parser_scheduler():
+        try:
+            yield
+        finally:
+            workers = [task for task in (
+                share_worker_task, ai_job_worker_task, fact_review_worker_task,
+                evidence_reconciliation_task, import_worker_task, radar_sync_task,
+                submission_task, topic_proposal_task, topic_synth_task, topic_issue_task,
+                personal_knowledge_index_task, enrichment_recovery_task, llm_recovery_task,
+                render_review_task, review_reconciliation_task, reaper_task,
+            ) if task is not None]
+            # Stop every producer before draining audits, including siblings of
+            # a worker which already failed. Never let one failure skip cleanup.
+            for task in workers:
+                task.cancel()
+            outcomes = await asyncio.gather(*workers, return_exceptions=True)
+            for task, outcome in zip(workers, outcomes, strict=True):
+                if isinstance(outcome, Exception):
+                    structlog.get_logger("ai_engine.server").warning(
+                        "ai-engine.worker.shutdown_failed", worker=task.get_name(),
+                        error_type=type(outcome).__name__,
                     )
-            except Exception:
-                structlog.get_logger("ai_engine.server").warning(
-                    "ai-engine.radar.enrichment.lease_release_failed",
-                    exc_info=True,
-                )
+            if isinstance(store, DbJobStore):
+                try:
+                    from ai_engine.radar.enrichment_worker import release_enrichment_leases
+
+                    released = await release_enrichment_leases(store.pool)
+                    if released:
+                        structlog.get_logger("ai_engine.server").info(
+                            "ai-engine.radar.enrichment.leases_released",
+                            released=released,
+                        )
+                except Exception:
+                    structlog.get_logger("ai_engine.server").warning(
+                        "ai-engine.radar.enrichment.lease_release_failed",
+                        exc_info=True,
+                    )
             try:
                 if audit_writer is not None:
                     await audit_writer.close()
@@ -412,7 +385,15 @@ async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
                 app_instance.state.llm_db_runtime = None
                 if reset_llm_runtime is not None:
                     reset_llm_runtime()
-                await store.close()
+                try:
+                    if isinstance(store, DbJobStore):
+                        await wakeups.close()
+                finally:
+                    try:
+                        await close_http_pool(http_pool)
+                    finally:
+                        if isinstance(store, DbJobStore):
+                            await store.close()
     structlog.get_logger("ai_engine.server").info("ai-engine.shutdown")
 
 
@@ -431,7 +412,7 @@ async def _share_submission_worker_loop(app_instance: FastAPI) -> None:
                 worker_id=f"share-{os.getpid()}",
             )
             if result is None:
-                await asyncio.sleep(1.0)
+                await app_instance.state.worker_wakeups.wait("share")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -439,7 +420,7 @@ async def _share_submission_worker_loop(app_instance: FastAPI) -> None:
                 "ai-engine.share_submission.loop_failed",
                 error_type=type(exc).__name__,
             )
-            await asyncio.sleep(1.0)
+            await app_instance.state.worker_wakeups.wait("share")
 
 
 async def _ai_job_worker_loop(app_instance: FastAPI) -> None:
@@ -463,7 +444,7 @@ async def _ai_job_worker_loop(app_instance: FastAPI) -> None:
                     draft_factory=_make_draft_factory(store),
                 )
             if outcome is None:
-                await asyncio.sleep(1.0)
+                await app_instance.state.worker_wakeups.wait("ai")
             else:
                 logger.info(
                     "ai-engine.worker.done",
@@ -480,7 +461,7 @@ async def _ai_job_worker_loop(app_instance: FastAPI) -> None:
                 error_type=type(exc).__name__,
                 error_message=str(exc)[:300],
             )
-            await asyncio.sleep(1.0)
+            await app_instance.state.worker_wakeups.wait("ai")
 
 
 def _fact_review_timeout_seconds(report_chars: int = 0) -> int:
@@ -880,7 +861,7 @@ async def _fact_review_worker_loop(app_instance: FastAPI) -> None:
             await store.open()
             work = await store.claim_next_review(worker_id)
             if work is None:
-                await asyncio.sleep(1.0)
+                await app_instance.state.worker_wakeups.wait("review")
                 continue
             await _review_one_item(store, work)
         except asyncio.CancelledError:
@@ -891,39 +872,51 @@ async def _fact_review_worker_loop(app_instance: FastAPI) -> None:
                 exc_info=True,
                 error_type=type(exc).__name__,
             )
-            await asyncio.sleep(1.0)
+            await app_instance.state.worker_wakeups.wait("review")
 
 
 async def _import_worker_loop(app_instance: FastAPI) -> None:
-    """Consume imports through a table-scoped view of the application pool."""
+    """Import queue uses the process pool and unified lease recovery."""
     from ai_engine.import_worker import run_one_import_job
-    from ai_engine.job_runner.db_store import IMPORT_TABLE, DbJobStore
 
-    log = structlog.get_logger("ai_engine.import_worker")
-    poll_seconds = float(os.environ.get("IMPORT_WORKER_POLL_SECONDS", "1"))
-    store = DbJobStore(table_name=IMPORT_TABLE, pool=app_instance.state.db_pool)
-    try:
-        await store.open()
-        # Recovery is table-specific: sharing connections must not remove the
-        # import lease/heartbeat reaper or let this view close its owner's pool.
-        await store.start_reaper()
-        while True:
-            try:
-                job_id = await run_one_import_job(
-                    store,
-                    worker_id=f"import-{os.getpid()}",
-                )
-                if job_id is None:
-                    await asyncio.sleep(poll_seconds)
-                else:
-                    log.info("ai-engine.import_worker.done", job_id=job_id)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                log.warning("ai-engine.import_worker.loop_failed", exc_info=True)
-                await asyncio.sleep(poll_seconds)
-    finally:
-        await store.close()
+    while True:
+        try:
+            job_id = await run_one_import_job(
+                app_instance.state.import_store, worker_id=f"import-{os.getpid()}",
+            )
+            if job_id is None:
+                await app_instance.state.worker_wakeups.wait("import")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            structlog.get_logger("ai_engine.import_worker").warning(
+                "ai-engine.import_worker.loop_failed", exc_info=True,
+            )
+            await app_instance.state.worker_wakeups.wait("import")
+
+
+async def _unified_reaper_loop(app_instance: FastAPI) -> None:
+    """One cheap idle check; isolate existing recovery steps when work exists."""
+    while True:
+        try:
+            async with app_instance.state.db_pool.connection() as conn:
+                row = await (await conn.execute('''SELECT
+                    EXISTS (SELECT 1 FROM ai_research_jobs WHERE status = 'running'
+                            AND "leaseExpiresAt" < now()) AS ai,
+                    EXISTS (SELECT 1 FROM content_import_jobs WHERE status = 'running'
+                            AND ("leaseExpiresAt" < now() OR "heartbeatAt" < now() -
+                                 (%s * interval '1 second'))) AS imports''',
+                    (app_instance.state.import_store.stale_heartbeat_seconds,),
+                )).fetchone()
+            if row and row["ai"]:
+                await app_instance.state.job_store.reap_expired_leases()
+            if row and row["imports"]:
+                await app_instance.state.import_store.reap_expired_leases()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            structlog.get_logger("ai_engine.reaper").warning("reaper.failed", exc_info=True)
+        await app_instance.state.worker_wakeups.wait("reaper")
 
 
 def _seconds_until_next_radar_window(
@@ -1379,7 +1372,7 @@ async def _evidence_reconciliation_loop(app_instance: FastAPI) -> None:
     """Finish claim-scoped evidence handoffs after the browser is gone."""
     from ai_engine.evidence_reconciliation import reconciliation_loop
 
-    await reconciliation_loop(app_instance.state.db_pool)
+    await reconciliation_loop(app_instance.state.db_pool, wakeups=app_instance.state.worker_wakeups)
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -1394,7 +1387,6 @@ async def _submission_worker_loop(app_instance: FastAPI) -> None:
     from ai_engine.radar.submission_worker import run_submission_worker
 
     log = structlog.get_logger("ai_engine.radar.submission")
-    poll_seconds = float(os.environ.get("SUBMISSION_WORKER_POLL_SECONDS", "2"))
     while True:
         try:
             processed = await run_submission_worker(
@@ -1402,7 +1394,7 @@ async def _submission_worker_loop(app_instance: FastAPI) -> None:
                 max_iterations=int(os.environ.get("SUBMISSION_WORKER_ITERATIONS", "1")),
             )
             if processed == 0:
-                await asyncio.sleep(poll_seconds)
+                await app_instance.state.worker_wakeups.wait("submission")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1410,7 +1402,7 @@ async def _submission_worker_loop(app_instance: FastAPI) -> None:
                 "ai-engine.radar.submission.loop_failed",
                 error_type=type(exc).__name__,
             )
-            await asyncio.sleep(poll_seconds)
+            await app_instance.state.worker_wakeups.wait("submission")
 
 
 async def _topic_synthesis_loop(app_instance: FastAPI) -> None:
@@ -2539,7 +2531,7 @@ async def _anythingllm_guide(
         user_id=body.requester_id,
     )
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with pooled_client(timeout=120.0) as client:
             response = await client.post(
                 f"{base_url}/api/v1/workspace/{workspace}/chat",
                 headers={"Authorization": f"Bearer {api_key}"},

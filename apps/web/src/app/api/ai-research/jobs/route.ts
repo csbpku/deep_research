@@ -1,19 +1,4 @@
-// BFF handler: GET /api/ai-research/jobs — 该用户的 AI 调研任务历史列表。
-//
-// 契约源：
-//   - packages/ai-engine/ai_engine/server/app.py:ListAiJobsResponse
-//   - apps/web/prisma/schema.prisma:AiResearchJob
-//   - docs/contracts/api-schemas.md §路由前缀：/api/ai/* 由 web 反代 ai-engine
-//
-// 行为：
-//   1. requireUser（未登录 → 401 AUTH_NOT_AUTHENTICATED）
-//   2. 透传 status / limit / offset 到 ai-engine（querystring 形式）
-//   3. server-side override：requester_id 强制设为 u.id（不能信 client）
-//   4. 反代 GET /api/ai/jobs 给 ai-engine（单次上游等待预算 15s）
-//   5. 把 ai-engine 的 status_code + body 透回；snake_case → camelCase
-//
-// 路由冲突：Next.js 中静态段 /api/ai-research/jobs 优先于动态段
-// /api/ai-research/[jobId]，所以这里 "jobs" 字面量不会撞 UUID。
+// Owner-scoped history read: one Prisma SQL snapshot, no FastAPI hop or report bodies.
 
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
@@ -23,8 +8,8 @@ import { apiHandler } from '../../../../lib/api-handler';
 import { requireUser } from '../../../../lib/auth/session';
 import { toApiErrorResponse } from '../../../../lib/errors';
 import { withRequestId } from '../../../../lib/log';
-import { getWebEnv } from '../../../../lib/env';
-import { fetchAiEngine } from '../../../../lib/ai-bff/fetch-ai-engine';
+import { prisma } from '../../../../lib/db';
+import { Prisma } from '@prisma/client';
 
 const QuerySchema = z.object({
   status: z.string().min(1).max(64).optional(),
@@ -36,42 +21,9 @@ const QuerySchema = z.object({
   offset: z
     .string()
     .regex(/^[0-9]+$/u)
-    .transform((v) => Math.max(0, parseInt(v, 10)))
+    .transform((v) => Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, parseInt(v, 10))))
     .optional(),
 });
-
-interface ListAiJobsItem {
-  job_id: string;
-  topic: string;
-  status: string;
-  current_step: string | null;
-  report_type: string;
-  report_length: string;
-  has_report: boolean;
-  captured_sources_count?: number;
-  deliverable_status?: 'report' | 'evidence_only' | 'none';
-  source_policy: string;
-  source_refs: Array<{ type: string; value: string; required?: boolean }>;
-  token_input_total: number;
-  token_output_total: number;
-  cost_cents: number;
-  draft_research_id: string | null;
-  published_research_id: string | null;
-  error_code: string | null;
-  error_message: string | null;
-  error_details: Record<string, unknown> | null;
-  review_status?: string | null;
-  created_at: string | null;
-  updated_at: string | null;
-  completed_at: string | null;
-}
-
-interface UpstreamResponse {
-  items: ListAiJobsItem[];
-  total: number;
-  limit: number;
-  offset: number;
-}
 
 export const GET = apiHandler<[NextRequest]>(async (req) => {
   const requestId = withRequestId(req.headers);
@@ -94,56 +46,32 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
   }
   const { status, limit, offset } = parsed.data;
 
-  const upstream = new URL(`${getWebEnv().AI_ENGINE_URL.replace(/\/$/u, '')}/api/ai/jobs`);
-  upstream.searchParams.set('requester_id', u.id);
-  if (status) upstream.searchParams.set('status', status);
-  upstream.searchParams.set('limit', String(limit ?? 20));
-  upstream.searchParams.set('offset', String(offset ?? 0));
-
-  const fetched = await fetchAiEngine<UpstreamResponse>({
-    url: upstream.toString(),
-    requestId,
-    context: 'ai.bff.list',
-    // The history list is also read from the engine's shared DB pool. Keep
-    // it from reporting a false outage during a long research write burst.
-    timeoutMs: 15_000,
-  });
-  if (!fetched.ok) {
-    return toApiErrorResponse({
-      code: fetched.code,
-      message: fetched.message,
-      requestId: fetched.requestId,
-    });
-  }
-  const up = fetched.body;
+  const statuses = status?.split(',').map(value => value.trim()).filter(Boolean) ?? [];
+  if (statuses.some(value => !['queued', 'running', 'succeeded', 'partial', 'failed', 'cancelled'].includes(value)))
+    return toApiErrorResponse({ code: ERROR_CODES.VALIDATION_FAILED, message: '任务状态无效', requestId });
+  const pageSize = limit ?? 20;
+  const pageOffset = offset ?? 0;
+  const filter = Prisma.sql`j."requesterId" = ${u.id}::uuid ${statuses.length ? Prisma.sql`AND j.status::text IN (${Prisma.join(statuses)})` : Prisma.empty}`;
+  type Item = { jobId: string; [key: string]: unknown };
+  const [result] = await prisma.$queryRaw<Array<{ items: Item[]; total: number }>>(Prisma.sql`
+    WITH page AS (
+      SELECT j.id AS "jobId", j.topic, j.status, j."currentStep", j."reportType", j."reportLength",
+        (COALESCE(j."outputText", '') <> '' OR j."draftResearchId" IS NOT NULL) AS "hasReport",
+        jsonb_array_length(j."partialSources") AS "capturedSourcesCount",
+        CASE WHEN strpos(COALESCE(NULLIF(j."outputText", ''), LEFT(d.body,4000), ''), '报告模型没有返回可发布的研究正文') > 0
+          AND strpos(COALESCE(NULLIF(j."outputText", ''), LEFT(d.body,4000), ''), '研究结论：待补写') > 0 THEN 'evidence_only'
+          WHEN btrim(COALESCE(j."outputText", '')) <> '' OR j."draftResearchId" IS NOT NULL THEN 'report' ELSE 'none' END AS "deliverableStatus",
+        CASE WHEN jsonb_typeof(j."reviewDetails"->'status')='string' THEN j."reviewDetails"->>'status' END AS "reviewStatus",
+        j."sourcePolicy", j."sourceRefs", j."tokenInputTotal",
+        j."tokenOutputTotal", j."costCents", j."draftResearchId",
+        CASE WHEN d.status = 'published' THEN d.id END AS "publishedResearchId",
+        j."errorCode", j."errorMessage", j."errorDetails", j."createdAt", j."updatedAt", j."completedAt"
+      FROM ai_research_jobs j LEFT JOIN researches d ON d.id = j."draftResearchId"
+      WHERE ${filter} ORDER BY j."createdAt" DESC, j.id DESC LIMIT ${pageSize} OFFSET ${pageOffset}
+    ) SELECT (SELECT count(*)::int FROM ai_research_jobs j WHERE ${filter}) AS total,
+      COALESCE((SELECT jsonb_agg(to_jsonb(page)) FROM page), '[]'::jsonb) AS items
+  `);
   return NextResponse.json({
-    items: up.items.map((it) => ({
-      jobId: it.job_id,
-      topic: it.topic,
-      status: it.status,
-      currentStep: it.current_step,
-      reportType: it.report_type,
-      reportLength: it.report_length,
-      hasReport: it.has_report,
-      capturedSourcesCount: it.captured_sources_count,
-      deliverableStatus: it.deliverable_status,
-      sourcePolicy: it.source_policy,
-      sourceRefs: it.source_refs ?? [],
-      tokenInputTotal: it.token_input_total,
-      tokenOutputTotal: it.token_output_total,
-      costCents: it.cost_cents,
-      draftResearchId: it.draft_research_id,
-      publishedResearchId: it.published_research_id,
-      errorCode: it.error_code,
-      errorMessage: it.error_message,
-      errorDetails: it.error_details,
-      reviewStatus: it.review_status ?? null,
-      createdAt: it.created_at,
-      updatedAt: it.updated_at,
-      completedAt: it.completed_at,
-    })),
-    total: up.total,
-    limit: up.limit,
-    offset: up.offset,
+    items: result.items, total: result.total, limit: pageSize, offset: pageOffset,
   });
 });

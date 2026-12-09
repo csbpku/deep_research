@@ -1,4 +1,6 @@
 """Opt-in search: one keyword-planning call, one fixed search endpoint, four excerpts."""
+
+from ai_engine.http_pool import pooled_client
 import json
 import asyncio
 import os
@@ -85,7 +87,7 @@ async def search_reading(question: str, title: str, requester_id: str | None, re
         raise ValueError('Search query contains a sensitive identifier')
     async def rss() -> list[dict[str, str]]:
         try:
-            async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
+            async with pooled_client(timeout=3.0, follow_redirects=False) as client:
                 response = await client.get('https://www.bing.com/search', params={'q': query, 'format': 'rss'})
                 response.raise_for_status()
             return relevant_sources(parse_results(response.text), query)

@@ -36,6 +36,7 @@ from urllib.parse import urlsplit
 import structlog
 
 from ai_engine.adapters.base import AdapterSource
+from ai_engine.blocking import run_blocking
 from ai_engine.contracts.errors import AdapterError
 from ai_engine.contracts.states import AI_JOB_STEP
 from ai_engine.fetcher.safe_fetch import (
@@ -174,7 +175,7 @@ async def _fetch_user_url(
         )
 
     # Markdown body — never store raw HTML in adapter source snippets.
-    body_md = _extract_user_source_body(doc.content.decode("utf-8", errors="replace"), url)
+    body_md = await run_blocking(_extract_user_source_body, doc.content.decode("utf-8", errors="replace"), url)
     snippet = body_md[:12000]
 
     title = _infer_title(doc, body_md)
@@ -485,7 +486,7 @@ async def _fetch_via_safe_fetch(
             fetched_doc=None,
             error_code=exc.code,
         )
-    body_md = _html_to_text(doc.content.decode("utf-8", errors="replace"))
+    body_md = await run_blocking(_html_to_text, doc.content.decode("utf-8", errors="replace"))
     return FetchedUrlSource(
         adapter_source=AdapterSource(
             source_ref={"type": "url", "value": url},

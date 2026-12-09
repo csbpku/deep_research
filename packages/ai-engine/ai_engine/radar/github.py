@@ -7,6 +7,8 @@ pipeline.
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import os
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -107,7 +109,7 @@ async def fetch_github(
         raise ValueError("GitHub source requires at least one org or repo")
 
     owns_client = client is None
-    http_client = client or httpx.AsyncClient(
+    http_client = client or pooled_client(
         timeout=timeout,
         headers=_headers(token or os.getenv("GH_TOKEN")),
         follow_redirects=True,

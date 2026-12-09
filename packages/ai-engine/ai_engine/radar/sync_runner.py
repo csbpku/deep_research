@@ -7,6 +7,8 @@ publishing candidates automatically.
 
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
 import asyncio
 import html as _html
 import hashlib
@@ -719,7 +721,7 @@ async def _fetch_document_with_content_retries(
                 # malformed paper; continue to arXiv HTML/abstract/original.
                 break
             raw_html = fetched.content.decode("utf-8", errors="replace")
-            markdown = _extract_article_content(raw_html, document_url, source_type)
+            markdown = (await run_blocking(_extract_article_content, raw_html, document_url, source_type))
             if not _is_low_quality_content(markdown) or attempt >= RADAR_CONTENT_RETRIES:
                 return fetched, markdown
             wait_seconds = RADAR_CONTENT_RETRY_BACKOFF_SECONDS * (attempt + 1)

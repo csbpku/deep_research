@@ -5,6 +5,8 @@ legacy noise alone may receive bounded paid review. No schema changes.
 """
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
 import asyncio
 import fcntl
 import hashlib
@@ -148,11 +150,11 @@ async def live_evidence(row: dict[str, Any]) -> r.Evidence:
     if normalized_url(doc.url) != normalized_url(url):
         raise r.RepairFailure('SOURCE_IDENTITY_MISMATCH', '最终URL与出版身份不同', retryable=False)
     html = doc.content.decode('utf-8', errors='replace')
-    soup = BeautifulSoup(html, 'html.parser')
+    soup = (await run_blocking(BeautifulSoup, html, 'html.parser'))
     canonical = soup.select_one('link[rel="canonical"]')
     if canonical and normalized_url(urljoin(doc.url, str(canonical.get('href') or ''))) != normalized_url(url):
         raise r.RepairFailure('SOURCE_IDENTITY_MISMATCH', 'canonical与出版身份不同', retryable=False)
-    text = _extract_article_content(html, doc.url, str(row.get('sourceType') or 'rss'), max_chars=200_001)
+    text = (await run_blocking(_extract_article_content, html, doc.url, str(row.get('sourceType') or 'rss'), max_chars=200_001))
     if not _usable_content(text, source_type=str(row.get('sourceType') or 'rss'), url=url):
         raise r.RepairFailure('SOURCE_INSUFFICIENT', '未取得可用于判断的正文')
     if not canonical:

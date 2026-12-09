@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 import hashlib
 import math
@@ -118,7 +120,7 @@ async def _minimax_reset_delay(route: LlmRoute) -> float | None:
     try:
         # Official domestic quota endpoint. Do not forward a proxy/global key
         # to a guessed host or follow redirects with an Authorization header.
-        async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
+        async with pooled_client(timeout=5, follow_redirects=False) as client:
             response = await client.get(
                 "https://www.minimax.cn/v1/token_plan/remains",
                 headers={"Authorization": f"Bearer {route.api_key}"},

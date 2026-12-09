@@ -131,6 +131,7 @@ class JobStore:
         review_details: dict[str, object] | None = None,
         output_text: str | None = None,
         prune_sources: bool = False,
+        force: bool = False,
     ) -> None:
         return None
 
@@ -399,6 +400,7 @@ class InMemoryJobStore(JobStore):
         review_details: dict[str, object] | None = None,
         output_text: str | None = None,
         prune_sources: bool = False,
+        force: bool = False,
     ) -> None:
         row = self._require_lease(lease)
         async with self._row_lock(lease.job_id):

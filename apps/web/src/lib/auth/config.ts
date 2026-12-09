@@ -233,7 +233,10 @@ export const authConfig: NextAuthConfig = {
         token.envHash = envHash(env);
       } else if (typeof token.uid === 'string') {
         // 后续请求；重新读一次 user（admin 禁用立即生效；性能开销可接受）
-        const u = await prisma.user.findUnique({ where: { id: token.uid } });
+        const u = await prisma.user.findUnique({
+          where: { id: token.uid },
+          select: { id: true, role: true, disabledAt: true },
+        });
 
         // W9 安全复审修订：envHash 此前写入 JWT 但从不校验。
         // secret / GOOGLE_CLIENT_ID 轮换后旧 JWT 继续有效直到 7 天自然过期。

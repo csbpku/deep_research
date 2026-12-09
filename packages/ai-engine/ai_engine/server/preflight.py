@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ai_engine.http_pool import pooled_client
+
 import asyncio
 import hashlib
 import os
@@ -50,7 +52,7 @@ async def _probe_model_directory(route: LlmRoute) -> PreflightCheck:
         else {"authorization": f"Bearer {route.api_key}"}
     )
     try:
-        async with asyncio.timeout(3.0), httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
+        async with asyncio.timeout(3.0), pooled_client(timeout=3.0, follow_redirects=False) as client:
             # Streaming bounds memory even if a misconfigured gateway returns
             # a large response. No response body or provider error is exposed.
             async with client.stream("GET", f"{base_url.rstrip('/')}/models", headers=headers) as response:

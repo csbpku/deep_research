@@ -1,3 +1,5 @@
+
+import { notifyAiJobsChanged } from '@/lib/ai-job-events';
 import { writeLastSubmitted } from '@/lib/last-submitted';
 import { createUuid } from '@/lib/uuid';
 
@@ -49,5 +51,6 @@ export async function rerunResearchTask(item: RerunnableResearchTask): Promise<s
   const data = await response.json() as { jobId?: string };
   if (!data.jobId) throw new Error('重新运行未返回任务 ID');
   writeLastSubmitted(data.jobId, item.topic);
+  notifyAiJobsChanged();
   return data.jobId;
 }
