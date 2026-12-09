@@ -6,8 +6,10 @@ docker-compose.radar-repair.yml
 certbot.Dockerfile
 nginx.conf
 nginx-tls.conf
+nginx-stream.conf
 certbot-renew.sh
 import-tmp-cleanup.sh
+import-tmp-cleanup.py
 pg-backup.sh
 pg-restore.sh
 deploy-release.sh

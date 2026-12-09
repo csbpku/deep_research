@@ -1,12 +1,14 @@
 import type { NextConfig } from 'next';
 import path from 'node:path';
 
-// AI engine 反代仅由 infra/nginx.conf 的 /ai/ location 负责。
-// web 这一层不代理 ai-engine：dev 模式下用 .env 的 AI_ENGINE_URL
-// 直接调（前端通过 BFF API /api/ai/*，不在这里 rewrites）。
+// AI engine 仅供 Web BFF 内网调用；nginx 对公开 /ai/* 返回 404。
+// dev 模式由服务端使用 .env 的 AI_ENGINE_URL，前端只访问 BFF，
+// 不在这里配置直达 AI engine 的 rewrites。
 // 详见 docs/decisions/2026-07-17-no-double-proxy.md。
 const config: NextConfig = {
   reactStrictMode: true,
+  // Nginx owns wire compression; avoid spending the small Web CPU budget twice.
+  compress: false,
   transpilePackages: ['@deep-research/design-system'],
   // Production containers only need the traced server bundle instead of the
   // full workspace node_modules tree.

@@ -5,10 +5,10 @@
 #
 # 行为：
 #   - 校验传入文件存在且非空
-#   - 解压为临时文件，gunzip 后交给 psql
+#   - 先完整校验 gzip，再流式解压交给事务内 psql
 #   - 默认恢复到 deep_research，可指定 target_db
 #   - 恢复后逐表执行 COUNT(*)，便于与源库精确对照
-#   - psql 失败 → 退出码非零，临时文件清理
+#   - psql / 解压失败 → 退出码非零，未完成事务回滚
 #
 # Week 9 收尾补全：
 #   - 之前 W8 创建后被 dead-code 清理误删（commit 0cdc6d5 没动它，但实际盘上
@@ -104,23 +104,22 @@ elif [ "$ASSUME_YES" != true ]; then
     fi
 fi
 
-TMP_SQL="$(mktemp -t pg_restore_XXXXXX.sql)"
-trap 'rm -f "$TMP_SQL"' EXIT
-
-echo "[pg-restore] decompressing: $BACKUP_FILE"
-gunzip -c "$BACKUP_FILE" > "$TMP_SQL"
+# Validate the complete archive before psql can modify the target database.
+# pipefail also reports read/decompression failures during the streamed restore.
+gzip -t "$BACKUP_FILE"
 
 echo "[pg-restore] restoring into database: $TARGET_DB"
 echo "[pg-restore] (target must already exist; create it with: createdb -h \$HOST -U \$USER $TARGET_DB)"
 
-PGPASSWORD="${POSTGRES_PASSWORD:-postgres}" psql \
+# Send COMMIT only after gunzip succeeds. A late read/decompression failure
+# leaves an open transaction which psql rolls back on disconnect.
+{ printf 'BEGIN;\n'; gunzip -c "$BACKUP_FILE"; printf '\nCOMMIT;\n'; } | PGPASSWORD="${POSTGRES_PASSWORD:-postgres}" psql \
     -h "${POSTGRES_HOST:-localhost}" \
     -p "${POSTGRES_PORT:-5432}" \
     -U "${POSTGRES_USER:-postgres}" \
     -d "$TARGET_DB" \
     -v ON_ERROR_STOP=1 \
-    --single-transaction \
-    -f "$TMP_SQL"
+    -f -
 
 echo "[pg-restore] restore OK. Verifying row counts per table..."
 
