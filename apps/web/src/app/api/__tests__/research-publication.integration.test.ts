@@ -13,7 +13,11 @@ const allowed = (() => {
   }
   return true;
 })();
-const shared = vi.hoisted(() => ({ prisma: undefined as unknown, actorId: '' }));
+const shared = vi.hoisted(() => ({ prisma: undefined as unknown, actorId: '', afterTasks: [] as Promise<void>[] }));
+vi.mock('next/server', async (original) => ({
+  ...await original<typeof import('next/server')>(),
+  after: (work: () => Promise<void>) => { shared.afterTasks.push(Promise.resolve().then(work)); },
+}));
 vi.mock('../../../lib/db.js', () => ({ get prisma() { return shared.prisma; } }));
 vi.mock('../../../lib/auth/session.js', () => ({ requireUser: async () => ({ id: shared.actorId, role: 'member' }) }));
 
@@ -21,6 +25,7 @@ let db: PrismaClient;
 let writer: PrismaClient;
 let POST: typeof import('../researches/[id]/publish/route').POST;
 let GET: typeof import('../researches/[id]/route').GET;
+let LIST: typeof import('../researches/route').GET;
 let afterSnapshotRead: (() => Promise<void>) | undefined;
 let readCount = 0;
 
@@ -72,8 +77,28 @@ describe.skipIf(!allowed)('publication on isolated PostgreSQL', () => {
     shared.actorId = user.id;
     ({ POST } = await import('../researches/[id]/publish/route'));
     ({ GET } = await import('../researches/[id]/route'));
+    ({ GET: LIST } = await import('../researches/route'));
   });
-  afterAll(async () => { await db?.$disconnect(); await writer?.$disconnect(); });
+  afterAll(async () => { await Promise.all(shared.afterTasks); await db?.$disconnect(); await writer?.$disconnect(); });
+
+  it('keeps full detail and audit history available while list/default detail omit heavy fields', async () => {
+    const row = await fixture();
+    const body = 'Evidence body '.repeat(2000);
+    await db.research.update({ where: { id: row.id }, data: { body } });
+    const audit = await db.researchAudit.create({ data: {
+      researchId: row.id, editorId: shared.actorId, action: 'update', prevSnapshot: { body },
+    } });
+    const detail = await (await GET(new Request(`http://localhost/api/researches/${row.id}`) as never, { params: Promise.resolve({ id: row.id }) })).json();
+    expect(detail.body).toBe(body);
+    expect(detail.auditCount).toBe(1);
+    expect(detail).not.toHaveProperty('audits');
+    const history = await (await GET(new Request(`http://localhost/api/researches/${row.id}?include=audits`) as never, { params: Promise.resolve({ id: row.id }) })).json();
+    expect(history.audits).toEqual([expect.objectContaining({ id: audit.id, prevSnapshot: { body } })]);
+    const list = await (await LIST(new Request(`http://localhost/api/researches?scope=draft&q=${encodeURIComponent(row.title)}`) as never)).json();
+    expect(list.items).toHaveLength(1);
+    expect(list.items[0]).not.toHaveProperty('body');
+    expect(list.items[0].excerpt).toBe(body.slice(0, 1201));
+  });
 
   it.each([null, 'review_unavailable', 'queued', 'reviewing'])('publishes the acknowledged reviewStatus=%s snapshot and writes one audit', async (status) => {
     const row = await fixture(status);

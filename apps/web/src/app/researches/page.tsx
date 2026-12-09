@@ -67,7 +67,7 @@ interface ResearchItem {
   type: string;
   status: string;
   title: string;
-  body: string;
+  excerpt: string;
   tags: string[];
   authorId: string;
   creationMethod: string;
@@ -454,7 +454,7 @@ function ResearchesContent() {
                   </h2>
 
                   <p className={styles.excerpt}>
-                    {excerpt(item.body, 200)}
+                    {excerpt(item.excerpt, 200)}
                   </p>
 
                   {needsReview && item.reviewDue && item.reviewDue.missed + item.reviewDue.unsure > 0 && (

@@ -326,6 +326,10 @@ model Summary {
   sourceQualityScore Float? // 来源质量 0..1
   scoreVersion       String?  @db.VarChar(16) // Stage 1 评分版本号
   scoreReason        String?  @db.VarChar(500) // 评分可读理由
+  // Database generated; never supplied by application writes.
+  isPublicScoreValid Boolean @default(dbgenerated("radar_public_score_valid(\"distilledScore\", (\"distilledTier\")::text, tags)"))
+  isReaderItem Boolean @default(dbgenerated("radar_reader_item((\"originalKind\")::text, (\"canonicalUrl\")::text)"))
+  excerpt String @default(dbgenerated("\"left\"(body, 1201)")) @db.VarChar(1201)
   distilledScore     Json?    @db.JsonB // Distilled v2 完整结构化评分
   distilledTotal     Float? // Distilled 分层分 0..100（与 distilledTier 判定一致）
   distilledTier      String?  @db.VarChar(16)
@@ -430,7 +434,7 @@ model Summary {
   issueCandidates    TopicIssueCandidate[]    @relation("issue_candidate_summary")
   topicProposalLinks TopicProposalCandidate[]
 
-  @@index([source, createdAt(sort: Desc)])
+  @@index([source, createdAt(sort: Desc)], map: "summaries_source_created_idx")
   @@index([status, createdAt(sort: Desc)])
   @@index([summaryDate])
   @@index([sharedByUserId])
@@ -448,6 +452,9 @@ model Summary {
   @@index([renderReviewClaimId], map: "summaries_renderReviewClaimId_idx")
   @@index([renderReviewStatus, renderReviewedAt], map: "summaries_renderReviewStatus_idx")
   @@map("summaries")
+  search_tsv Unsupported("tsvector") @default(dbgenerated("radar_search_vector((title)::text, (interpretation)::text, tags, body, (\"distilledTier\")::text, (\"contentReviewStatus\")::text)"))
+  search_body_prefix String @default(dbgenerated("lower(\"left\"(radar_search_body(body, (\"distilledTier\")::text, (\"contentReviewStatus\")::text, tags), 2000))")) @db.Text
+  search_snippet String @default(dbgenerated("\"left\"(COALESCE(NULLIF((interpretation)::text, ''::text), radar_search_body(body, (\"distilledTier\")::text, (\"contentReviewStatus\")::text, tags)), 1000)")) @db.VarChar(1000)
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -480,6 +487,7 @@ model Research {
   status      ResearchStatus @default(draft)
   title       String         @db.VarChar(300)
   body        String         @db.Text
+  excerpt     String @default(dbgenerated("\"left\"(body, 1201)")) @db.VarChar(1201)
   background  String?        @db.VarChar(2000)
   conclusion  String?        @db.VarChar(2000)
   risks       String?        @db.VarChar(2000)
@@ -557,6 +565,7 @@ model Research {
   @@index([supersedesResearchId])
   @@index([featuredAt], map: "researches_featuredAt_idx")
   @@map("researches")
+  search_tsv Unsupported("tsvector") @default(dbgenerated("research_search_vector((title)::text, (conclusion)::text, body)"))
 }
 
 // Durable outbox for the optional per-user AnythingLLM index. Deliberately
@@ -580,6 +589,7 @@ model PersonalKnowledgeIndexTask {
   updatedAt      DateTime @updatedAt @db.Timestamptz(3)
 
   @@index([status, nextRetryAt, leaseExpiresAt], map: "personal_knowledge_index_tasks_claim_idx")
+  @@index([status, nextRetryAt, leaseExpiresAt, updatedAt], map: "personal_knowledge_index_tasks_claim_updated_idx")
   @@index([ownerId])
   @@map("personal_knowledge_index_tasks")
 }
@@ -1123,6 +1133,8 @@ model SearchDoc {
   @@index([type, publishedAt(sort: Desc)])
   @@index([doc_tsv], type: Gin, map: "search_docs_doc_tsv_gin")
   @@map("search_docs")
+  searchJudgement String? @db.Text
+  searchJudgementReviewAt DateTime? @db.Timestamptz(3)
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -1234,6 +1246,7 @@ model RadarSyncDiagnostic {
   @@index([sourceId, createdAt(sort: Desc)])
   @@index([runId, kind])
   @@map("radar_sync_diagnostics")
+  @@index([sourceId, canonicalUrl])
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -1272,6 +1285,7 @@ model AdminAction {
   @@index([actorId, createdAt])
   @@index([targetType, targetId, createdAt])
   @@map("admin_actions")
+  @@index([action])
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -1861,4 +1875,49 @@ model RadarGithubSignal {
   @@unique([ownerRepo, runId])
   @@index([ownerRepo, observedAt(sort: Desc)])
   @@map("radar_github_signals")
+}
+
+// Lossless candidate tokens, synchronized on all 20 source tables. Canonical
+// URL matching stays in Python's reference_tokens; hashes never authorize purge.
+model UrlReference {
+ id BigInt @id @default(autoincrement())
+ lookupKey String @map("lookup_key") @db.VarChar(40)
+ sourceTable String @map("source_table") @db.Text
+ sourceId String @map("source_id") @db.Text
+ referenceToken String @map("reference_token") @db.Text
+ tokenKind String @map("token_kind") @db.VarChar(16)
+ @@index([lookupKey], map: "url_references_lookup_key_idx")
+ @@index([sourceTable, sourceId], map: "url_references_source_idx")
+ @@map("url_references")
+}
+
+model UrlReferenceState {
+ id Int @id @default(1)
+ ready Boolean @default(false)
+ @@map("url_reference_state")
+}
+
+// Durable exact-window quota state. A nullable user_id is scope metadata, not
+// a User FK; ledger FK mutations are mirrored transactionally by the trigger.
+model LlmBudgetCounter {
+ id String @id @db.VarChar(128)
+ userId String? @map("user_id") @db.Uuid
+ periodDays Int @default(0) @map("period_days")
+ used BigInt @default(0) @db.BigInt
+ initialized Boolean @default(false)
+ entries LlmBudgetCounterEntry[]
+ @@index([userId], map: "llm_budget_counters_user_idx")
+ @@map("llm_budget_counters")
+}
+model LlmBudgetCounterEntry {
+ counterId String @map("counter_id") @db.VarChar(128)
+ eventId String @map("event_id") @db.Uuid
+ tokens BigInt @db.BigInt
+ expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+ isReservation Boolean @map("is_reservation")
+ counter LlmBudgetCounter @relation(fields:[counterId],references:[id],onDelete:Cascade,onUpdate:Cascade)
+ @@id([counterId,eventId])
+ @@index([counterId,expiresAt], map: "llm_budget_counter_entries_expiry_idx")
+ @@index([eventId], map: "llm_budget_counter_entries_event_idx")
+ @@map("llm_budget_counter_entries")
 }

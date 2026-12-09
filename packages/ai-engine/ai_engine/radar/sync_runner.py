@@ -941,8 +941,8 @@ async def _existing_candidate(
     legacy_entry_url: str | None = None,
 ) -> dict[str, Any] | None:
     async with pool.connection() as conn:
-        query = ('SELECT "id", "status", "body", "originalMarkdown", "tags" FROM "summaries" '
-                 'WHERE "canonicalUrl" = %s')
+        fields = 'id,status,tags' if browser_reading_mode_enabled() else 'id,status,body,"originalMarkdown",tags'
+        query = f'SELECT {fields} FROM "summaries" WHERE "canonicalUrl" = %s'
         params: tuple[str, ...] = (canonical_url,)
         if legacy_page_url and legacy_entry_url:
             query += ' OR ("canonicalUrl" = %s AND "url" = %s)'
@@ -951,6 +951,32 @@ async def _existing_candidate(
             await conn.execute(query + ' LIMIT 1', params)
         ).fetchone()
     return dict(row) if row else None
+
+
+async def _prefetch_browser_candidates(pool: Any, source: RadarSource, candidates: list[RadarCandidate]) -> dict[str, dict[str, Any]]:
+    """Positive-only metadata cache, including archived tombstones.
+
+    Misses still use the fresh narrow lookup. No body/Markdown is read and a
+    concurrent deletion can only defer this discovery, never resurrect a row.
+    """
+    urls: set[str] = set()
+    for candidate in candidates:
+        try:
+            urls.add(normalize_candidate(candidate, source_type=source.source_type).canonical_url)
+            if source.source_type == "vendor_changelog" and urlsplit(candidate.url).fragment:
+                urls.add(canonicalize_url(candidate.url))
+        except ValueError:
+            continue  # Existing per-candidate error/diagnostic handling owns this.
+    result: dict[str, dict[str, Any]] = {}
+    ordered = sorted(urls)
+    async with pool.connection() as connection:
+        for offset in range(0, len(ordered), 200):
+            rows = await (await connection.execute(
+                'SELECT "id", "status", "tags", "url", "canonicalUrl" FROM "summaries" WHERE "canonicalUrl"=ANY(%s)',
+                (ordered[offset:offset+200],),
+            )).fetchall()
+            result.update((str(row['canonicalUrl']), dict(row)) for row in rows)
+    return result
 
 
 def _needs_content_retry(row: dict[str, Any]) -> bool:
@@ -1028,7 +1054,7 @@ async def _noise_has_references(pool: Any, canonical_url: str) -> bool:
 
     async with pool.connection() as conn:
         return bool(await protected_ids(conn, [{'id': str(uuid.uuid5(uuid.NAMESPACE_URL, canonical_url)),
-                                                 'canonicalUrl': canonical_url}]))
+                                                 'canonicalUrl': canonical_url}], stop_after_first=True))
 
 
 async def _source_excerpt_noise_pending(
@@ -1960,6 +1986,7 @@ async def _run_source(
                 None,
             )
         )
+        prefetched = await _prefetch_browser_candidates(pool, source, candidates) if browser_reading_mode_enabled() else {}
         candidate_semaphore = asyncio.Semaphore(
             max(1, candidate_concurrency or RADAR_CANDIDATE_CONCURRENCY)
         )
@@ -1982,11 +2009,17 @@ async def _run_source(
                         if source.source_type == "vendor_changelog" and urlsplit(raw_candidate.url).fragment
                         else None
                     )
-                    existing = await _existing_candidate(
-                        pool, normalized.canonical_url,
-                        legacy_page_url=legacy_page_url,
-                        legacy_entry_url=raw_candidate.url if legacy_page_url else None,
-                    )
+                    existing = prefetched.get(normalized.canonical_url)
+                    if existing is None and legacy_page_url:
+                        legacy = prefetched.get(legacy_page_url)
+                        if legacy and legacy.get("url") == raw_candidate.url:
+                            existing = legacy
+                    if existing is None:
+                        existing = await _existing_candidate(
+                            pool, normalized.canonical_url,
+                            legacy_page_url=legacy_page_url,
+                            legacy_entry_url=raw_candidate.url if legacy_page_url else None,
+                        )
                     if existing is not None:
                         existing_id = str(existing["id"])
                         if str(existing.get("status") or "") == "archived":

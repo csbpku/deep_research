@@ -49,7 +49,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
 
   // type 不在合法 enum 时也走 VALIDATION_FAILED（已由 zod 处理）
 
-  const { rowsSql, countSql, params } = buildSearchSql({
+  const { rowsSql, params } = buildSearchSql({
     q,
     type: type && isSearchableType(type) ? type : undefined,
     userId,
@@ -59,7 +59,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
 
   // Prisma.$queryRaw + 任意类型断言；返回字段名与 buildSearchSql SELECT 一致
   type RawRow = {
-    id: string;
+    id: string | null;
     type: string;
     refId: string;
     title: string;
@@ -68,14 +68,11 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
     publishedAt: Date;
     rank: number;
     isPrivate: boolean;
+    total: number;
   };
-  type RawCount = { total: number };
-
-  const [rows, countRows] = await Promise.all([
-    prisma.$queryRawUnsafe<RawRow[]>(rowsSql, ...params),
-    prisma.$queryRawUnsafe<RawCount[]>(countSql, params[0], params[1], params[2]),
-  ]);
-  const total = countRows[0]?.total ?? 0;
+  const result = await prisma.$queryRawUnsafe<RawRow[]>(rowsSql, ...params);
+  const total = result[0]?.total ?? 0;
+  const rows = result.filter((row): row is RawRow & { id: string } => row.id !== null);
 
   log.info('search.query', 'search executed', {
     requestId,

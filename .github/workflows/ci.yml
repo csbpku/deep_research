@@ -195,7 +195,7 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pr56_publication_test
           TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pr56_publication_test
-        run: pnpm --filter @deep-research/web exec vitest run src/app/api/__tests__/research-publication.integration.test.ts src/app/api/__tests__/review-fixes.integration.test.ts src/lib/search/radar-search.integration.test.ts --reporter=verbose
+        run: pnpm --filter @deep-research/web exec vitest run src/app/api/__tests__/research-publication.integration.test.ts src/app/api/__tests__/review-fixes.integration.test.ts src/lib/search/radar-search.integration.test.ts src/lib/radar/hotpath-projections.integration.test.ts --reporter=verbose
 
       - name: Seed minimal test data
         run: pnpm --filter @deep-research/web db:seed:e2e
@@ -458,6 +458,15 @@ jobs:
         run: |
           docker exec '${{ job.services.postgres.id }}' createdb -U postgres -T deep_research_e2e pr61_65_test
           docker exec '${{ job.services.postgres.id }}' createdb -U postgres -T deep_research_e2e pr56_publication_test
+          docker exec '${{ job.services.postgres.id }}' createdb -U postgres -T deep_research_e2e p02_reference_test
+          docker exec '${{ job.services.postgres.id }}' createdb -U postgres -T deep_research_e2e p02_budget_test
+
+      - name: Exact URL protection and atomic LLM quota PostgreSQL regressions
+        working-directory: packages/ai-engine
+        env:
+          REFERENCE_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/p02_reference_test
+          LLM_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/p02_budget_test
+        run: uv run pytest tests/test_url_reference_index.py tests/test_llm_db_runtime.py -q
 
       - name: Published review worker PostgreSQL regression
         working-directory: packages/ai-engine

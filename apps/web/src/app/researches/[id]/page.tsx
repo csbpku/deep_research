@@ -150,6 +150,7 @@ interface ResearchDetail {
   publicationAcknowledgementOutdated?: boolean;
   sourceComment: SourceCommentItem | null;
   audits?: AuditEntry[];
+  auditCount?: number;
   commentCount?: number;
 }
 
@@ -276,6 +277,17 @@ export default function ResearchDetailPage() {
     retry: 1,
   });
 
+  const auditsQuery = useQuery<{ audits: AuditEntry[] }>({
+    queryKey: ['research-audits', params.id, data?.updatedAt],
+    enabled: reviewOpen && Boolean(data) && data?.audits === undefined,
+    queryFn: async () => {
+      const response = await fetch(`/api/researches/${params.id}?include=audits`);
+      if (!response.ok) throw new Error('修改历史加载失败');
+      return response.json();
+    },
+  });
+  const audits = auditsQuery.data?.audits ?? data?.audits ?? [];
+
   useEffect(() => {
     if (!isLoading) {
       setLoadingElapsed(0);
@@ -351,7 +363,8 @@ export default function ResearchDetailPage() {
     (run) => run.revisionHash === data.currentReview?.revisionHash,
   ) as ReviewClaimRun | undefined ?? null;
   const hasDisclosure = Boolean(data.reviewDisclosureSummary) || disclosureItems.length > 0;
-  const hasAudits = Boolean(data.audits && data.audits.length > 0);
+  const auditCount = data.auditCount ?? audits.length;
+  const hasAudits = auditCount > 0;
 
   const displayTitle = cleanResearchLabel(data.title);
 
@@ -570,7 +583,7 @@ export default function ResearchDetailPage() {
           ) : null}
           <p className={styles.disclosureJump}>
             {disclosureItems.length > 0 ? `共 ${disclosureItems.length} 条披露声明。` : null}
-            {hasAudits ? `修改历史 ${data.audits?.length} 条。` : null}
+            {hasAudits ? `修改历史 ${auditCount} 条。` : null}
             {data.publishedReviewAcknowledgedAt
               ? `发布时已于 ${new Date(data.publishedReviewAcknowledgedAt).toLocaleString('zh-CN')} 确认披露。`
               : null}
@@ -814,6 +827,8 @@ export default function ResearchDetailPage() {
         </summary>
 
         <div className={styles.reviewAuditBody}>
+          {auditsQuery.isFetching ? <p role="status">正在加载修改历史…</p> : null}
+          {auditsQuery.isError ? <p role="alert">修改历史加载失败。<AppButton size="small" onClick={() => void auditsQuery.refetch()}>重试</AppButton></p> : null}
           {disclosureItems.length > 0 ? (
             <div className={styles.reviewAuditBlock}>
               <h3 className={styles.reviewAuditHeading}>披露声明（{disclosureItems.length}）</h3>
@@ -849,9 +864,9 @@ export default function ResearchDetailPage() {
 
           {hasAudits ? (
             <div className={styles.reviewAuditBlock}>
-              <h3 className={styles.reviewAuditHeading}>修改历史（{data.audits?.length}）</h3>
+              <h3 className={styles.reviewAuditHeading}>修改历史（{auditCount}）</h3>
               <div className={styles.auditEntries}>
-                {(data.audits ?? []).map((a) => (
+                {audits.map((a) => (
                   <div key={a.id} className={styles.auditEntry}>
                     <span className={styles.auditAction}>
                       {a.action === 'create'

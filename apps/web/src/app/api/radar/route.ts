@@ -16,7 +16,7 @@ import { apiHandler } from '../../../lib/api-handler';
 import { getCurrentUser } from '../../../lib/auth/session';
 import { toApiErrorResponse } from '../../../lib/errors';
 import { withRequestId } from '../../../lib/log';
-import { RadarListQuery } from '../../../lib/schemas';
+import { PublicRadarListQuery as RadarListQuery } from '../../../lib/schemas';
 import {
   aggregateFeedbacks,
   matchesQuery,
@@ -30,7 +30,6 @@ import {
 } from '../../../lib/radar/source-labels';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 import { RADAR_JUDGMENT_FEEDBACK_TYPES, SUMMARY_STATUS } from '@deep-research/shared/states';
-import { RADAR_PUBLIC_SCORE_SQL } from '../../../lib/radar/score-validity';
 import { RADAR_LIST_ORDER_BY } from '../../../lib/radar/judgment-score';
 import { RADAR_PUBLIC_REVIEW_WHERE } from '../../../lib/radar/visibility';
 
@@ -140,14 +139,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
       } satisfies Prisma.SummaryWhereInput;
   // originalKind is nullable: NOT (NULL IN (...)) would hide ordinary
   // external-reading articles even when their URLs are reader-facing.
-  const readerGithubItem = {
-    AND: [
-      { OR: [{ originalKind: null }, { originalKind: { notIn: ['github_issue', 'github_pr', 'github_release'] } }] },
-      ...['/issues/', '/pull/', '/releases/tag/'].map((path) => ({
-        NOT: { canonicalUrl: { contains: path } },
-      })),
-    ],
-  } satisfies Prisma.SummaryWhereInput;
+  const readerGithubItem = { isReaderItem: true } satisfies Prisma.SummaryWhereInput;
   // Public high-value rows use one of two contracts: external-reading rows
   // have an independent discovery score and direct the user to the source;
   // server-reading rows still require enrichment, reader quality, and review.
@@ -161,7 +153,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
       {
         source: 'daily',
         syncRunId: { not: null },
-        distilledScore: { not: Prisma.DbNull },
+        isPublicScoreValid: true,
         OR: [
           { distilledTier: 'skim' },
           {
@@ -273,33 +265,16 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
   // 排序键；createdAt/id 继续兜底，保证分页稳定（id 是最后一个 tie-breaker）。
   const orderBy: Prisma.SummaryOrderByWithRelationInput[] = [...RADAR_LIST_ORDER_BY];
 
-  // The score-validity query only needs to inspect rows that can survive the
-  // list's top-level status, quality, and date filters. In particular, the
-  // default Radar view is limited to recent deep-read entries; scanning every
-  // historical summary for each request needlessly revalidates rows that
-  // cannot appear on the requested page.
-  const scoreValidationTiers = qualityValues.includes('all')
-    ? ['collection', 'deep_read', 'skim']
-    : [...new Set(qualityValues.flatMap((value) => {
-      if (value === 'valuable' || value === 'collection' || value === 'deep_read') {
-        return ['collection', 'deep_read'];
-      }
-      return value === 'skim' ? ['skim'] : [];
-    }))];
-  const scoreValidationStatuses = status
-    ? [status]
-    : [SUMMARY_STATUS.CANDIDATE, SUMMARY_STATUS.PUBLISHED];
-
   const read = (db: Pick<Prisma.TransactionClient, 'summary'>, scopedWhere: Prisma.SummaryWhereInput) => Promise.all([
     db.summary.findMany({
       where: scopedWhere,
       orderBy,
-      skip: perPage === 'all' ? 0 : (page - 1) * perPage,
-      ...(perPage === 'all' ? {} : { take: perPage }),
+      skip: (page - 1) * perPage,
+      take: perPage,
       select: {
         id: true,
         title: true,
-        body: true,
+        excerpt: true,
         url: true,
         tags: true,
         status: true,
@@ -366,26 +341,9 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
     }),
     includeTotal ? db.summary.count({ where: scopedWhere }) : Promise.resolve(null),
   ]);
-  // Exclude malformed scores before pagination. The ID scan, items and count
-  // share a snapshot so concurrent sync cannot make the filters disagree.
-  const [rawItems, totalResult] = u?.role !== 'admin' || !status
-    ? await prisma.$transaction(async (tx) => {
-      const invalid = scoreValidationTiers.length === 0
-        ? []
-        : await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-          SELECT s.id FROM summaries s
-          WHERE s.source = 'daily' AND s."syncRunId" IS NOT NULL
-            AND s.status::text IN (${Prisma.join(scoreValidationStatuses)})
-            AND s."distilledTier" IN (${Prisma.join(scoreValidationTiers)})
-            AND s."distilledScore" IS NOT NULL
-            ${dateFrom ? Prisma.sql`AND s."createdAt" >= ${dateFrom}` : Prisma.empty}
-            AND NOT (${Prisma.raw(RADAR_PUBLIC_SCORE_SQL)})
-        `);
-      return read(tx, invalid.length
-        ? { AND: [where, { NOT: { id: { in: invalid.map(row => row.id) } } }] }
-        : where);
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 })
-    : await read(prisma, where);
+  // The stored validity projection is maintained atomically by PostgreSQL.
+  // List and count use the same predicate without re-reading score JSON/TOAST.
+  const [rawItems, totalResult] = await read(prisma, where);
   const total = totalResult ?? 0;
 
   // sourceType is filtered in the Prisma query so pagination and total align.
@@ -422,11 +380,11 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
     page,
     perPage,
     total,
-    totalPages: perPage === 'all' ? 1 : Math.max(1, Math.ceil(total / perPage)),
+    totalPages: Math.max(1, Math.ceil(total / perPage)),
     items: finalItems.map((it) => {
       const fb = feedbackMap.get(it.id) ?? emptyFeedback() as any;
       return shapeCandidate({
-        summary: it,
+        summary: { ...it, body: it.excerpt },
         feedbackCounts: fb.counts,
         myFeedbacks: fb.mine,
         includeBody: false,

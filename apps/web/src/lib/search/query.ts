@@ -10,8 +10,7 @@
 import type { Prisma } from '@prisma/client';
 import { SEARCH_STALENESS_BOOST, STALENESS_THRESHOLDS } from './staleness-policy';
 import { cleanResearchLabel } from '@/lib/research-markdown-cleanup';
-import { RADAR_PUBLIC_SCORE_SQL } from '@/lib/radar/score-validity';
-import { RADAR_CACHED_CONTENT_REDACT_SQL, RADAR_PUBLIC_REVIEW_SQL } from '@/lib/radar/visibility';
+import { RADAR_PUBLIC_REVIEW_SQL } from '@/lib/radar/visibility';
 
 /**
  * 搜索参数。
@@ -39,305 +38,113 @@ export interface SearchRow {
 
 export type SearchableType = 'summary' | 'long_research' | 'knowledge' | 'radar';
 
-/**
- * 构造搜索查询 SQL + 参数。
- * 返回 { sql, params, whereClause } 三件套：
- *   - sql:    完整的 SELECT（含 ts_headline 高亮、ts_rank 排序、分页）
- *   - params: 参数数组；按 PG $1/$2/$3 顺序
- *
- * 返回的两段 SQL 是分开构造的，便于在测试中单测 whereClause 是否被触发器"自然过滤"覆盖。
- *
- * 混合召回：
- *   - websearch_to_tsquery：支持普通多词、引号短语和 OR
- *   - pg_trgm similarity：补轻微拼写差异和不适合 simple 分词的中文
- *   - strpos：保证精确子串稳定命中；标题权重大于正文/解读/标签
- */
+/** One indexed candidate scan, window count and post-page hydration. */
 export function buildSearchSql(args: BuildSearchArgs): {
   rowsSql: string;
-  countSql: string;
   params: unknown[];
 } {
-  const { q, type, page, perPage } = args;
-  const offset = (page - 1) * perPage;
-  const radarBodyForSearch = `CASE WHEN ${RADAR_CACHED_CONTENT_REDACT_SQL} THEN '' ELSE COALESCE(s.body, '') END`;
-  const radarSnippet = `LEFT(COALESCE(NULLIF(s.interpretation, ''), ${radarBodyForSearch}), 1000)`;
+  const body = `radar_search_body(s.body, s."distilledTier", s."contentReviewStatus", s.tags)`;
+  const snippet = 's.search_snippet';
+  // Operators use the same 0.35 threshold as the former numeric comparison.
+  // MATERIALIZED evaluates these transaction-local settings before dependent
+  // GIN scans. Every arm consumes sq, so pooled sessions retain no GUC changes.
+  const contains = (column: string) => `${column} LIKE sq.pattern ESCAPE E'\\\\'`;
+  const fuzzy = (column: string) => `${column} %>> sq.needle`;
+  const matches = (vector: string, title: string, texts: string[], fuzzyTexts: string[]) => `(
+    ${[title, ...texts].map(contains).join(' OR ')}
+    OR ${vector} @@ sq.tsq
+    OR (char_length(sq.needle) >= 3 AND (
+      ${title} % sq.needle OR ${[title, ...fuzzyTexts].map(fuzzy).join(' OR ')}
+    ))
+  )`;
+  const judgementMatches = (column: string) => `(${column} IS NOT NULL AND (
+    strpos(lower(${column}), sq.needle) > 0 OR similarity(lower(${column}), sq.needle) >= 0.35
+  ))`;
+  const rowsSql = String.raw`
+    WITH search_query AS MATERIALIZED (
+      SELECT websearch_to_tsquery('simple', $1) AS tsq, lower($1) AS needle,
+        '%' || replace(replace(replace(lower($1), E'\\', E'\\\\'), '%', E'\\%'), '_', E'\\_') || '%' AS pattern,
+        set_config('pg_trgm.similarity_threshold', '0.35', true) AS similarity_threshold,
+        set_config('pg_trgm.strict_word_similarity_threshold', '0.35', true) AS word_threshold
+    ), candidates AS (
+      SELECT sd.id::text AS id, sd.type::text AS type, sd."refId", sd.title,
+        sd.snippet, sd."publishedAt", false AS "isPrivate",
+        (ts_rank(sd.doc_tsv, sq.tsq)*4
+          + CASE WHEN lower(sd.title)=sq.needle THEN 8 ELSE 0 END
+          + CASE WHEN strpos(lower(sd.title),sq.needle)>0 THEN 4 ELSE 0 END
+          + greatest(similarity(lower(sd.title),sq.needle), strict_word_similarity(sq.needle,lower(sd.title)))*3
+          + strict_word_similarity(sq.needle,lower(sd.snippet))*1.5)::float8 AS rank,
+        ${judgementMatches('sd."searchJudgement"')} AS "judgementMatched",
+        sd."searchJudgementReviewAt" AS "rankReviewAt", false AS "tagMatch"
+      FROM search_query sq CROSS JOIN search_docs sd
+      WHERE ${matches('sd.doc_tsv', 'lower(sd.title)', ['lower(sd.snippet)'], ['lower(sd.snippet)'])}
 
-  // 四类结果共用同一组参数；SQL 全部静态，用户输入只通过占位符进入。
-  // 参数顺序：$1=q, $2=type, $3=owner UUID, $4=limit, $5=offset
-  const matchesSql = `
-    WITH search_query AS (
-      SELECT
-        websearch_to_tsquery('simple', $1) AS tsq,
-        lower($1) AS needle
-    ),
-    matches AS (
-      SELECT
-        sd.id::text AS id,
-        sd.type::text AS type,
-        sd."refId",
-        sd.title,
-        sd.snippet,
-        ts_headline(
-          'simple',
-          sd.snippet,
-          sq.tsq,
-          'StartSel=<mark>, StopSel=</mark>, MaxWords=20, MinWords=5'
-        ) AS highlighted,
-        sd."publishedAt",
-        false AS "isPrivate",
-        (
-          ts_rank(sd.doc_tsv, sq.tsq) * 4
-          + CASE WHEN lower(sd.title) = sq.needle THEN 8 ELSE 0 END
-          + CASE WHEN strpos(lower(sd.title), sq.needle) > 0 THEN 4 ELSE 0 END
-          + greatest(
-              similarity(lower(sd.title), sq.needle),
-              strict_word_similarity(sq.needle, lower(sd.title))
-            ) * 3
-          + strict_word_similarity(sq.needle, lower(sd.snippet)) * 1.5
-        )::float8 AS rank
-      FROM search_docs sd
-      CROSS JOIN search_query sq
-      WHERE (
-        sd.doc_tsv @@ sq.tsq
-        OR strpos(lower(sd.title), sq.needle) > 0
-        OR strpos(lower(sd.snippet), sq.needle) > 0
-        OR (
-          char_length(sq.needle) >= 3
-          AND greatest(
-            similarity(lower(sd.title), sq.needle),
-            strict_word_similarity(sq.needle, lower(sd.title)),
-            strict_word_similarity(sq.needle, lower(sd.snippet))
-          ) >= 0.35
-        )
-      )
       UNION ALL
+      SELECT 'radar:' || s.id::text, 'radar'::text, s.id, s.title, ${snippet},
+        COALESCE(s."publishedAt",s."createdAt"), false,
+        (ts_rank(s.search_tsv,sq.tsq)*4
+          + CASE WHEN lower(s.title)=sq.needle THEN 8 ELSE 0 END
+          + CASE WHEN strpos(lower(s.title),sq.needle)>0 THEN 4 ELSE 0 END
+          + CASE WHEN EXISTS (SELECT 1 FROM unnest(s.tags) tag WHERE lower(tag)=sq.needle) THEN 3 ELSE 0 END
+          + greatest(similarity(lower(s.title),sq.needle),strict_word_similarity(sq.needle,lower(s.title)))*3
+          + strict_word_similarity(sq.needle,lower(COALESCE(s.interpretation,'')))*1.5
+          + strict_word_similarity(sq.needle,s.search_body_prefix)*0.75)::float8,
+        false, NULL::timestamptz,
+        EXISTS (SELECT 1 FROM unnest(s.tags) tag WHERE strpos(lower(tag),sq.needle)>0)
+      FROM search_query sq CROSS JOIN summaries s
+      WHERE s.source='daily' AND s."syncRunId" IS NOT NULL AND s."isPublicScoreValid"
+        AND s.status IN ('candidate','published')
+        AND (s."distilledTier"='skim'
+          OR (s."distilledTier" IN ('collection','deep_read') AND 'external_reading'=ANY(COALESCE(s.tags,ARRAY[]::text[])))
+          OR (s."distilledTier" IN ('collection','deep_read') AND ${RADAR_PUBLIC_REVIEW_SQL}))
+        AND (
+          ${matches('s.search_tsv', 'lower(s.title)', ["lower(COALESCE(s.interpretation,''))", `lower(${body})`], ["lower(COALESCE(s.interpretation,''))", `s.search_body_prefix`])}
+          OR (${contains('lower(radar_search_tags(s.tags))')}
+            AND EXISTS (SELECT 1 FROM unnest(s.tags) tag WHERE strpos(lower(tag),sq.needle)>0))
+        )
 
-      SELECT
-        'radar:' || s.id::text AS id,
-        'radar'::text AS type,
-        s.id AS "refId",
-        s.title,
-        ${radarSnippet} AS snippet,
-        ts_headline(
-          'simple',
-          ${radarSnippet},
-          sq.tsq,
-          'StartSel=<mark>, StopSel=</mark>, MaxWords=20, MinWords=5'
-        ) AS highlighted,
-        coalesce(s."publishedAt", s."createdAt") AS "publishedAt",
-        false AS "isPrivate",
-        (
-          ts_rank(
-            setweight(to_tsvector('simple', coalesce(s.title, '')), 'A')
-              || setweight(to_tsvector('simple', coalesce(s.interpretation, '')), 'B')
-              || setweight(to_tsvector('simple', array_to_string(s.tags, ' ')), 'B')
-              || setweight(to_tsvector('simple', ${radarBodyForSearch}), 'C'),
-            sq.tsq
-          ) * 4
-          + CASE WHEN lower(s.title) = sq.needle THEN 8 ELSE 0 END
-          + CASE WHEN strpos(lower(s.title), sq.needle) > 0 THEN 4 ELSE 0 END
-          + CASE WHEN EXISTS (
-              SELECT 1 FROM unnest(s.tags) tag WHERE lower(tag) = sq.needle
-            ) THEN 3 ELSE 0 END
-          + greatest(
-              similarity(lower(s.title), sq.needle),
-              strict_word_similarity(sq.needle, lower(s.title))
-            ) * 3
-          + strict_word_similarity(sq.needle, lower(coalesce(s.interpretation, ''))) * 1.5
-          + strict_word_similarity(sq.needle, lower(left(${radarBodyForSearch}, 2000))) * 0.75
-        )::float8 AS rank
-      FROM summaries s
-      CROSS JOIN search_query sq
-      WHERE s.source::text = 'daily'
-        AND s."syncRunId" IS NOT NULL
-        AND s."distilledScore" IS NOT NULL
-        AND ${RADAR_PUBLIC_SCORE_SQL}
-        AND s.status::text IN ('candidate', 'published')
-        AND (
-          s."distilledTier" = 'skim'
-          OR (
-            s."distilledTier" IN ('collection', 'deep_read')
-            AND 'external_reading' = ANY(COALESCE(s.tags, ARRAY[]::text[]))
-          )
-          OR (
-            s."distilledTier" IN ('collection', 'deep_read')
-            AND ${RADAR_PUBLIC_REVIEW_SQL}
-          )
-        )
-        AND (
-          (
-            setweight(to_tsvector('simple', coalesce(s.title, '')), 'A')
-              || setweight(to_tsvector('simple', coalesce(s.interpretation, '')), 'B')
-              || setweight(to_tsvector('simple', array_to_string(s.tags, ' ')), 'B')
-              || setweight(to_tsvector('simple', ${radarBodyForSearch}), 'C')
-          ) @@ sq.tsq
-          OR strpos(lower(s.title), sq.needle) > 0
-          OR strpos(lower(coalesce(s.interpretation, '')), sq.needle) > 0
-          OR strpos(lower(${radarBodyForSearch}), sq.needle) > 0
-          OR EXISTS (
-            SELECT 1 FROM unnest(s.tags) tag WHERE strpos(lower(tag), sq.needle) > 0
-          )
-          OR (
-            char_length(sq.needle) >= 3
-            AND greatest(
-              similarity(lower(s.title), sq.needle),
-              strict_word_similarity(sq.needle, lower(s.title)),
-              strict_word_similarity(sq.needle, lower(coalesce(s.interpretation, ''))),
-              strict_word_similarity(sq.needle, lower(left(${radarBodyForSearch}, 2000)))
-            ) >= 0.35
-        )
-      )
       UNION ALL
-
-      SELECT
-        'private:' || r.id::text AS id,
-        CASE WHEN r.type::text = 'knowledge' THEN 'knowledge' ELSE 'long_research' END AS type,
-        r.id AS "refId",
-        r.title,
-        left(coalesce(nullif(r.conclusion, ''), r.body), 1000) AS snippet,
-        ts_headline(
-          'simple',
-          left(coalesce(nullif(r.conclusion, ''), r.body), 1000),
-          websearch_to_tsquery('simple', $1),
-          'StartSel=<mark>, StopSel=</mark>, MaxWords=20, MinWords=5'
-        ) AS highlighted,
-        r."updatedAt" AS "publishedAt",
-        true AS "isPrivate",
-        (
-          ts_rank(
-            setweight(to_tsvector('simple', coalesce(r.title, '')), 'A')
-              || setweight(to_tsvector('simple', coalesce(r.conclusion, '')), 'B')
-              || setweight(to_tsvector('simple', coalesce(r.body, '')), 'C'),
-            websearch_to_tsquery('simple', $1)
-          ) * 4
-          + CASE WHEN lower(r.title) = lower($1) THEN 8 ELSE 0 END
-          + CASE WHEN strpos(lower(r.title), lower($1)) > 0 THEN 4 ELSE 0 END
-          + greatest(
-              similarity(lower(r.title), lower($1)),
-              strict_word_similarity(lower($1), lower(r.title))
-            ) * 3
-        )::float8 AS rank
-      FROM researches r
-      WHERE $3::uuid IS NOT NULL
-        AND r."authorId" = $3::uuid
-        AND r.status::text = 'draft'
-        AND ($2::text IS NULL OR (CASE WHEN r.type::text = 'knowledge' THEN 'knowledge' ELSE 'long_research' END) = $2)
-        AND (
-          (
-            setweight(to_tsvector('simple', coalesce(r.title, '')), 'A')
-              || setweight(to_tsvector('simple', coalesce(r.conclusion, '')), 'B')
-              || setweight(to_tsvector('simple', coalesce(r.body, '')), 'C')
-          ) @@ websearch_to_tsquery('simple', $1)
-          OR strpos(lower(r.title), lower($1)) > 0
-          OR strpos(lower(r.conclusion), lower($1)) > 0
-          OR strpos(lower(r.body), lower($1)) > 0
-          OR (
-            char_length($1) >= 3
-            AND greatest(
-              similarity(lower(r.title), lower($1)),
-              strict_word_similarity(lower($1), lower(r.title)),
-              strict_word_similarity(lower($1), lower(coalesce(r.conclusion, ''))),
-              strict_word_similarity(lower($1), lower(left(r.body, 2000)))
-            ) >= 0.35
-          )
-        )
+      SELECT 'private:' || r.id::text,
+        CASE WHEN r.type::text='knowledge' THEN 'knowledge' ELSE 'long_research' END,
+        r.id, r.title, left(COALESCE(NULLIF(r.conclusion,''),r.body),1000), r."updatedAt", true,
+        (ts_rank(r.search_tsv,sq.tsq)*4
+          + CASE WHEN lower(r.title)=sq.needle THEN 8 ELSE 0 END
+          + CASE WHEN strpos(lower(r.title),sq.needle)>0 THEN 4 ELSE 0 END
+          + greatest(similarity(lower(r.title),sq.needle),strict_word_similarity(sq.needle,lower(r.title)))*3)::float8,
+        ${judgementMatches('r.judgement')}, r."judgementReviewAt", false
+      FROM search_query sq CROSS JOIN researches r
+      WHERE $3::uuid IS NOT NULL AND r."authorId"=$3::uuid AND r.status='draft'
+        AND ${matches('r.search_tsv', 'lower(r.title)', ["lower(COALESCE(r.conclusion,''))", 'lower(r.body)'], ["lower(COALESCE(r.conclusion,''))", 'lower(left(r.body,2000))'])}
+    ), matches AS MATERIALIZED (
+      SELECT candidates.*,
+        CASE WHEN type='knowledge' AND "judgementMatched" THEN
+          CASE WHEN "rankReviewAt" < now()-interval '${STALENESS_THRESHOLDS.abandoned} days' THEN ${SEARCH_STALENESS_BOOST.abandoned}
+            WHEN "rankReviewAt" < now()-interval '${STALENESS_THRESHOLDS.aged} days' THEN ${SEARCH_STALENESS_BOOST.aged}
+            ELSE ${SEARCH_STALENESS_BOOST.fresh} END
+          ELSE 0.0 END AS boost
+      FROM candidates WHERE ($2::text IS NULL OR type=$2)
+    ), page_rows AS MATERIALIZED (
+      SELECT *, count(*) OVER()::int AS total FROM matches
+      ORDER BY (rank+boost) DESC, "publishedAt" DESC, id ASC LIMIT $4 OFFSET $5
     )
+    SELECT ranked.id, ranked.type, ranked."refId", ranked.title, ranked.snippet,
+      CASE WHEN ranked.id IS NOT NULL THEN ts_headline('simple',ranked.snippet,
+        (SELECT tsq FROM search_query),'StartSel=<mark>, StopSel=</mark>, MaxWords=20, MinWords=5') END AS highlighted,
+      ranked."publishedAt", ranked."isPrivate", ranked.rank,
+      CASE WHEN ranked."judgementMatched" THEN left(r2.judgement,240) END AS "judgementMatch",
+      left(r2.body,240) AS "bodyPreview", r2."judgementConfidence",
+      left(r2."judgementScope",120) AS "judgementScope", r2."judgementReviewAt",
+      r2."judgementReviewAt" < now() AS "judgementStale",
+      strpos(lower(ranked.title),lower($1))>0 AS "titleMatch", ranked."tagMatch",
+      -- An empty/out-of-range page still returns its exact total, using the
+      -- already materialized matches rather than rescanning source tables.
+      COALESCE(ranked.total,(SELECT count(*)::int FROM matches)) AS total
+    FROM (VALUES (1)) AS anchor(n)
+    LEFT JOIN page_rows ranked ON true
+    LEFT JOIN researches r2 ON ranked.type='knowledge' AND r2.id=ranked."refId"
+    ORDER BY (ranked.rank+ranked.boost) DESC, ranked."publishedAt" DESC, ranked.id ASC
   `;
-
-  const rowsSql = `${matchesSql}
-    SELECT
-      ranked.id, ranked.type, ranked."refId", ranked.title, ranked.snippet,
-      ranked.highlighted, ranked."publishedAt", ranked."isPrivate", ranked.rank,
-      CASE WHEN ranked.type = 'knowledge' THEN (
-        SELECT left(r2.judgement, 240)
-        FROM researches r2
-        WHERE r2.id = ranked."refId"::uuid
-          AND r2.judgement IS NOT NULL
-          AND (
-            strpos(lower(r2.judgement), lower($1)) > 0
-            OR similarity(lower(r2.judgement), lower($1)) >= 0.35
-          )
-      ) END AS "judgementMatch",
-      CASE WHEN ranked.type = 'knowledge' THEN (
-        SELECT left(r2.body, 240)
-        FROM researches r2
-        WHERE r2.id = ranked."refId"::uuid
-      ) END AS "bodyPreview",
-      CASE WHEN ranked.type = 'knowledge' THEN (
-        SELECT r2."judgementConfidence"
-        FROM researches r2
-        WHERE r2.id = ranked."refId"::uuid
-      ) END AS "judgementConfidence",
-      CASE WHEN ranked.type = 'knowledge' THEN (
-        SELECT left(r2."judgementScope", 120)
-        FROM researches r2
-        WHERE r2.id = ranked."refId"::uuid
-      ) END AS "judgementScope",
-      CASE WHEN ranked.type = 'knowledge' THEN (
-        SELECT r2."judgementReviewAt"
-        FROM researches r2
-        WHERE r2.id = ranked."refId"::uuid
-      ) END AS "judgementReviewAt",
-      CASE WHEN ranked.type = 'knowledge' THEN (
-        SELECT r2."judgementReviewAt" < now()
-        FROM researches r2
-        WHERE r2.id = ranked."refId"::uuid
-      ) END AS "judgementStale",
-      CASE WHEN strpos(lower(ranked.title), lower($1)) > 0 OR lower(ranked.title) = lower($1)
-        THEN true ELSE false END AS "titleMatch",
-      CASE WHEN ranked.type = 'radar' AND EXISTS (
-        SELECT 1 FROM summaries s2
-        WHERE s2.id = ranked."refId"::uuid
-          AND EXISTS (SELECT 1 FROM unnest(s2.tags) tag WHERE strpos(lower(tag), lower($1)) > 0)
-      ) THEN true ELSE false END AS "tagMatch"
-    FROM (
-      SELECT
-        id, type, "refId", title, snippet, highlighted, "publishedAt", "isPrivate", rank,
-        CASE
-          WHEN type = 'knowledge' AND EXISTS (
-            SELECT 1 FROM researches r2
-            WHERE r2.id = matches."refId"::uuid
-              AND r2.judgement IS NOT NULL
-              AND (
-                strpos(lower(r2.judgement), lower($1)) > 0
-                OR similarity(lower(r2.judgement), lower($1)) >= 0.35
-              )
-          ) THEN
-            CASE
-              WHEN EXISTS (
-                SELECT 1 FROM researches r2
-                WHERE r2.id = matches."refId"::uuid
-                  AND r2."judgementReviewAt" IS NOT NULL
-                  AND r2."judgementReviewAt" < now() - interval '${STALENESS_THRESHOLDS.abandoned} days'
-              ) THEN ${SEARCH_STALENESS_BOOST.abandoned}
-              WHEN EXISTS (
-                SELECT 1 FROM researches r2
-                WHERE r2.id = matches."refId"::uuid
-                  AND r2."judgementReviewAt" IS NOT NULL
-                  AND r2."judgementReviewAt" < now() - interval '${STALENESS_THRESHOLDS.aged} days'
-              ) THEN ${SEARCH_STALENESS_BOOST.aged}
-              ELSE ${SEARCH_STALENESS_BOOST.fresh}
-            END
-          ELSE 0.0
-        END AS boost
-      FROM matches
-      WHERE ($2::text IS NULL OR type = $2)
-    ) ranked
-    ORDER BY (rank + boost) DESC, "publishedAt" DESC
-    LIMIT $4 OFFSET $5
-  `;
-
-  const countSql = `${matchesSql}
-    SELECT count(*)::int AS total
-    FROM matches
-    WHERE ($2::text IS NULL OR type = $2)
-  `;
-
-  return {
-    rowsSql,
-    countSql,
-    params: [q, type ?? null, args.userId ?? null, perPage, offset],
-  };
+  return { rowsSql, params: [args.q, args.type ?? null, args.userId ?? null, args.perPage, (args.page-1)*args.perPage] };
 }
 
 /**

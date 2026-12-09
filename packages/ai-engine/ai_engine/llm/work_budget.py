@@ -15,6 +15,8 @@ import os
 from collections.abc import Awaitable, Callable, Iterator
 from typing import ParamSpec, TypeVar
 
+from ai_engine.llm.token_budget import current_budget_task, reserve_llm_token_task
+
 P = ParamSpec("P")
 R = TypeVar("R")
 
@@ -72,6 +74,14 @@ def budgeted(scope: str) -> Callable[[Callable[P, Awaitable[R]]], Callable[P, Aw
             if calls < 1 or tokens < 1:
                 raise ValueError(f"{scope} budgets must be positive")
             with bind_work_budget(WorkBudget(scope, calls, tokens)):
+                if scope == "radar_article" and current_budget_task() is None:
+                    # Cached/tombstoned articles perform no model work and no
+                    # quota DB write. The first real attempt reserves the whole
+                    # existing article cap once, shared safely by child tasks.
+                    async with reserve_llm_token_task(
+                        operation="radar.article", estimated_tokens=tokens, lazy=True
+                    ):
+                        return await fn(*args, **kwargs)
                 return await fn(*args, **kwargs)
 
         return wrapped

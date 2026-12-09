@@ -298,6 +298,7 @@ class DbJobStore(JobStore):
         heartbeat_seconds: int | None = None,
         min_size: int | None = None,
         max_size: int | None = None,
+        pool: AsyncConnectionPool | None = None,
     ) -> None:
         if table_name not in SHARED_TABLES:
             raise AdapterError(
@@ -306,7 +307,7 @@ class DbJobStore(JobStore):
             )
         self._table_name = table_name
         self._dsn = dsn or os.environ.get("DATABASE_URL") or ""
-        if not self._dsn:
+        if not self._dsn and pool is None:
             raise AdapterError(
                 code="VALIDATION_FAILED",
                 message="DbJobStore requires DATABASE_URL (env or constructor)",
@@ -380,7 +381,8 @@ class DbJobStore(JobStore):
         except (TypeError, ValueError):
             configured_pool_timeout = 90.0
         self._pool_timeout_seconds = min(max(configured_pool_timeout, 5.0), 300.0)
-        self._pool: AsyncConnectionPool | None = None
+        self._pool: AsyncConnectionPool | None = pool
+        self._owns_pool = pool is None
         self._pool_open: bool = False
         self._reaper_task: asyncio.Task[None] | None = None
         self._reaper_stop = asyncio.Event()
@@ -397,6 +399,11 @@ class DbJobStore(JobStore):
 
     async def open(self) -> None:
         if not self._pool_open:
+            if not self._owns_pool:
+                if self._pool is None or self._pool.closed:
+                    raise RuntimeError("shared DbJobStore pool must be opened by its owner")
+                self._pool_open = True
+                return
             self._pool = AsyncConnectionPool(
                 conninfo=self._dsn,
                 min_size=self._pool_min_size,
@@ -423,7 +430,7 @@ class DbJobStore(JobStore):
                 await self._reaper_task
             except (asyncio.CancelledError, Exception):
                 pass
-        if self._pool is not None and not self._pool.closed:
+        if self._owns_pool and self._pool is not None and not self._pool.closed:
             await self._pool.close()
         self._pool_open = False
 

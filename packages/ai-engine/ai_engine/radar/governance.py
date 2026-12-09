@@ -1,4 +1,4 @@
-"""Audited, resumable radar governance without schema changes or deletion.
+"""Audited, resumable radar governance without ad hoc historical deletion.
 
 The Admin BFF and SSH maintenance entrypoint share these operations. Plans
 are server-owned snapshots; callers cannot supply arbitrary field updates.
@@ -76,22 +76,79 @@ def reference_tokens(value: Any) -> set[str]:
     return {x.lower() for x in UUID_RE.findall(text)} | urls | normalized
 
 
-async def protected_ids(conn: Any, rows: list[dict[str, Any]]) -> dict[str, list[str]]:
+def reference_lookup_key(token: str) -> str:
+    """Lossless candidate key; canonical matching still uses reference_tokens.
+
+    Ignore query/fragment and ASCII case only to widen candidates. Unicode URL
+    paths use a host-only key; non-ASCII hosts use a shared fallback key:
+    Python casefold may change their length or produce ASCII. Hash collisions can only widen candidates, never protect
+    a row without the original exact token comparison.
+    """
+    if UUID_RE.fullmatch(token):
+        return 'i:' + token.lower()
+    prefix = token.split('?', 1)[0].split('#', 1)[0].rstrip('/.,;')
+    if not prefix.isascii():
+        return reference_host_key(token) or 'u:unicode'
+    return 'u:' + hashlib.md5(prefix.lower().encode(), usedforsecurity=False).hexdigest()
+
+
+def reference_host_key(token: str) -> str | None:
+    # A deliberately coarse candidate key, not URL parsing/canonicalization.
+    # Keep Unicode-host fallback separate so Python lower/casefold stays final.
+    prefix = token.split('?', 1)[0].split('#', 1)[0].rstrip('/.,;')
+    parts = prefix.split('://')
+    authority = parts[1].split('/', 1)[0] if len(parts) > 1 else ''
+    if not authority or not authority.isascii():
+        return None
+    return 'h:' + hashlib.md5(authority.lower().encode(), usedforsecurity=False).hexdigest()
+
+
+async def protected_ids(
+    conn: Any, rows: list[dict[str, Any]], *, stop_after_first: bool = False,
+) -> dict[str, list[str]]:
+    """Indexed, write-atomic protection with the unchanged canonicalizer.
+
+    Synchronous source triggers and the locked migration backfill cover all 20
+    tables, including arbitrary JSON keys/values and free text. No source table
+    or article body is scanned here. Missing index/schema fails closed.
+    """
+    if not rows:
+        return {}
     lookup: dict[str, set[str]] = defaultdict(set)
     for row in rows:
         lookup[str(row['id']).lower()].add(str(row['id']))
         lookup[str(row['canonicalUrl']).rstrip('/')].add(str(row['id']))
         if str(row['canonicalUrl']).startswith('https://github.com/'):
             lookup[str(row['canonicalUrl']).rstrip('/').casefold()].add(str(row['id']))
+    keys = {reference_lookup_key(token) for token in lookup}
+    keys.update(key for token in lookup if (key := reference_host_key(token)) is not None)
+    keys.add('u:unicode')
     protected: dict[str, set[str]] = defaultdict(set)
-    for table in REFERENCE_TABLES:
-        # Reference-bearing tables only; never enumerate users or credentials.
-        async with conn.cursor(name='governance_refs_' + table) as cursor:
+    # A server cursor bounds memory even for adversarially long reference URLs.
+    # Explicit transaction also supports autocommit verification connections.
+    async with conn.transaction():
+        async with conn.cursor(name='indexed_references_' + uuid4().hex) as cursor:
             cursor.itersize = 20
-            await cursor.execute(sql.SQL('SELECT to_jsonb(t) AS record FROM {} t').format(sql.Identifier(table)))
-            records = cursor
-            async for record in records:
-                _protect_record(dict(record)['record'], table, lookup, protected)
+            await cursor.execute(
+                'WITH state AS MATERIALIZED (SELECT COALESCE('
+                '(SELECT ready FROM url_reference_state WHERE id=1),false) AS ready) '
+                'SELECT state.ready, refs.source_table, refs.reference_token, refs.token_kind '
+                'FROM state LEFT JOIN url_references refs '
+                'ON state.ready AND refs.lookup_key = ANY(%s)', (list(keys),),
+            )
+            async for record in cursor:
+                if not record['ready']:
+                    raise RuntimeError('URL-reference index backfill is not ready; protection is fail-closed')
+                if record['reference_token'] is None:
+                    continue
+                token = str(record['reference_token'])
+                if record['token_kind'] == 'github_repo':
+                    token = token.casefold()
+                for value in reference_tokens(token):
+                    for sid in lookup.get(value, ()):
+                        protected[sid].add(str(record['source_table']))
+                if protected and stop_after_first:
+                    return {key: sorted(value) for key, value in protected.items()}
     return {key: sorted(value) for key, value in protected.items()}
 
 

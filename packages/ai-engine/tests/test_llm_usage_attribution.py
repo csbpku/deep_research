@@ -73,7 +73,7 @@ async def test_record_llm_usage_writes_the_attributed_user() -> None:
     assert len(_FakeConnection.statements) == 1
     sql, params = _FakeConnection.statements[0]
     assert params is not None
-    assert params[0] == ALICE
+    assert params[1] == ALICE
     # The value is resolved through a primary-key lookup so an unknown id
     # degrades to NULL instead of violating the foreign key.
     assert '(SELECT "id" FROM "users" WHERE "id" = %s::uuid)' in sql
@@ -84,7 +84,7 @@ async def test_record_llm_usage_uses_the_ambient_requester_when_unset() -> None:
     with token_budget.bind_budget_user(BOB):
         await record_llm_usage(_attempt())
 
-    assert _FakeConnection.statements[0][1][0] == BOB
+    assert _FakeConnection.statements[0][1][1] == BOB
 
 
 async def test_record_llm_usage_stores_null_for_an_unusable_requester() -> None:
@@ -92,7 +92,7 @@ async def test_record_llm_usage_stores_null_for_an_unusable_requester() -> None:
 
     # The audit row is still written; attribution just stays empty.
     assert len(_FakeConnection.statements) == 1
-    assert _FakeConnection.statements[0][1][0] is None
+    assert _FakeConnection.statements[0][1][1] is None
 
 
 async def test_record_llm_usage_swallows_database_failures() -> None:

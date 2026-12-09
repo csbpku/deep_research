@@ -99,8 +99,8 @@ class _Connection:
         class StreamCursor:
             itersize = 20
 
-            async def execute(self, statement: Any) -> None:
-                self.result = await connection.execute(statement)
+            async def execute(self, statement: Any, params: tuple[Any, ...] = ()) -> None:
+                self.result = await connection.execute(statement, params)
 
             async def __aiter__(self):  # type: ignore[no-untyped-def]
                 for row in self.result.rows:
@@ -116,6 +116,11 @@ class _Connection:
             return _Cursor(rows=self.sources)
         if 'SELECT "id", "sourceType" FROM "radar_sources"' in sql:
             return _Cursor(rows=self.sources)
+        if 'FROM state LEFT JOIN url_references' in sql:
+            return _Cursor(rows=[{'ready': True, 'source_table': None, 'reference_token': None, 'token_kind': None}])
+        if 'FROM "summaries"' in sql and '"canonicalUrl"=ANY' in sql:
+            return _Cursor(rows=[{'id': 'existing', 'status': 'candidate', 'tags': [], 'url': url, 'canonicalUrl': url}
+                                 for url in params[0] if url in self.canonical_urls])
         if 'FROM "summaries"' in sql and '"canonicalUrl"' in sql and 'SELECT' in sql:
             canonical = str(params[0])
             exists = canonical in self.canonical_urls
@@ -2649,3 +2654,17 @@ async def test_healthy_empty_source_is_not_marked_partial_by_another_sources_quo
     assert by_source["quota-source"].error_code == "AI_QUOTA_EXCEEDED"
     assert by_source["empty-source"].status == "completed"
     assert by_source["empty-source"].error_code is None
+
+
+async def test_browser_existing_urls_use_one_metadata_batch_without_body_or_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('RADAR_READING_MODE', 'browser')
+    pool = _Pool([_source()])
+    urls = {f'https://example.com/existing-{i}' for i in range(3)}
+    pool.connection_value.canonical_urls.update(urls)
+    async def fetch(_source: RadarSource) -> list[RadarCandidate]:
+        return [_candidate(url) for url in urls]
+    result = await run_radar_sync(pool, adapter=FakeAdapter(), triggered_by='cron', fetchers={'rss': fetch})
+    selects = [query for query, _ in pool.connection_value.executions if 'FROM "summaries"' in query and 'SELECT' in query]
+    assert len(selects) == 1
+    assert '"body"' not in selects[0] and '"originalMarkdown"' not in selects[0]
+    assert not any(run.total_new for run in result.runs)

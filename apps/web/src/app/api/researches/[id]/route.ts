@@ -7,11 +7,11 @@
 //   - 验收: draft 仅 owner/admin 可见; published 全员可见
 //   - 修改已发布内容 → $transaction 写 research_audit(diff)
 //
-// GET:  返回完整 research（含 audit history）
+// GET: 返回 research；审计快照通过 ?include=audits 按需读取
 // PUT:  owner 可改自己的 draft；手工 published 内容沿用审计编辑；
 //       已发布 AI 内容必须先 fork 为新 draft；任何失败整事务回滚
 
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import {
   buildWeeklyProductEventDedupeKey,
@@ -94,7 +94,7 @@ const researchSelect = {
   },
   reviewRuns: {
     orderBy: { createdAt: 'desc' },
-    take: 20,
+    take: 2,
     select: {
       id: true,
       revisionHash: true,
@@ -137,7 +137,7 @@ const researchSelect = {
   createdAt: true,
   updatedAt: true,
   author: { select: { id: true, name: true, email: true } },
-  _count: { select: { comments: true } },
+  _count: { select: { comments: true, audit: true } },
 } as const;
 
 // ─── GET /api/researches/[id] ─────────────────────────────────────────
@@ -192,134 +192,85 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ id: string }> }]
     research.authorId === u.id ||
     (u.role === 'admin' && research.status !== RESEARCH_STATUS.DRAFT);
 
-  // 读取审计历史
-    const audits = await prisma.researchAudit.findMany({
-    where: { researchId: research.id },
-    orderBy: { createdAt: 'desc' },
-    select: {
-      id: true,
-      action: true,
-      diff: true,
-      prevSnapshot: true,
-      sourceMessageId: true,
-      sourceIntent: true,
-      sourceQuestion: true,
-      reason: true,
-      sourceRefs: true,
-      createdAt: true,
-      editor: { select: { id: true, name: true, email: true } },
-    },
-  });
-
-  // 研究报告和 AI 提炼的知识卡片都挂载可核对来源；sourceComment 仍保留
-  // 给历史的评论晋级卡片使用。
-  let researchSources: Array<{
-    id: string;
-    sourceRef: unknown;
-    canonicalKey: string;
-    title: string | null;
-    description: string | null;
-  }> = [];
-
-  let sourceComment: {
-    id: string;
-    body: string;
-    authorId: string;
-    authorName: string;
-    targetType: string;
-    targetId: string | null;
-    targetTitle: string | null;
-  } | null = null;
-
-  if (research.type === 'research' || research.type === 'knowledge') {
-    const sources = await prisma.researchSource.findMany({
-      where: { researchId: research.id },
-      orderBy: { createdAt: 'asc' },
+  const includeAudits = new URL(req.url).searchParams.get('include')?.split(',').includes('audits') === true;
+  // All three reads are authorized above and independent. Large historical
+  // snapshots are fetched only when the user opens the audit/version surface.
+  const [audits, sources, sc] = await Promise.all([
+    includeAudits ? prisma.researchAudit.findMany({
+      where: { researchId: research.id }, orderBy: { createdAt: 'desc' },
       select: {
-        id: true,
-        sourceRef: true,
-        canonicalKey: true,
-        title: true,
-        description: true,
+        id: true, action: true, diff: true, prevSnapshot: true, sourceMessageId: true,
+        sourceIntent: true, sourceQuestion: true, reason: true, sourceRefs: true,
+        createdAt: true, editor: { select: { id: true, name: true, email: true } },
       },
-    });
-    researchSources = sources.filter((source) => {
-      const ref = (source.sourceRef ?? {}) as { type?: string; value?: string };
-      return resolveResearchSourceLink(ref, source.canonicalKey) !== null;
-    });
-  }
-
-  if (research.sourceCommentId) {
-    const sc = await prisma.comment.findUnique({
+    }) : Promise.resolve([]),
+    research.type === 'research' || research.type === 'knowledge'
+      ? prisma.researchSource.findMany({
+        where: { researchId: research.id }, orderBy: { createdAt: 'asc' },
+        select: { id: true, sourceRef: true, canonicalKey: true, title: true, description: true },
+      }) : Promise.resolve([]),
+    research.sourceCommentId ? prisma.comment.findUnique({
       where: { id: research.sourceCommentId },
       select: {
-        id: true,
-        body: true,
-        authorId: true,
-        targetType: true,
-        summaryId: true,
-        researchId: true,
-        author: { select: { name: true } },
-        summary: { select: { title: true } },
-        research: { select: { title: true } },
+        id: true, body: true, authorId: true, targetType: true, summaryId: true, researchId: true,
+        author: { select: { name: true } }, summary: { select: { title: true } }, research: { select: { title: true } },
       },
-    });
-    if (sc) {
-      const targetTitle = sc.targetType === 'summary'
-        ? sc.summary?.title ?? null
-        : sc.research?.title ?? null;
-      sourceComment = {
-        id: sc.id,
-        body: sc.body,
-        authorId: sc.authorId,
-        authorName: sc.author.name,
-        targetType: sc.targetType,
-        targetId: sc.summaryId ?? sc.researchId,
-        targetTitle,
-      };
-    }
-  }
+    }) : Promise.resolve(null),
+  ]);
+  const researchSources = sources.filter((source) => {
+    const ref = (source.sourceRef ?? {}) as { type?: string; value?: string };
+    return resolveResearchSourceLink(ref, source.canonicalKey) !== null;
+  });
+  const sourceComment = sc ? {
+    id: sc.id, body: sc.body, authorId: sc.authorId, authorName: sc.author.name,
+    targetType: sc.targetType, targetId: sc.summaryId ?? sc.researchId,
+    targetTitle: sc.targetType === 'summary' ? sc.summary?.title ?? null : sc.research?.title ?? null,
+  } : null;
 
-  // V2 闭环埋点：草稿被 owner 打开 / 从专题页面重新进入
-  if (research.status === RESEARCH_STATUS.DRAFT && research.authorId === u.id) {
-    await recordProductEvent({
-      userId: u.id,
-      eventType: 'research_draft_opened',
-      targetType: 'research',
-      targetId: research.id,
-      dedupeKey: buildWeeklyProductEventDedupeKey({
-        userId: u.id,
-        eventType: 'research_draft_opened',
-        targetType: 'research',
-        targetId: research.id,
-      }),
-      metadata: { authorRole: u.role },
-    }).catch(() => undefined);
-  }
   const fromTopic = new URL(req.url).searchParams.get('fromTopic');
   const referer = req.headers.get('referer') ?? '';
-  if (
-    !fromTopic &&
-    !/\/topics\/[^/?#]+/.test(referer)
-  ) {
-    // no-op
-  } else {
-    await recordProductEvent({
-      userId: u.id,
-      eventType: 'research_reopened_from_topic',
-      targetType: 'research',
-      targetId: research.id,
-      metadata: {
-        fromTopicId: fromTopic,
-        refererTopicSlug: (referer.match(/\/topics\/([^/?#]+)/) ?? [])[1] ?? null,
-      },
-    }).catch(() => undefined);
+  if ((research.status === RESEARCH_STATUS.DRAFT && research.authorId === u.id)
+    || fromTopic || /\/topics\/[^/?#]+/.test(referer)) {
+    after(async () => {
+      if (research.status === RESEARCH_STATUS.DRAFT && research.authorId === u.id) {
+        await recordProductEvent({
+          userId: u.id,
+          eventType: 'research_draft_opened',
+          targetType: 'research',
+          targetId: research.id,
+          dedupeKey: buildWeeklyProductEventDedupeKey({
+            userId: u.id,
+            eventType: 'research_draft_opened',
+            targetType: 'research',
+            targetId: research.id,
+          }),
+          metadata: { authorRole: u.role },
+        }).catch(() => undefined);
+      }
+      if (
+        !fromTopic &&
+        !/\/topics\/[^/?#]+/.test(referer)
+      ) {
+        // no-op
+      } else {
+        await recordProductEvent({
+          userId: u.id,
+          eventType: 'research_reopened_from_topic',
+          targetType: 'research',
+          targetId: research.id,
+          metadata: {
+            fromTopicId: fromTopic,
+            refererTopicSlug: (referer.match(/\/topics\/([^/?#]+)/) ?? [])[1] ?? null,
+          },
+        }).catch(() => undefined);
+      }
+    });
   }
 
   let readerReviewRuns = research.reviewRuns;
   const revisionHash = resolveCurrentReviewState(research, research.reviewRuns, research.reviewStatus).revisionHash;
   if (research.creationMethod === 'ai_research'
-    && research.reviewRuns.length === researchSelect.reviewRuns.take
+    && research.reviewRuns.length >= researchSelect.reviewRuns.take
     && !research.reviewRuns.some((run) => run.revisionHash === revisionHash && hasCompletedReviewInventory(run))) {
     // The history panel is bounded; safety warnings are not. Repeated failed
     // retries must not push the last complete inventory out of the reader's
@@ -346,7 +297,8 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ id: string }> }]
       description: s.description,
     })),
     sourceComment,
-    audits: audits.map((a) => ({
+    auditCount: research._count.audit,
+    ...(includeAudits ? { audits: audits.map((a) => ({
       id: a.id,
       action: a.action,
       diff: a.diff,
@@ -358,7 +310,7 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ id: string }> }]
       sourceRefs: a.sourceRefs,
       createdAt: a.createdAt.toISOString(),
       editor: { id: a.editor.id, name: a.editor.name },
-    })),
+    })) } : {}),
     commentCount: research._count.comments,
   });
 });

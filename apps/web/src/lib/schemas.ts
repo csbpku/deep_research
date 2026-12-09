@@ -178,6 +178,11 @@ export const RadarListQuery = z.object({
 });
 export type RadarListQuery = z.infer<typeof RadarListQuery>;
 
+// Public paging is bounded; Admin retains its independently bounded legacy mode.
+export const PublicRadarListQuery = RadarListQuery.extend({
+  per_page: z.coerce.number().int().min(1).max(100).default(20),
+});
+
 /** /api/radar/[id] 路径参数 */
 export const RadarIdParam = z.object({ id: z.string().uuid() });
 export type RadarIdParam = z.infer<typeof RadarIdParam>;

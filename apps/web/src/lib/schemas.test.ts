@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   RadarListQuery,
+  PublicRadarListQuery,
   RadarIdParam,
   CreateRadarFeedbackInput,
   DeleteRadarFeedbackQuery,
@@ -40,8 +41,14 @@ describe('RadarListQuery', () => {
     expect(RadarListQuery.safeParse({ per_page: 100 }).success).toBe(true);
   });
 
-  it('accepts all radar rows', () => {
+  it('retains the Admin legacy all mode', () => {
     expect(RadarListQuery.safeParse({ per_page: 'all' }).success).toBe(true);
+  });
+
+  it('bounds public radar pages independently from Admin', () => {
+    expect(PublicRadarListQuery.safeParse({ per_page: 'all' }).success).toBe(false);
+    expect(PublicRadarListQuery.safeParse({ per_page: 101 }).success).toBe(false);
+    expect(PublicRadarListQuery.parse({ per_page: '100' }).per_page).toBe(100);
   });
 
   it('accepts multiple quality tiers', () => {

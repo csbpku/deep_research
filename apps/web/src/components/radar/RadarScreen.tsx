@@ -108,7 +108,7 @@ const QUALITY_OPTIONS = [
   { value: 'skim', label: '速读' },
 ];
 
-const PAGE_SIZE_OPTIONS = [20, 50, 100, 'all'] as const;
+const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
 type QualityValue = (typeof QUALITY_OPTIONS)[number]['value'];
 type PageSize = (typeof PAGE_SIZE_OPTIONS)[number];
 type RadarView = 'source' | 'ranked' | 'highlights';
@@ -206,6 +206,23 @@ async function fetchRadar(params: URLSearchParams): Promise<RadarListResponse> {
     throw new Error(err.message ?? '加载失败');
   }
   return (await r.json()) as RadarListResponse;
+}
+
+// Bound source-group requests to two; each still uses the server's full
+// source/quality filters and totals, without truncating a merged result set.
+let activeGroupRequests = 0;
+const groupRequestWaiters: Array<() => void> = [];
+async function fetchRadarGroup(params: URLSearchParams): Promise<RadarListResponse> {
+  await new Promise<void>((resolve) => {
+    if (activeGroupRequests < 2) { activeGroupRequests++; resolve(); }
+    else groupRequestWaiters.push(resolve);
+  });
+  try { return await fetchRadar(params); }
+  finally {
+    const next = groupRequestWaiters.shift();
+    if (next) next();
+    else activeGroupRequests--;
+  }
 }
 
 function RadarMultiSelect({
@@ -314,7 +331,7 @@ export default function RadarScreen() {
   const [page, setPage] = useState(() => Math.max(1, Number(searchParams.get('page')) || 1));
   const [perPage, setPerPage] = useState<PageSize>(() => {
     const value = searchParams.get('per_page');
-    if (value === 'all') return 'all';
+    if (value === 'all') return 100;
     return [20, 50, 100].includes(Number(value)) ? Number(value) as PageSize : 20;
   });
   const [view, setView] = useState<RadarView>(
@@ -338,7 +355,7 @@ export default function RadarScreen() {
     setDateRange(DATE_OPTIONS.some((option) => option.value === nextDate) ? nextDate as DateRange : 'all');
     setPage(Math.max(1, Number(searchParams.get('page')) || 1));
     setPerPage(nextPerPage === 'all'
-      ? 'all'
+      ? 100
       : [20, 50, 100].includes(Number(nextPerPage)) ? Number(nextPerPage) as PageSize : 20);
     setView(parseRadarView(searchParams.get('view')));
     setJudged(searchParams.get('judged') === '1');
@@ -354,7 +371,7 @@ export default function RadarScreen() {
       const dateFrom = dateFromForRange(dateRange);
       if (dateFrom) params.set('dateFrom', dateFrom);
       params.set('page', view === 'highlights' ? '1' : String(page));
-      params.set('per_page', view === 'highlights' ? String(HIGHLIGHT_POOL_SIZE) : perPage === 'all' ? 'all' : String(perPage));
+      params.set('per_page', view === 'highlights' ? String(HIGHLIGHT_POOL_SIZE) : String(perPage));
       if (judged) params.set('judged', '1');
       return fetchRadar(params);
     },
@@ -374,7 +391,7 @@ export default function RadarScreen() {
         const dateFrom = dateFromForRange(dateRange);
         if (dateFrom) params.set('dateFrom', dateFrom);
         if (q) params.set('q', q);
-        return fetchRadar(params);
+        return fetchRadarGroup(params);
       },
       enabled: view === 'source',
     })),
@@ -667,7 +684,7 @@ export default function RadarScreen() {
         {view === 'ranked' ? (
           <label className={styles.field}>
             <span>每页</span>
-            <RadarSelect value={String(perPage)} onChange={(v) => { const nextPerPage = v === 'all' ? 'all' : Number(v) as PageSize; setPerPage(nextPerPage); setPage(1); replaceUrlState({ perPage: nextPerPage, page: 1 }); }} label="每页展示条数" options={PAGE_SIZE_OPTIONS.map(size => ({ value: String(size), label: size === "all" ? "全部" : `${size} 条` }))} />
+            <RadarSelect value={String(perPage)} onChange={(v) => { const nextPerPage = Number(v) as PageSize; setPerPage(nextPerPage); setPage(1); replaceUrlState({ perPage: nextPerPage, page: 1 }); }} label="每页展示条数" options={PAGE_SIZE_OPTIONS.map(size => ({ value: String(size), label: `${size} 条` }))} />
           </label>
         ) : null}
 
@@ -759,7 +776,7 @@ export default function RadarScreen() {
                 {view === 'ranked' ? (
                   <label className={styles.mobileField}>
                     <span>每页</span>
-                    <RadarSelect value={String(perPage)} onChange={(v) => { const nextPerPage = v === 'all' ? 'all' : Number(v) as PageSize; setPerPage(nextPerPage); setPage(1); replaceUrlState({ perPage: nextPerPage, page: 1 }); }} label="每页展示条数" options={PAGE_SIZE_OPTIONS.map(size => ({ value: String(size), label: size === "all" ? "全部" : `${size} 条` }))} />
+                    <RadarSelect value={String(perPage)} onChange={(v) => { const nextPerPage = Number(v) as PageSize; setPerPage(nextPerPage); setPage(1); replaceUrlState({ perPage: nextPerPage, page: 1 }); }} label="每页展示条数" options={PAGE_SIZE_OPTIONS.map(size => ({ value: String(size), label: `${size} 条` }))} />
                   </label>
                 ) : null}
                 <div className={styles.filterActions}>
