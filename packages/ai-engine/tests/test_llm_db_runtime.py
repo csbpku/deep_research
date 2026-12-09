@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import time
+from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
+import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
@@ -318,7 +322,7 @@ async def test_ledger_truncate_and_user_deletion_remove_derived_contributions(ru
     await assert_oracle(runtime)
 
 
-async def test_audit_backpressure_and_concurrent_shutdown_drain_every_accepted_row(runtime: LlmDbRuntime, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_audit_full_queue_never_blocks_enqueue_or_close_sentinel(runtime: LlmDbRuntime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     started, release = asyncio.Event(), asyncio.Event()
     original = audit._insert_batch
     async def blocked(connection: Any, rows: Any) -> None:
@@ -328,23 +332,102 @@ async def test_audit_backpressure_and_concurrent_shutdown_drain_every_accepted_r
     monkeypatch.setattr(audit, '_insert_batch', blocked)
     writer = audit.UsageAuditWriter(runtime.pool, capacity=1, batch_size=1, flush_seconds=0)
     def row() -> tuple[object, ...]:
-        return audit._attempt_values(audit.LlmUsageAttempt(operation='fixture.backpressure', provider='fake', requested_model='fake'))
+        return audit._attempt_values(audit.LlmUsageAttempt(operation='fixture.overflow', provider='fake', requested_model='fake'))
     try:
         await writer.enqueue(row())
         await asyncio.wait_for(started.wait(), timeout=5)
         await writer.enqueue(row())
-        producer = asyncio.create_task(writer.enqueue(row()))
+        await asyncio.wait_for(writer.enqueue(row()), timeout=0.1)
+        assert writer.pending == 2
+        assert writer.dropped == 1
+        warning = next(record for record in caplog.records if getattr(record, 'reason', None) == 'queue_full')
+        assert warning.dropped_count == 1
+        assert json.loads(warning.message)['dropped_count'] == 1
+        closing = asyncio.create_task(writer.close(timeout_seconds=1.0))
         await asyncio.sleep(0)
-        assert not producer.done()
-        closing = asyncio.create_task(writer.close())
-        await asyncio.sleep(0)
-        assert not closing.done()
+        assert writer._closing
+        assert writer._queue.qsize() == 2  # queued row plus the reserved sentinel
+        assert not closing.done()  # accepted rows still drain when PG recovers
         release.set()
-        await asyncio.wait_for(asyncio.gather(producer, closing), timeout=5)
+        await asyncio.wait_for(closing, timeout=2)
         assert writer.pending == 0
+        await asyncio.wait_for(writer.enqueue(row()), timeout=0.1)
+        assert writer.dropped == 2  # late callers never fall back to blocking DB I/O
         async with runtime.pool.connection() as connection:
-            result = await (await connection.execute("SELECT count(*) AS count FROM llm_usage_events WHERE operation='fixture.backpressure'")).fetchone()
-            assert result['count'] == 3
+            result = await (await connection.execute("SELECT count(*) AS count FROM llm_usage_events WHERE operation='fixture.overflow'")).fetchone()
+            assert result['count'] == 2
     finally:
         release.set()
-        await asyncio.wait_for(writer.close(), timeout=5)
+        await writer.close(timeout_seconds=1.0)
+
+
+@pytest.mark.parametrize(('bad_index', 'bad_value', 'sqlstate'), [(12, 2**80, '22003'), (4, None, '23502')])
+async def test_audit_poison_row_isolated_without_losing_valid_neighbours(runtime: LlmDbRuntime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, bad_index: int, bad_value: Any, sqlstate: str) -> None:
+    batches = []
+    original = audit._insert_batch
+    async def observe(connection: Any, rows: Any) -> None:
+        batches.append(len(rows))
+        await original(connection, rows)
+    monkeypatch.setattr(audit, '_insert_batch', observe)
+    writer = audit.UsageAuditWriter(runtime.pool, flush_seconds=0)
+    rows = [audit._attempt_values(audit.LlmUsageAttempt(operation='fixture.poison', provider='fake', requested_model='fake')) for _ in range(3)]
+    poison = list(rows[1])
+    poison[bad_index] = bad_value
+    rows[1] = tuple(poison)
+    for row in rows:
+        await writer.enqueue(row)
+    await writer.close(timeout_seconds=5.0)
+    assert batches == [3, 1, 1, 1]
+    assert writer.pending == 0
+    assert writer.dropped == 1
+    assert any(getattr(record, 'reason', None) == 'invalid_row' and record.sqlstate == sqlstate for record in caplog.records)
+    async with runtime.pool.connection() as connection:
+        persisted = await (await connection.execute("SELECT id::text FROM llm_usage_events WHERE operation='fixture.poison'")).fetchall()
+        assert {row['id'] for row in persisted} == {rows[0][0], rows[2][0]}
+
+
+@pytest.mark.parametrize('outage', ['retrying', 'blocked_pool', 'slow_cancel_cleanup'])
+async def test_audit_persistent_pg_outage_has_bounded_drain(runtime: LlmDbRuntime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, outage: str) -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+    attempts = 0
+    cleanup_release = asyncio.Event()
+    @asynccontextmanager
+    async def offline() -> AsyncIterator[Any]:
+        nonlocal attempts
+        attempts += 1
+        started.set()
+        if outage == 'retrying':
+            raise psycopg.OperationalError('fixture PostgreSQL unavailable')
+        try:
+            await release.wait()  # acquisition exceeds the drain deadline
+            yield None
+        finally:
+            if outage == 'slow_cancel_cleanup':
+                await cleanup_release.wait()  # rollback cannot extend the drain deadline
+    monkeypatch.setattr(runtime.pool, 'connection', offline)
+    writer = audit.UsageAuditWriter(runtime.pool, capacity=1, batch_size=1, flush_seconds=0)
+    row = audit._attempt_values(audit.LlmUsageAttempt(operation='fixture.outage', provider='fake', requested_model='fake'))
+    try:
+        await writer.enqueue(row)
+        await asyncio.wait_for(started.wait(), timeout=5)
+        await writer.enqueue(row)
+        began = time.monotonic()
+        await asyncio.wait_for(writer.close(timeout_seconds=0.05), timeout=0.5)
+        assert time.monotonic() - began < 0.5
+        assert writer.pending == 0
+        assert writer.dropped == 2
+        assert writer._task is not None
+        assert writer._task.done() is (outage != 'slow_cancel_cleanup')
+        assert any(getattr(record, 'reason', None) == 'shutdown_timeout' and record.dropped_count == 2 for record in caplog.records)
+        calls_at_close = attempts
+        await asyncio.sleep(0.06)
+        assert attempts == calls_at_close
+        if outage == 'retrying':
+            assert any(getattr(record, 'event', None) == 'ai-engine.llm.usage_audit_retry' for record in caplog.records)
+    finally:
+        release.set()
+        cleanup_release.set()
+        if writer._task is not None:
+            done, _ = await asyncio.wait({writer._task}, timeout=1)
+            assert writer._task in done
+        await writer.close(timeout_seconds=0.1)

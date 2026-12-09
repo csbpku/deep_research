@@ -192,7 +192,7 @@ Token 用量预算由 `LLM_TOKEN_BUDGET_USER_LIMIT`、`LLM_TOKEN_BUDGET_USER_PER
 
 Radar 列表和 summary surface 使用数据库生成的 `isPublicScoreValid`、`isReaderItem` 与有界 excerpt，公开分页最多 100 项。搜索使用持久向量及 GIN 候选、单次窗口计数，分页后再高亮和补齐研究详情；排序仍保留判断时效与个人草稿权限。研究库列表返回 excerpt，详情保留完整正文与安全披露，历史审核快照通过 `?include=audits` 按需加载。
 
-噪声引用保护使用 20 表同步维护的 `url_references` 候选索引，最终比较复用原有 URL/UUID 规范化规则，索引回填未就绪时拒绝作出无引用判断。导入 worker 复用应用连接池，保留自己的租约回收。预算原子计数与原始账本同事务提交，用户窗口精确滚动、平台窗口按 UTC；Radar 单篇首次真实模型调用前统一预留，缓存/墓碑跳过不写额度账本。独立 CLI 保留显式连接生命周期。usage audit 单独使用有界异步批量队列，服务退出在关闭连接池前 drain。无损空间维护、迁移锁与恢复步骤见 [数据库维护手册](./operations/database-maintenance.md)。
+噪声引用保护使用 20 表同步维护的 `url_references` 候选索引，最终比较复用原有 URL/UUID 规范化规则，索引回填未就绪时拒绝作出无引用判断。导入 worker 复用应用连接池，保留自己的租约回收。预算原子计数与原始账本同事务提交，用户窗口精确滚动、平台窗口按 UTC；Radar 单篇首次真实模型调用前统一预留，缓存/墓碑跳过不写额度账本。独立 CLI 保留显式连接生命周期。usage audit 单独使用非阻塞的有界异步批量队列：溢出或毒丸行告警计数后降级，瞬态故障退避重试；服务退出在关闭连接池前尝试 drain，默认 10 秒截止，逾期取消并告警未确认落盘数量。无损空间维护、迁移锁与恢复步骤见 [数据库维护手册](./operations/database-maintenance.md)。
 
 ## 5. 认证与权限
 

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import json
 import asyncio
 from collections.abc import Sequence
 import os
 import uuid
 from dataclasses import dataclass
+from math import isfinite
 
 import psycopg
 from psycopg_pool import AsyncConnectionPool
@@ -103,11 +105,19 @@ async def _insert_batch(connection: psycopg.AsyncConnection, rows: Sequence[tupl
     await connection.commit()
 
 
-class UsageAuditWriter:
-    """Bounded asynchronous batches; accepted rows drain before the pool closes.
+def _audit_warning(event: str, **fields: object) -> None:
+    # Plain uvicorn/CLI logging formatters omit LogRecord extras. Keep a JSON
+    # message as well, so drop counts and reasons survive the default handler.
+    details = {"event": event, **fields}
+    logger.warning(json.dumps(details), extra=details)
 
-    Queue saturation applies backpressure, never unbounded memory or silent
-    dropping. Stable event ids make retries safe even after an uncertain commit.
+
+class UsageAuditWriter:
+    """Nonblocking best-effort batches with a bounded shutdown deadline.
+
+    One queue slot is reserved for the close sentinel. Admission and closure
+    have no suspension points, so a full queue cannot block LLMs or shutdown.
+    Stable event ids make transient retries safe after an uncertain commit.
     """
 
     def __init__(
@@ -121,35 +131,103 @@ class UsageAuditWriter:
         self.pool = pool
         self.batch_size = max(1, batch_size)
         self.flush_seconds = max(0.0, flush_seconds)
-        self._queue: asyncio.Queue[tuple[object, ...] | None] = asyncio.Queue(maxsize=max(1, capacity))
+        self._capacity = max(1, capacity)
+        self._queue: asyncio.Queue[tuple[object, ...] | None] = asyncio.Queue(maxsize=self._capacity + 1)
         self._task: asyncio.Task[None] | None = None
         self._closing = False
-        self._enqueue_lock = asyncio.Lock()
+        self._aborted = False
+        self._inflight = 0
         self.pending = 0
+        self.dropped = 0
 
-    async def start(self) -> None:
-        if self._task is None:
+    def _ensure_started(self) -> None:
+        if self._task is None and not self._closing:
             self._task = asyncio.create_task(self._run(), name="llm-usage-audit-writer")
 
+    async def start(self) -> None:
+        self._ensure_started()
+
+    def _drop(self, reason: str, count: int = 1, error: Exception | None = None) -> None:
+        self.dropped += count
+        _audit_warning(
+            "ai-engine.llm.usage_audit_dropped",
+            reason=reason,
+            dropped_count=count,
+            dropped_total=self.dropped,
+            pending_count=self.pending,
+            error_type=type(error).__name__ if error is not None else None,
+            sqlstate=getattr(error, "sqlstate", None),
+        )
+
     async def enqueue(self, row: tuple[object, ...]) -> None:
-        # Serialize acceptance with the shutdown sentinel, including producers
-        # blocked by capacity. No accepted row may land behind that sentinel.
-        async with self._enqueue_lock:
-            if not self._closing:
-                await self.start()
-                await self._queue.put(row)
-                self.pending += 1
+        # No awaits: close cannot interleave acceptance with its sentinel.
+        if self._closing:
+            self._drop("closed")
+            return
+        self._ensure_started()
+        if self._queue.qsize() >= self._capacity:
+            self._drop("queue_full")
+            return
+        self._queue.put_nowait(row)
+        self.pending += 1
+
+    def _complete(self, count: int) -> None:
+        self.pending -= count
+        self._inflight -= count
+        for _ in range(count):
+            self._queue.task_done()
+
+    async def _write_with_retry(self, rows: Sequence[tuple[object, ...]]) -> bool:
+        retry = 0
+        while not self._aborted:
+            try:
+                async with self.pool.connection() as connection:
+                    await _insert_batch(connection, rows)
+                return not self._aborted
+            except (psycopg.DataError, psycopg.IntegrityError):
+                # The pool context has rolled back the failed transaction.
+                raise
+            except Exception as exc:
+                if self._aborted:
+                    return False
+                _audit_warning(
+                    "ai-engine.llm.usage_audit_retry",
+                    error_type=type(exc).__name__, batch_size=len(rows),
+                )
+                await asyncio.sleep(min(2.0, 0.05 * 2 ** min(retry, 6)))
+                retry += 1
+        return False
+
+    async def _flush(self, rows: Sequence[tuple[object, ...]]) -> None:
+        try:
+            if await self._write_with_retry(rows):
+                self._complete(len(rows))
+        except (psycopg.DataError, psycopg.IntegrityError) as exc:
+            if self._aborted:
                 return
-        async with self.pool.connection() as connection:
-            await _insert_batch(connection, [row])
+            if len(rows) == 1:
+                self._complete(1)
+                self._drop("invalid_row", error=exc)
+                return
+            _audit_warning(
+                "ai-engine.llm.usage_audit_batch_rejected",
+                error_type=type(exc).__name__, sqlstate=exc.sqlstate, batch_size=len(rows),
+            )
+            # Depth is at most two. Each row gets a separate transaction;
+            # valid neighbours survive a bad row, while outages still retry.
+            for row in rows:
+                if self._aborted:
+                    return
+                await self._flush([row])
 
     async def _run(self) -> None:
-        while True:
+        while not self._aborted:
             first = await self._queue.get()
             if first is None:
                 self._queue.task_done()
                 return
             batch = [first]
+            self._inflight += 1
             finish = False
             # Only an active batch uses a timer; an idle writer awaits the queue.
             await asyncio.sleep(self.flush_seconds)
@@ -163,37 +241,61 @@ class UsageAuditWriter:
                     finish = True
                     break
                 batch.append(row)
-            retry = 0
-            while True:
-                try:
-                    async with self.pool.connection() as connection:
-                        await _insert_batch(connection, batch)
-                    break
-                except Exception as exc:
-                    logger.warning(
-                        "ai-engine.llm.usage_audit_retry",
-                        extra={
-                            "error_type": type(exc).__name__,
-                            "batch_size": len(batch),
-                        },
-                    )
-                    await asyncio.sleep(min(2.0, 0.05 * 2 ** min(retry, 6)))
-                    retry += 1
-            self.pending -= len(batch)
-            for _ in batch:
-                self._queue.task_done()
+                self._inflight += 1
+            await self._flush(batch)
             if finish:
                 return
 
-    async def close(self) -> None:
-        async with self._enqueue_lock:
-            if self._task is None:
-                return
-            if not self._closing:
-                self._closing = True
-                await self._queue.put(None)
-        await self._queue.join()
-        await self._task
+    def _abandon(self, reason: str, error: Exception | None = None) -> None:
+        if self._aborted:
+            return
+        self._aborted = True
+        if self._task is not None:
+            self._task.cancel()
+        # Count unconfirmed rows conservatively: an interrupted commit may
+        # already have persisted a row. Never log the actual audit contents.
+        unflushed = self.pending
+        self._complete(self._inflight)
+        while True:
+            try:
+                row = self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if row is not None:
+                self.pending -= 1
+            self._queue.task_done()
+        self._drop(reason, count=unflushed, error=error)
+
+    async def close(self, timeout_seconds: float = 10.0) -> None:
+        """Drain accepted rows, or cancel retries at the configured deadline."""
+        if not isfinite(timeout_seconds) or timeout_seconds < 0:
+            raise ValueError("audit drain timeout must be finite and nonnegative")
+        if not self._closing:
+            self._closing = True
+            if self._task is not None:
+                # Admission never consumes this reserved control slot.
+                self._queue.put_nowait(None)
+        task = self._task
+        if task is None:
+            return
+        try:
+            done, _ = await asyncio.wait({task}, timeout=timeout_seconds)
+        except asyncio.CancelledError:
+            self._abandon("shutdown_cancelled")
+            raise
+        if task in done:
+            try:
+                task.result()
+            except asyncio.CancelledError:
+                self._abandon("writer_cancelled")
+            except Exception as exc:
+                self._abandon("writer_failed", error=exc)
+            return
+        self._abandon("shutdown_timeout")
+        # Unlike wait_for/gather, do not wait indefinitely for a driver's
+        # cancellation/rollback cleanup after the deadline. Yield once so
+        # cooperative connection/retry waits can release their resources.
+        await asyncio.wait({task}, timeout=0)
 
 
 async def record_llm_usage(attempt: LlmUsageAttempt) -> None:
