@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc g++ libffi-dev && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app/packages/ai-engine
-RUN uv sync --no-dev --no-install-project
+RUN UV_COMPILE_BYTECODE=1 uv sync --frozen --no-dev --no-install-project
 
 # ──────────────────────────── Stage 2: runtime ──────────────────────────
 FROM --platform=linux/amd64 python:3.11-slim AS runtime
@@ -45,6 +45,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
 COPY --chown=aiuser:aiuser packages/ai-engine/ai_engine /app/ai_engine
 COPY --chown=aiuser:aiuser packages/ai-engine/configs /app/configs
 COPY --chown=aiuser:aiuser packages/ai-engine/scripts /app/scripts
+RUN /app/.venv/bin/python -m compileall -q /app/ai_engine /app/scripts
 USER aiuser
 
 EXPOSE 4000

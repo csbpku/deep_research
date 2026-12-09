@@ -31,7 +31,9 @@ def candidates(images, now):
         # Retain two distinct image versions, including every alias of those IDs.
         ids = list(dict.fromkeys(r[2] for r in newest))[:2]
         protected.update(ids)
-    return [r for r in rows if r[2] not in protected and now - r[3] > dt.timedelta(days=14)]
+    # Apply the batch cap AFTER sorting oldest first, independent of Docker IDs.
+    return sorted((r for r in rows if r[2] not in protected
+                   and now - r[3] > dt.timedelta(days=14)), key=lambda r: (r[3], r[1]))
 
 
 def main():
