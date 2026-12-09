@@ -1142,9 +1142,13 @@ export function translationContext(document, _blocks) {
 
 export function rankTranslationBlocks(blocks, visibleIds = []) {
   const positions = new Map(blocks.map((block, i) => [block.id, i]));
-  const visible = visibleIds.map(id => positions.get(id)).filter(Number.isInteger);
+  const visible = [...new Set(visibleIds.map(id => positions.get(id)).filter(Number.isInteger))];
   if (!visible.length) return [...blocks];
-  const distance = block => Math.min(...visible.map(i => Math.abs(positions.get(block.id) - i)));
+  // The content snapshot orders viewport rows before its one-screen prefetch.
+  // Keep that geometry order instead of flattening the entire window to zero.
+  const priority = new Map(visible.map((position, index) => [position, index / visible.length]));
+  const distance = block => priority.get(positions.get(block.id))
+    ?? 1 + Math.min(...visible.map(i => Math.abs(positions.get(block.id) - i)));
   return [...blocks].sort((a, b) => distance(a) - distance(b) || positions.get(a.id) - positions.get(b.id));
 }
 

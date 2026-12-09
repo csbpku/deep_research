@@ -626,12 +626,15 @@
 
   function visibleBlocks(blocks = extractBlocks()) {
     const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
-    const nearby = blocks.filter((block) => {
+    const nearby = blocks.flatMap((block, index) => {
       const node = document.querySelector(`[data-deep-research-block="${CSS.escape(block.id)}"]`);
-      if (!node) return false;
+      if (!node) return [];
       const rect = node.getBoundingClientRect();
-      return rect.bottom >= -viewportHeight && rect.top <= viewportHeight * 2;
-    });
+      if (rect.bottom < -viewportHeight || rect.top > viewportHeight * 2) return [];
+      const distance = rect.bottom <= 0 ? 1 - rect.bottom
+        : rect.top >= viewportHeight ? rect.top - viewportHeight + 1 : 0;
+      return [{ block, index, distance }];
+    }).sort((a, b) => a.distance - b.distance || a.index - b.index).map(item => item.block);
     return (nearby.length > 0 ? nearby : blocks.slice(0, 8)).slice(0, 24);
   }
 

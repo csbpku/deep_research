@@ -57,6 +57,8 @@ test('viewport ranking includes all source blocks and prioritizes nearby offscre
   const ranked = rankTranslationBlocks(blocks, ['150', '151']);
   assert.deepEqual(ranked.slice(0, 4).map(item => item.id), ['150', '151', '149', '152']);
   assert.equal(new Set(ranked.map(item => item.id)).size, 287);
+  const geometryRanked = rankTranslationBlocks(blocks, ['151', '150', '152', '149']);
+  assert.deepEqual(geometryRanked.slice(0, 4).map(item => item.id), ['151', '150', '152', '149']);
 });
 
 test('result batching shares one IPC receipt without blocking other model callbacks', async () => {

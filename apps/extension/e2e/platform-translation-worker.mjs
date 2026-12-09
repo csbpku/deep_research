@@ -18,7 +18,7 @@ const server = createServer(async (req, res) => {
   }
   if (req.url === '/api/reading/translate') {
     let raw = ''; for await (const chunk of req) raw += chunk;
-    const input = JSON.parse(raw); calls.push({ authorization: req.headers.authorization, blocks: input.blocks.length });
+    const input = JSON.parse(raw); calls.push({ authorization: req.headers.authorization, blocks: input.blocks.length, firstSource: input.blocks[0].text });
     await new Promise(resolve => setTimeout(resolve, 350));
     res.setHeader('content-type', 'application/x-ndjson');
     for (let i = 0; i < input.blocks.length; i++) res.write(JSON.stringify({ i, t: '译文：' + input.blocks[i].text }) + '\n');
@@ -48,10 +48,21 @@ try {
     await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' }); return tab.id;
   }, origin);
   await article.waitForSelector('[data-deep-research-block]');
-  const document = await article.evaluate(() => {
-    const blocks = [...window.document.querySelectorAll('[data-deep-research-block]')].map(node => ({ id: node.dataset.deepResearchBlock, text: node.textContent, kind: /^H/.test(node.tagName) ? 'heading' : 'paragraph' }));
-    return { url: location.href, title: 'Platform worker lifecycle', blocks, body: blocks.map(block => block.text).join('\n\n'), full: true, executionMode: 'platform', targetLanguage: 'zh-CN', contentHash: 'platform-worker-fixture-v1', images: [] };
+  await article.evaluate(() => window.scrollTo(0, Math.floor(document.documentElement.scrollHeight / 2)));
+  const expectedViewport = await article.evaluate(() => {
+    const nodes = [...document.querySelectorAll('[data-deep-research-block]')];
+    const index = nodes.findIndex(node => { const rect = node.getBoundingClientRect(); return rect.bottom > 0 && rect.top < innerHeight; });
+    return { index, id: nodes[index].dataset.deepResearchBlock, text: nodes[index].textContent.trim() };
   });
+  assert.ok(expectedViewport.index > 100 && expectedViewport.index < 200, 'fixture must start in the article middle');
+  await panel.evaluate(() => {
+    window.__fullDocument = null;
+    chrome.runtime.onMessage.addListener(message => { if (message.type === 'deep-research:full-document') window.__fullDocument = message.context; });
+  });
+  await worker.evaluate(tabId => chrome.tabs.sendMessage(tabId, { type: 'deep-research:request-full-document' }), tabId);
+  await panel.waitForFunction(() => window.__fullDocument?.blocks?.length === 287);
+  const document = await panel.evaluate(() => ({ ...window.__fullDocument, executionMode: 'platform', targetLanguage: 'zh-CN' }));
+  assert.equal(document.visibleBlockIds[0], expectedViewport.id, 'actual viewport must precede nearby offscreen rows');
   assert.equal(document.blocks.length, 287);
   const accepted = await panel.evaluate(({ tabId, document }) => chrome.runtime.sendMessage({ type: 'deep-research:translation-start', jobId: 'platform-close-panel', tabId, context: document }), { tabId, document });
   assert.ok(accepted.ok);
@@ -72,5 +83,6 @@ try {
   assert.equal(record.input, undefined);
   assert.ok(!JSON.stringify(record).includes('reader-fixture-secret'));
   assert.ok(calls.length > 1 && calls.every(call => call.authorization === 'Bearer reader-fixture-secret'));
-  console.log(JSON.stringify({ passed: true, translated: 287, panelClosedDuringTranslation: true, durableCompletion: true, noPersistedCredential: true, calls: calls.length, directory }));
+  assert.equal(calls[0].firstSource, expectedViewport.text, 'first model request must begin in the actual viewport');
+  console.log(JSON.stringify({ passed: true, translated: 287, viewportFirstFromMiddle: true, panelClosedDuringTranslation: true, durableCompletion: true, noPersistedCredential: true, calls: calls.length, directory }));
 } finally { await context.close(); await new Promise(resolve => server.close(resolve)); }
