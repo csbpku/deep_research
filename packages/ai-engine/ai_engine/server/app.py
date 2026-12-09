@@ -75,7 +75,8 @@ from ai_engine.llm.client import (
     stream_text,
 )
 from ai_engine.llm.config import config_snapshot, resolve_spec
-from ai_engine.llm.usage_audit import LlmUsageAttempt, record_llm_usage
+from ai_engine.llm.usage_audit import LlmUsageAttempt, UsageAuditWriter, record_llm_usage
+from ai_engine.llm.db_runtime import LlmDbRuntime, bind_llm_runtime, install_llm_runtime
 from ai_engine.llm.token_budget import (
     TokenBudgetExceeded,
     TokenBudgetUnavailable,
@@ -219,12 +220,21 @@ async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     render_review_task: asyncio.Task[None] | None = None
     review_reconciliation_task: asyncio.Task[None] | None = None
     evidence_reconciliation_task: asyncio.Task[None] | None = None
+    audit_writer: UsageAuditWriter | None = None
+    reset_llm_runtime: Callable[[], None] | None = None
     # asyncio tasks can start immediately, so publish the adapter before any
     # worker reads app.state.adapter.
     app_instance.state.adapter = build_adapter()
     if isinstance(store, DbJobStore):
         await store.open()
         app_instance.state.db_pool = store.pool
+        audit_writer = UsageAuditWriter(store.pool)
+        await audit_writer.start()
+        llm_runtime = LlmDbRuntime(store.pool, audit_writer)
+        app_instance.state.llm_db_runtime = llm_runtime
+        # Worker tasks inherit this context. HTTP request tasks bind separately
+        # in middleware, since ASGI lifespan/request tasks are siblings.
+        reset_llm_runtime = install_llm_runtime(llm_runtime)
         app_instance.state.radar_sync_lock = asyncio.Lock()
         await store.start_reaper()
         if os.environ.get("SHARE_WORKER_ENABLED", "1") == "1":
@@ -249,7 +259,7 @@ async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             )
         if os.environ.get("IMPORT_WORKER_ENABLED", "1") == "1":
             import_worker_task = asyncio.create_task(
-                _import_worker_loop(),
+                _import_worker_loop(app_instance),
                 name="content-import-worker",
             )
         if os.environ.get("RADAR_SYNC_CRON_ENABLED", "1") == "1":
@@ -395,7 +405,14 @@ async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
                     "ai-engine.radar.enrichment.lease_release_failed",
                     exc_info=True,
                 )
-            await store.close()
+            try:
+                if audit_writer is not None:
+                    await audit_writer.close()
+            finally:
+                app_instance.state.llm_db_runtime = None
+                if reset_llm_runtime is not None:
+                    reset_llm_runtime()
+                await store.close()
     structlog.get_logger("ai_engine.server").info("ai-engine.shutdown")
 
 
@@ -877,16 +894,18 @@ async def _fact_review_worker_loop(app_instance: FastAPI) -> None:
             await asyncio.sleep(1.0)
 
 
-async def _import_worker_loop() -> None:
-    """Continuously consume content_import_jobs with a dedicated DB store."""
+async def _import_worker_loop(app_instance: FastAPI) -> None:
+    """Consume imports through a table-scoped view of the application pool."""
     from ai_engine.import_worker import run_one_import_job
     from ai_engine.job_runner.db_store import IMPORT_TABLE, DbJobStore
 
     log = structlog.get_logger("ai_engine.import_worker")
     poll_seconds = float(os.environ.get("IMPORT_WORKER_POLL_SECONDS", "1"))
-    store = DbJobStore(table_name=IMPORT_TABLE)
+    store = DbJobStore(table_name=IMPORT_TABLE, pool=app_instance.state.db_pool)
     try:
         await store.open()
+        # Recovery is table-specific: sharing connections must not remove the
+        # import lease/heartbeat reaper or let this view close its owner's pool.
         await store.start_reaper()
         while True:
             try:
@@ -1488,6 +1507,14 @@ app = FastAPI(
     docs_url="/docs" if _api_docs_enabled else None,
     redoc_url=None,
 )
+
+
+@app.middleware("http")
+async def _bind_llm_database_runtime(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    with bind_llm_runtime(getattr(request.app.state, "llm_db_runtime", None)):
+        return await call_next(request)
 
 
 @app.exception_handler(TokenBudgetExceeded)

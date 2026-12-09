@@ -4,6 +4,7 @@ import AxeBuilder from '@axe-core/playwright';
 const id = '10000000-0000-4000-8000-000000000031';
 const item = {
   id, type: 'research', status: 'published', title: '研究报告：证据与结论分离',
+  excerpt: '## 研究正文\n\n保留真实研究库的摘要、作者、状态和标签。',
   body: '## 研究正文\n\n保留真实研究库的摘要、作者、状态和标签。', tags: ['评估', '长标签-'.repeat(16)],
   authorId: 'fixture-author', creationMethod: 'ai_research', aiAssisted: false,
   publishedAt: '2026-10-19T00:00:00Z', featuredAt: '2026-10-19T00:00:00Z',
@@ -35,7 +36,7 @@ async function fixture(page: Page) {
     const paginated = scope === 'published' && !type;
     // total 是筛选后的全库命中数：只有未筛选的 published 才假装有两页。
     const total = paginated && !query ? 21 : items.length;
-    return route.fulfill({ json: { items, page: second ? 2 : 1, limit: 20, total, totalPages: total > 20 ? 2 : 1 } });
+    return route.fulfill({ json: { items: items.map(({ body: _body, ...row }) => row), page: second ? 2 : 1, limit: 20, total, totalPages: total > 20 ? 2 : 1 } });
   });
 }
 

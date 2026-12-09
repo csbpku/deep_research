@@ -135,6 +135,7 @@ interface ResearchDetail {
   audits?: AuditEntry[];
   commentCount?: number;
   researchSources?: ResearchSourceItem[];
+  updatedAt: string;
 }
 
 interface ResearchSourceItem {
@@ -330,6 +331,16 @@ export default function EditorPage() {
     },
     enabled: !isNew && !!params?.id,
   });
+  const auditsQuery = useQuery<{ audits: AuditEntry[] }>({
+    queryKey: ['research-audits', params?.id, existing?.updatedAt],
+    enabled: Boolean(existing && !isNew && sidePanel === 'versions') && existing?.audits === undefined,
+    queryFn: async () => {
+      const response = await fetch(`/api/researches/${params!.id}?include=audits`);
+      if (!response.ok) throw new Error('版本历史加载失败');
+      return response.json();
+    },
+  });
+  const audits = auditsQuery.data?.audits ?? existing?.audits ?? [];
   const isPublishedAi = existing?.status === 'published' && existing.creationMethod === 'ai_research';
 
   const citationsQuery = useQuery<{ items: CitationItem[] }>({
@@ -1456,7 +1467,9 @@ export default function EditorPage() {
 
               {sidePanel === 'versions' && (
                 <Box id="side-panel-versions" role="tabpanel" aria-label="版本历史" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                  {(existing?.audits ?? []).map((audit) => (
+                  {auditsQuery.isFetching && <Typography role="status">正在加载版本历史…</Typography>}
+                  {auditsQuery.isError && <Typography role="alert">版本历史加载失败。<Button variant="outline" onClick={() => void auditsQuery.refetch()}>重试</Button></Typography>}
+                  {audits.map((audit) => (
                     <Paper key={audit.id} variant="outlined" sx={{ p: 1.5 }}>
                       <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1 }}>
                         <Typography variant="metadata" sx={{ fontWeight: 600 }}>{auditActionLabel(audit.action)}</Typography>
@@ -1493,7 +1506,7 @@ export default function EditorPage() {
                       </Button>
                     </Paper>
                   ))}
-                  {!existing?.audits?.length && <Typography variant="metadata" color="text.secondary">还没有版本记录。</Typography>}
+                  {!audits.length && !auditsQuery.isFetching && !auditsQuery.isError && <Typography variant="metadata" color="text.secondary">还没有版本记录。</Typography>}
                 </Box>
               )}
 

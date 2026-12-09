@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import logging
+import asyncio
+from collections.abc import Sequence
 import os
 import uuid
 from dataclasses import dataclass
 
 import psycopg
+from psycopg_pool import AsyncConnectionPool
 
 from ai_engine.llm.token_budget import current_budget_user
+from ai_engine.llm.db_runtime import current_llm_runtime, llm_connection
 
 logger = logging.getLogger("ai_engine.llm.usage_audit")
 
@@ -59,58 +63,157 @@ def _resolve_user_id(explicit: str | None) -> str | None:
         return None
 
 
+_INSERT_HEADER = 'INSERT INTO "llm_usage_events" ("id", "userId", "operation", "requestId", "provider", "requestedModel", "actualModel", "fallbackModel", "usedFallback", "status", "errorKind", "errorMessage", "inputTokens", "outputTokens", "costCents", "latencyMs", "primaryModel", "fallbackReason", "attemptCount", "finalModel", "degraded", "endpoint", "circuitState") '
+_INSERT_VALUES = '(%s::uuid, (SELECT "id" FROM "users" WHERE "id" = %s::uuid), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)'
+
+
+def _attempt_values(attempt: LlmUsageAttempt) -> tuple[object, ...]:
+    return (
+        str(uuid.uuid4()),
+        _resolve_user_id(attempt.user_id),
+        attempt.operation[:120],
+        attempt.request_id[:128] if attempt.request_id else None,
+        attempt.provider[:32],
+        attempt.requested_model[:160],
+        attempt.actual_model[:160] if attempt.actual_model else None,
+        attempt.fallback_model[:160] if attempt.fallback_model else None,
+        attempt.used_fallback,
+        attempt.status[:16],
+        attempt.error_kind[:64] if attempt.error_kind else None,
+        attempt.error_message[:500] if attempt.error_message else None,
+        attempt.input_tokens,
+        attempt.output_tokens,
+        attempt.cost_cents,
+        attempt.latency_ms,
+        attempt.primary_model[:160] if attempt.primary_model else None,
+        attempt.fallback_reason[:120] if attempt.fallback_reason else None,
+        attempt.attempt_count,
+        attempt.final_model[:160] if attempt.final_model else None,
+        attempt.degraded,
+        attempt.endpoint[:300] if attempt.endpoint else None,
+        attempt.circuit_state[:16] if attempt.circuit_state else None,
+    )
+
+
+async def _insert_batch(connection: psycopg.AsyncConnection, rows: Sequence[tuple[object, ...]]) -> None:
+    query = (
+        _INSERT_HEADER + "VALUES " + ",".join(_INSERT_VALUES for _ in rows) + ' ON CONFLICT ("id") DO NOTHING'
+    )
+    await connection.execute(query, tuple(value for row in rows for value in row))
+    await connection.commit()
+
+
+class UsageAuditWriter:
+    """Bounded asynchronous batches; accepted rows drain before the pool closes.
+
+    Queue saturation applies backpressure, never unbounded memory or silent
+    dropping. Stable event ids make retries safe even after an uncertain commit.
+    """
+
+    def __init__(
+        self,
+        pool: AsyncConnectionPool,
+        *,
+        batch_size: int = 64,
+        capacity: int = 2048,
+        flush_seconds: float = 0.05,
+    ) -> None:
+        self.pool = pool
+        self.batch_size = max(1, batch_size)
+        self.flush_seconds = max(0.0, flush_seconds)
+        self._queue: asyncio.Queue[tuple[object, ...] | None] = asyncio.Queue(maxsize=max(1, capacity))
+        self._task: asyncio.Task[None] | None = None
+        self._closing = False
+        self._enqueue_lock = asyncio.Lock()
+        self.pending = 0
+
+    async def start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.create_task(self._run(), name="llm-usage-audit-writer")
+
+    async def enqueue(self, row: tuple[object, ...]) -> None:
+        # Serialize acceptance with the shutdown sentinel, including producers
+        # blocked by capacity. No accepted row may land behind that sentinel.
+        async with self._enqueue_lock:
+            if not self._closing:
+                await self.start()
+                await self._queue.put(row)
+                self.pending += 1
+                return
+        async with self.pool.connection() as connection:
+            await _insert_batch(connection, [row])
+
+    async def _run(self) -> None:
+        while True:
+            first = await self._queue.get()
+            if first is None:
+                self._queue.task_done()
+                return
+            batch = [first]
+            finish = False
+            # Only an active batch uses a timer; an idle writer awaits the queue.
+            await asyncio.sleep(self.flush_seconds)
+            while len(batch) < self.batch_size:
+                try:
+                    row = self._queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                if row is None:
+                    self._queue.task_done()
+                    finish = True
+                    break
+                batch.append(row)
+            retry = 0
+            while True:
+                try:
+                    async with self.pool.connection() as connection:
+                        await _insert_batch(connection, batch)
+                    break
+                except Exception as exc:
+                    logger.warning(
+                        "ai-engine.llm.usage_audit_retry",
+                        extra={
+                            "error_type": type(exc).__name__,
+                            "batch_size": len(batch),
+                        },
+                    )
+                    await asyncio.sleep(min(2.0, 0.05 * 2 ** min(retry, 6)))
+                    retry += 1
+            self.pending -= len(batch)
+            for _ in batch:
+                self._queue.task_done()
+            if finish:
+                return
+
+    async def close(self) -> None:
+        async with self._enqueue_lock:
+            if self._task is None:
+                return
+            if not self._closing:
+                self._closing = True
+                await self._queue.put(None)
+        await self._queue.join()
+        await self._task
+
+
 async def record_llm_usage(attempt: LlmUsageAttempt) -> None:
-    """Persist an attempt without turning audit availability into an outage."""
-    if os.environ.get("LLM_USAGE_AUDIT_ENABLED", "true").lower() == "false":
+    """Capture attribution now; buffer only audit, never quota reservations."""
+    if os.environ.get("LLM_USAGE_AUDIT_ENABLED", "true").lower() == "false" or not os.environ.get(
+        "DATABASE_URL"
+    ):
         return
-    dsn = os.environ.get("DATABASE_URL")
-    if not dsn:
-        return
-    user_id = _resolve_user_id(attempt.user_id)
+    row = _attempt_values(attempt)
     try:
-        async with await psycopg.AsyncConnection.connect(dsn) as connection:
-            # The userId value is resolved through a primary-key lookup so a
-            # requester id that has no users row stores NULL instead of raising
-            # a foreign-key violation that would drop the whole audit record.
-            await connection.execute(
-                'INSERT INTO "llm_usage_events" '
-                '("userId", "operation", "requestId", "provider", "requestedModel", '
-                '"actualModel", "fallbackModel", "usedFallback", "status", '
-                '"errorKind", "errorMessage", "inputTokens", "outputTokens", '
-                '"costCents", "latencyMs", "primaryModel", "fallbackReason", '
-                '"attemptCount", "finalModel", "degraded", "endpoint", '
-                '"circuitState") '
-                'VALUES ((SELECT "id" FROM "users" WHERE "id" = %s::uuid), '
-                '%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, '
-                '%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)',
-                (
-                    user_id,
-                    attempt.operation[:120],
-                    attempt.request_id[:128] if attempt.request_id else None,
-                    attempt.provider[:32],
-                    attempt.requested_model[:160],
-                    attempt.actual_model[:160] if attempt.actual_model else None,
-                    attempt.fallback_model[:160] if attempt.fallback_model else None,
-                    attempt.used_fallback,
-                    attempt.status[:16],
-                    attempt.error_kind[:64] if attempt.error_kind else None,
-                    attempt.error_message[:500] if attempt.error_message else None,
-                    attempt.input_tokens,
-                    attempt.output_tokens,
-                    attempt.cost_cents,
-                    attempt.latency_ms,
-                    attempt.primary_model[:160] if attempt.primary_model else None,
-                    attempt.fallback_reason[:120] if attempt.fallback_reason else None,
-                    attempt.attempt_count,
-                    attempt.final_model[:160] if attempt.final_model else None,
-                    attempt.degraded,
-                    attempt.endpoint[:300] if attempt.endpoint else None,
-                    attempt.circuit_state[:16] if attempt.circuit_state else None,
-                ),
-            )
-            await connection.commit()
-    except Exception:
-        logger.warning("ai-engine.llm.usage_audit_failed", exc_info=True)
+        runtime = current_llm_runtime()
+        if runtime is not None:
+            await runtime.audit_writer.enqueue(row)
+        else:
+            # Standalone CLI callers have no service lifespan: keep their audit
+            # durable before returning and close the owned connection normally.
+            async with llm_connection() as connection:
+                await _insert_batch(connection, [row])
+    except Exception as exc:
+        logger.warning("ai-engine.llm.usage_audit_failed", extra={"error_type": type(exc).__name__})
 
 
 async def record_llm_degraded(

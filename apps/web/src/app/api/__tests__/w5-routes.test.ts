@@ -350,40 +350,30 @@ describe('GET /api/radar', () => {
     expect(where).toContain('"renderReviewStatus":"approved"');
   });
 
-  it('filters invalid scores before pagination and counting in one snapshot', async () => {
-    mocks.summaryQueryRaw.mockResolvedValueOnce([{ id: SUM_ID }]);
+  it('filters on stored score validity before bounded pagination without a score scan', async () => {
     mocks.summaryFindMany.mockResolvedValue([]);
     mocks.summaryCount.mockResolvedValue(0);
     const response = await radarList(new Request('http://localhost/api/radar?page=2') as never);
     expect(response.status).toBe(200);
-    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'RepeatableRead', timeout: 30_000 });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.summaryQueryRaw).not.toHaveBeenCalled();
     const where = mocks.summaryFindMany.mock.calls[0][0].where;
-    expect(where.AND[1]).toEqual({ NOT: { id: { in: [SUM_ID] } } });
+    expect(JSON.stringify(where)).toContain('"isPublicScoreValid":true');
     expect(mocks.summaryCount).toHaveBeenCalledWith({ where });
-    expect(mocks.summaryFindMany.mock.calls[0][0]).toMatchObject({ skip: 20, take: 20 });
+    expect(mocks.summaryFindMany.mock.calls[0][0]).toMatchObject({ skip: 20, take: 20, select: { excerpt: true } });
+    expect(mocks.summaryFindMany.mock.calls[0][0].select).not.toHaveProperty('body');
   });
 
-  it('scopes score validation to the requested status, quality, and date range', async () => {
+  it('retains quality and date filters alongside stored score validity', async () => {
     mocks.summaryFindMany.mockResolvedValue([]);
     mocks.summaryCount.mockResolvedValue(0);
     const dateFrom = '2026-10-19T00:00:00.000Z';
-
     await radarList(new Request(`http://localhost/api/radar?dateFrom=${dateFrom}&quality=deep_read`) as never);
-
-    const scoreQuery = mocks.summaryQueryRaw.mock.calls[0][0] as {
-      sql: string;
-      values: unknown[];
-    };
-    expect(scoreQuery.sql).toContain('s.status::text IN');
-    expect(scoreQuery.sql).toContain('s."distilledTier" IN');
-    expect(scoreQuery.sql).toContain('s."createdAt" >=');
-    expect(scoreQuery.values).toEqual(expect.arrayContaining([
-      'candidate',
-      'published',
-      'collection',
-      'deep_read',
-      new Date(dateFrom),
-    ]));
+    const where = mocks.summaryFindMany.mock.calls[0][0].where;
+    expect(where.status).toEqual({ in: ['candidate', 'published'] });
+    expect(where.AND).toEqual(expect.arrayContaining([{ createdAt: { gte: new Date(dateFrom) } }]));
+    expect(JSON.stringify(where)).toContain('"isPublicScoreValid":true');
+    expect(mocks.summaryQueryRaw).not.toHaveBeenCalled();
   });
 
   it('skips score validation when the selected quality cannot contain public scored rows', async () => {
@@ -405,14 +395,11 @@ describe('GET /api/radar', () => {
     expect(mocks.summaryQueryRaw).not.toHaveBeenCalled();
   });
 
-  it('supports the all-items mode with a bounded snapshot timeout', async () => {
-    mocks.summaryFindMany.mockResolvedValue([]);
-    mocks.summaryCount.mockResolvedValue(0);
+  it('rejects public unbounded paging before querying the database', async () => {
     const response = await radarList(new Request('http://localhost/api/radar?per_page=all') as never);
-    expect(response.status).toBe(200);
-    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'RepeatableRead', timeout: 30_000 });
-    expect(mocks.summaryFindMany.mock.calls[0][0]).not.toHaveProperty('take');
-    expect(mocks.summaryFindMany.mock.calls[0][0].skip).toBe(0);
+    expect(response.status).toBe(400);
+    expect(mocks.summaryFindMany).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
   it('does not expose soft-hidden content to regular members', async () => {
@@ -447,7 +434,7 @@ describe('GET /api/radar', () => {
             OR: expect.arrayContaining([
               expect.objectContaining({
                 source: 'daily',
-                distilledScore: { not: expect.anything() },
+                isPublicScoreValid: true,
               }),
             ]),
           }),
@@ -457,12 +444,7 @@ describe('GET /api/radar', () => {
     expect(mocks.summaryFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         AND: expect.arrayContaining([
-          { AND: [
-            { OR: [{ originalKind: null }, { originalKind: { notIn: ['github_issue', 'github_pr', 'github_release'] } }] },
-            { NOT: { canonicalUrl: { contains: '/issues/' } } },
-            { NOT: { canonicalUrl: { contains: '/pull/' } } },
-            { NOT: { canonicalUrl: { contains: '/releases/tag/' } } },
-          ] },
+          { isReaderItem: true },
         ]),
       }),
     }));
@@ -603,7 +585,7 @@ describe('GET /api/radar', () => {
     mocks.summaryFindMany.mockResolvedValue([{
       id: SUM_ID,
       title: 'RAG strategies',
-      body: 'body',
+      excerpt: 'body',
       url: 'https://example.com/a',
       tags: ['rag'],
       status: 'candidate',
@@ -928,7 +910,7 @@ describe('GET /api/radar/[id]', () => {
 
   it('returns a lightweight summary surface without selecting deep source payloads', async () => {
     mocks.summaryFindUnique.mockResolvedValue({
-      id: SUM_ID, title: 'Summary surface', body: 'short excerpt', url: 'u', tags: [],
+      id: SUM_ID, title: 'Summary surface', excerpt: 'short excerpt', url: 'u', tags: [],
       status: 'candidate', summaryDate: new Date('2026-08-31'), publishedAt: null,
       createdAt: new Date(), interpretation: 'quick read', scoreReason: null,
       scoreVersion: null, relevanceScore: null, timelinessScore: null, sourceQualityScore: null,

@@ -94,7 +94,7 @@ function buildSourceOutline(summary: {
 const radarDetailSummarySelect = {
   id: true,
   title: true,
-  body: true,
+  excerpt: true,
   url: true,
   tags: true,
   status: true,
@@ -145,6 +145,7 @@ const radarDetailSummarySelect = {
 
 const radarDetailContentSelect = {
   ...radarDetailSummarySelect,
+  body: true,
   originalMarkdown: true,
   originalMeta: true,
   arxivAnalysis: true,
@@ -156,6 +157,7 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ id: string }> }]
   const requestId = withRequestId(req.headers);
   const surface = new URL(req.url).searchParams.get('surface');
   const isContentSurface = surface === 'content';
+  const isSummarySurface = surface === 'summary';
 
   const parsed = RadarIdParam.safeParse(await ctx.params);
   if (!parsed.success) {
@@ -173,7 +175,8 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ id: string }> }]
     getCurrentUser(),
     prisma.summary.findUnique({
       where: { id: parsed.data.id },
-      select: isContentSurface ? radarDetailContentSelect : radarDetailSummarySelect,
+      select: isContentSurface ? radarDetailContentSelect
+        : isSummarySurface ? radarDetailSummarySelect : { ...radarDetailSummarySelect, body: true },
     }),
   ]);
 
@@ -212,10 +215,10 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ id: string }> }]
   };
 
   const shaped = shapeCandidate({
-    summary,
+    summary: { ...summary, body: 'body' in summary && typeof summary.body === 'string' ? summary.body : summary.excerpt },
     feedbackCounts: fb.counts,
     myFeedbacks: fb.mine,
-    includeBody: true,
+    includeBody: !isSummarySurface,
   });
   const tier = summary.distilledTier ?? shaped.distilledScore?.tier ?? null;
   const externalReading = summary.tags.includes('external_reading');

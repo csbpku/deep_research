@@ -1,11 +1,24 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+import json
+from types import SimpleNamespace
 
 import pytest
 
 from ai_engine.llm import token_budget
+
+
+class _QuotaDbError(token_budget.psycopg.Error):
+    sqlstate = 'P0429'
+
+    def __init__(self, scope: str, used: int, limit: int, requested: int) -> None:
+        super().__init__('quota')
+        self.details = json.dumps(dict(scope=scope, used=used, limit=limit, requested=requested))
+
+    @property
+    def diag(self):
+        return SimpleNamespace(message_primary=self.details)
 
 
 class _Cursor:
@@ -39,10 +52,14 @@ class _FakeConnection:
         self, query: str, params: tuple[object, ...] | None = None
     ) -> _Cursor:
         type(self).statements.append((query, params))
-        if 'SUM(CASE WHEN "status"' in query and '"userId"' in query:
-            return _Cursor((type(self).user_used,))
-        if 'SUM(CASE WHEN "status"' in query:
-            return _Cursor((type(self).platform_used,))
+        if query.startswith('SELECT reserve_llm_budget') and params is not None:
+            # Unit coverage checks the SQL error/argument boundary; real atomic
+            # arithmetic and concurrency are covered by test_llm_db_runtime.
+            requested, user_limit, platform_limit = int(params[3]), int(params[4]), int(params[6])
+            if params[1] is not None and user_limit > 0 and type(self).user_used + requested > user_limit:
+                raise _QuotaDbError('user', type(self).user_used, user_limit, requested)
+            if platform_limit > 0 and type(self).platform_used + requested > platform_limit:
+                raise _QuotaDbError('platform_daily', type(self).platform_used, platform_limit, requested)
         return _Cursor()
 
 
@@ -107,14 +124,12 @@ async def test_reservation_checks_both_scopes_and_persists_hold(
     )
 
     assert reservation is not None
-    inserts = [q for q, _ in _FakeConnection.statements if "INSERT INTO" in q]
-    assert len(inserts) == 1
-    selects = [(q, p) for q, p in _FakeConnection.statements if "SUM(CASE WHEN" in q]
-    assert len(selects) == 2
-    assert selects[0][1] is not None and selects[0][1][0] == user_id
-    period_start = selects[0][1][1]
-    assert isinstance(period_start, datetime)
-    assert period_start.tzinfo == timezone.utc
+    calls = [(q, p) for q, p in _FakeConnection.statements if q.startswith('SELECT reserve_llm_budget')]
+    assert len(calls) == 1
+    assert calls[0][1] is not None
+    assert calls[0][1][1:] == (user_id, 'reader.ask', 10, 100, 7, 500, 3600)
+    assert not any('SUM(' in q or 'pg_advisory_xact_lock' in q for q, _ in _FakeConnection.statements)
+
 
 
 async def test_user_limit_rejects_before_inserting_reservation(
@@ -190,7 +205,7 @@ async def test_multi_call_task_reserves_once_and_settles_aggregate_usage(
         task.record(320, 180)
         task.record(640, 260)
 
-    inserts = [q for q, _params in _FakeConnection.statements if "INSERT INTO" in q]
+    inserts = [q for q, _params in _FakeConnection.statements if q.startswith("SELECT reserve_llm_budget")]
     settlements = [
         params for query, params in _FakeConnection.statements
         if 'SET "status" = %s' in query

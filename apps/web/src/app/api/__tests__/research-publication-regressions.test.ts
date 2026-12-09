@@ -6,6 +6,11 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(), txFindUnique: vi.fn(), updateMany: vi.fn(), update: vi.fn(),
   transaction: vi.fn(), audit: vi.fn(), event: vi.fn(),
 }));
+// These tests invoke Route Handlers directly, outside Next's request runtime.
+vi.mock('next/server', async (original) => ({
+  ...await original<typeof import('next/server')>(),
+  after: (work: () => Promise<void>) => { void work(); },
+}));
 vi.mock('../../../lib/api-handler.js', async (original) => ({
   ...await original<typeof import('../../../lib/api-handler.js')>(), apiHandler: (fn: unknown) => fn,
 }));

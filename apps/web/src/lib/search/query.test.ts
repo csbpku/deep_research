@@ -2,58 +2,25 @@ import { SEARCH_STALENESS_BOOST, STALENESS_THRESHOLDS } from './staleness-policy
 import { describe, expect, it } from 'vitest';
 
 import { buildSearchSql, shapeSearchRow } from './query';
-import { RADAR_PUBLIC_SCORE_SQL } from '../radar/score-validity';
-import { RADAR_CACHED_CONTENT_REDACT_SQL, RADAR_PUBLIC_REVIEW_SQL } from '../radar/visibility';
+import { RADAR_PUBLIC_REVIEW_SQL } from '../radar/visibility';
 
-describe('buildSearchSql', () => {
-  it('includes external-reading candidates without searching or returning cached body text', () => {
-    const { rowsSql, countSql } = buildSearchSql({
-      q: 'repository',
-      type: 'radar',
-      userId: null,
-      page: 1,
-      perPage: 20,
-    });
-
-    expect(rowsSql).toContain("'external_reading' = ANY(COALESCE(s.tags, ARRAY[]::text[]))");
-    expect(rowsSql).toContain(`LEFT(COALESCE(NULLIF(s.interpretation, ''), CASE WHEN ${RADAR_CACHED_CONTENT_REDACT_SQL}`);
-    expect(rowsSql).toContain("THEN '' ELSE COALESCE(s.body, '') END");
-    expect(rowsSql).toContain('s."readerQualityStatus" = \'ready\'');
-    expect(rowsSql).toContain('s."contentReviewStatus" = \'approved\'');
-    expect(rowsSql).toContain(RADAR_PUBLIC_SCORE_SQL);
-    expect(countSql).toContain(RADAR_PUBLIC_SCORE_SQL);
+describe('buildSearchSql public and knowledge contracts', () => {
+  it('uses stored score validity and the unchanged public review predicate', () => {
+    const { rowsSql } = buildSearchSql({ q: 'repository', type: 'radar', page: 1, perPage: 20 });
+    expect(rowsSql).toContain('s."isPublicScoreValid"');
     expect(rowsSql).toContain(RADAR_PUBLIC_REVIEW_SQL);
-    expect(countSql).toContain(RADAR_PUBLIC_REVIEW_SQL);
-    expect(rowsSql).toContain('s."contentReviewStatus" IS NULL');
-    expect(rowsSql).toContain('s."renderReviewStatus" = \'approved\'');
-    expect(rowsSql).toContain('s."contentReviewStatus" IS DISTINCT FROM \'approved\'');
-    expect(countSql).toContain(RADAR_CACHED_CONTENT_REDACT_SQL);
+    expect(rowsSql).toContain('radar_search_body(s.body, s."distilledTier", s."contentReviewStatus", s.tags)');
   });
-});
 
-describe('buildSearchSql judgement ranking', () => {
-  it('adds a judgement boost for knowledge results only', () => {
+  it('ranks stale judgements before paging using the shared staleness policy', () => {
     const { rowsSql } = buildSearchSql({ q: '调用关系', page: 1, perPage: 20 });
-    expect(rowsSql).toContain('AS boost');
-    expect(rowsSql).toContain("type = 'knowledge'");
-    expect(rowsSql).toContain("r2.judgement IS NOT NULL");
-    expect(rowsSql).toContain('ORDER BY (rank + boost) DESC');
-  });
-
-  it('derives the judgement boost from the shared staleness policy', () => {
-    const { rowsSql } = buildSearchSql({ q: 'pg', page: 1, perPage: 20 });
     expect(rowsSql).toContain(`interval '${STALENESS_THRESHOLDS.aged} days'`);
     expect(rowsSql).toContain(`interval '${STALENESS_THRESHOLDS.abandoned} days'`);
     expect(rowsSql).toContain(`ELSE ${SEARCH_STALENESS_BOOST.fresh}`);
-  });
-});
-
-describe('buildSearchSql judgement highlight', () => {
-  it('selects a judgement headline for knowledge matches', () => {
-    const { rowsSql } = buildSearchSql({ q: '调用关系', page: 1, perPage: 20 });
-    expect(rowsSql).toContain('"judgementMatch"');
-    expect(rowsSql).toContain('left(r2.judgement');
-    expect(rowsSql).toContain('r2.judgement');
+    expect(rowsSql.indexOf('AS boost')).toBeLessThan(rowsSql.indexOf('LIMIT $4'));
+    expect(rowsSql).toContain('sd."searchJudgement"');
+    expect(rowsSql).toContain('AS "judgementMatch"');
+    expect(rowsSql).toContain('left(r2.judgement,240)');
   });
 });
 

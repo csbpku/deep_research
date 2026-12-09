@@ -188,6 +188,12 @@ Reader 平台模式图片翻译与图示问答仅接收扩展从当前页面读�
 
 Token 用量预算由 `LLM_TOKEN_BUDGET_USER_LIMIT`、`LLM_TOKEN_BUDGET_USER_PERIOD_DAYS` 和 `LLM_TOKEN_BUDGET_PLATFORM_DAILY_LIMIT` 配置，两个额度上限默认 `0`（关闭）。个人额度按滚动天数计算，平台额度按 UTC 自然日计算；输入和输出 token 均计入。启用额度时，长篇 Reader 整页问答/解释、研究助手全文改写/摘要/反方观点、事实核验的声明清单会在首个模型调用前按全部分块预留额度，结束后按实际 usage 结算；其他调用仍按单次模型调用预留。供应商不返回 usage 时按预留量结算，未完成的预留在 TTL 到期后回收。额度触顶时当前明确暂停新任务并返回额度错误，不做排队；账本或数据库不可用时失败关闭，返回服务不可用状态。
 
+### 数据库热路径与派生状态
+
+Radar 列表和 summary surface 使用数据库生成的 `isPublicScoreValid`、`isReaderItem` 与有界 excerpt，公开分页最多 100 项。搜索使用持久向量及 GIN 候选、单次窗口计数，分页后再高亮和补齐研究详情；排序仍保留判断时效与个人草稿权限。研究库列表返回 excerpt，详情保留完整正文与安全披露，历史审核快照通过 `?include=audits` 按需加载。
+
+噪声引用保护使用 20 表同步维护的 `url_references` 候选索引，最终比较复用原有 URL/UUID 规范化规则，索引回填未就绪时拒绝作出无引用判断。导入 worker 复用应用连接池，保留自己的租约回收。预算原子计数与原始账本同事务提交，用户窗口精确滚动、平台窗口按 UTC；Radar 单篇首次真实模型调用前统一预留，缓存/墓碑跳过不写额度账本。独立 CLI 保留显式连接生命周期。usage audit 单独使用有界异步批量队列，服务退出在关闭连接池前 drain。无损空间维护、迁移锁与恢复步骤见 [数据库维护手册](./operations/database-maintenance.md)。
+
 ## 5. 认证与权限
 
 - `AUTH_BETA_MODE` 默认 `1`：密码注册、OAuth 首次开户和旧激活接口都只接受 Admin 预先加入白名单的邮箱；显式设为 `0` 才会开放公开邮箱密码注册/登录；

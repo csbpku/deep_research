@@ -106,10 +106,9 @@ def truncate_all() -> Iterator[None]:
 
     with psycopg.connect(db_url) as conn:
         with conn.cursor() as cur:
-            cur.execute("SET session_replication_role = 'replica'")  # bypass FK
+            # CASCADE handles FK order; keep write/TRUNCATE projection triggers active.
             for t in tables:
                 cur.execute(f'TRUNCATE TABLE "{t}" CASCADE')
-            cur.execute("SET session_replication_role = 'origin'")
         conn.commit()
 
     yield

@@ -413,6 +413,7 @@ async def _with_token_reservation(
 
     budget_task = current_budget_task()
     if budget_task is not None:
+        await budget_task.ensure_reserved()
         try:
             result = await metered_call()
         except BaseException:

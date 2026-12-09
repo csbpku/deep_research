@@ -83,175 +83,48 @@ describe('SearchQuery schema', () => {
 // ──────────────────────────────────────────────────────────────────────
 
 describe('buildSearchSql', () => {
-  it('produces parameterized SQL with query, type, owner, and pagination params', () => {
-    const { rowsSql, params } = buildSearchSql({
-      q: 'AI',
-      type: undefined,
-      page: 1,
-      perPage: 20,
-    });
-    expect(rowsSql).toContain('$1');
-    expect(rowsSql).toContain('$2');
-    expect(rowsSql).toContain('$3');
-    expect(rowsSql).toContain('$5');
-    expect(params).toHaveLength(5);
-    expect(params[0]).toBe('AI');
-    expect(params[1]).toBeNull(); // type is undefined → null in SQL
-    expect(params[2]).toBeNull(); // anonymous search never sees private drafts
-    expect(params[3]).toBe(20);
-    expect(params[4]).toBe(0); // offset = (1-1)*20
+  it('parameterizes query, type, trusted owner and bounded paging', () => {
+    const query = buildSearchSql({ q: "AI' OR 1=1 --", type: 'radar', userId: 'owner', page: 3, perPage: 20 });
+    expect(query.params).toEqual(["AI' OR 1=1 --", 'radar', 'owner', 20, 40]);
+    expect(query.rowsSql).not.toContain("AI' OR");
+    for (const placeholder of ['$1', '$2', '$3', '$4', '$5']) expect(query.rowsSql).toContain(placeholder);
   });
 
-  it('uses simple dictionary web search plus trigram fallback', () => {
-    const { rowsSql, countSql } = buildSearchSql({
-      q: 'AI',
-      type: undefined,
-      page: 1,
-      perPage: 20,
-    });
-    // search_docs 的 tsvector 与动态雷达向量都使用 simple 字典；
-    // websearch_to_tsquery 额外支持短语与 OR，trigram 负责近似匹配。
+  it('uses indexed simple FTS and trigram operators at the unchanged fuzzy threshold', () => {
+    const { rowsSql } = buildSearchSql({ q: '智能体', page: 1, perPage: 20 });
     expect(rowsSql).toContain("websearch_to_tsquery('simple', $1)");
-    expect(countSql).toContain("websearch_to_tsquery('simple', $1)");
-    expect(rowsSql).toContain('similarity(lower(sd.title), sq.needle)');
-    expect(rowsSql).toContain('strict_word_similarity(sq.needle, lower(sd.title))');
-    expect(rowsSql).toContain('ts_headline(');
-    expect(rowsSql).toContain('s."distilledScore" IS NOT NULL');
-    expect(countSql).toContain('s."distilledScore" IS NOT NULL');
-    expect(rowsSql).toContain("'StartSel=<mark>, StopSel=</mark>");
-    // 显式不写其它字典
-    expect(rowsSql).not.toContain("chinese_zh");
-    expect(rowsSql).not.toContain("english");
+    expect(rowsSql).toContain('s.search_tsv @@ sq.tsq');
+    expect(rowsSql).toContain('r.search_tsv @@ sq.tsq');
+    expect(rowsSql).toContain('LIKE sq.pattern');
+    expect(rowsSql).toContain('%>> sq.needle');
+    expect(rowsSql).toContain("set_config('pg_trgm.strict_word_similarity_threshold', '0.35', true)");
+    expect(rowsSql).not.toContain('to_tsvector(');
   });
 
-  it('uses ts_headline with <mark> tags for highlight', () => {
-    const { rowsSql } = buildSearchSql({
-      q: 'AI',
-      type: undefined,
-      page: 1,
-      perPage: 20,
-    });
-    expect(rowsSql).toContain('ts_headline');
-    expect(rowsSql).toContain('<mark>');
-    expect(rowsSql).toContain('</mark>');
+  it('keeps anonymous searches out of drafts and preserves owner scoping in SQL', () => {
+    const { rowsSql, params } = buildSearchSql({ q: 'AI', page: 1, perPage: 20 });
+    expect(params[2]).toBeNull();
+    expect(rowsSql).toContain('$3::uuid IS NOT NULL');
+    expect(rowsSql).toContain('r."authorId"=$3::uuid');
+    expect(rowsSql).toContain("r.status='draft'");
+    expect(rowsSql).toContain('CROSS JOIN search_docs sd');
+    expect(rowsSql).toContain('CROSS JOIN summaries s');
+    expect(rowsSql).toContain('s."isPublicScoreValid"');
   });
 
-  it('computes offset from page and perPage', () => {
-    const { params } = buildSearchSql({
-      q: 'AI',
-      type: undefined,
-      page: 3,
-      perPage: 10,
-    });
-    expect(params[4]).toBe(20); // (3-1)*10
-  });
-
-  it('keeps type as string parameter (no string concat)', () => {
-    const { params } = buildSearchSql({
-      q: 'AI',
-      type: 'long_research',
-      page: 1,
-      perPage: 20,
-    });
-    expect(params[1]).toBe('long_research');
-  });
-
-  it('includes only the current owner’s private draft research', () => {
-    const { rowsSql, countSql, params } = buildSearchSql({
-      q: 'local-only',
-      userId: '11111111-1111-4111-8111-111111111111',
-      page: 1,
-      perPage: 20,
-    });
-    expect(rowsSql).toContain('FROM researches r');
-    expect(rowsSql).toContain('r."authorId" = $3::uuid');
-    expect(rowsSql).toContain("r.status::text = 'draft'");
-    expect(rowsSql).toContain('true AS "isPrivate"');
-    expect(countSql).toContain('r."authorId" = $3::uuid');
-    expect(params[2]).toBe('11111111-1111-4111-8111-111111111111');
-  });
-
-  it('does not concatenate q into SQL string', () => {
-    const { rowsSql } = buildSearchSql({
-      q: "AI' OR 1=1 --",
-      type: undefined,
-      page: 1,
-      perPage: 20,
-    });
-    // q 应该作为参数；不在 SQL 字符串里
-    expect(rowsSql).not.toContain('1=1');
-    expect(rowsSql).not.toContain("AI' OR");
-  });
-
-  it('includes type filter in WHERE clause when provided', () => {
-    const { countSql } = buildSearchSql({
-      q: 'AI',
-      type: 'knowledge',
-      page: 1,
-      perPage: 20,
-    });
-    expect(countSql).toContain('type = $2');
-  });
-
-  it('includes search_docs table (published-only by trigger)', () => {
-    const { rowsSql } = buildSearchSql({
-      q: 'AI',
-      type: undefined,
-      page: 1,
-      perPage: 20,
-    });
-    expect(rowsSql).toContain('FROM search_docs');
-    // 触发器已经过滤草稿/归档；SQL 不需要额外的 status 过滤
-    expect(rowsSql).not.toContain('WHERE status');
-  });
-
-  it('federates public radar candidates without a schema migration', () => {
-    const { rowsSql } = buildSearchSql({
-      q: 'GraphRAG',
-      type: 'radar',
-      page: 1,
-      perPage: 20,
-    });
-    expect(rowsSql).toContain('UNION ALL');
-    expect(rowsSql).toContain('FROM summaries s');
-    expect(rowsSql).toContain("s.source::text = 'daily'");
-    expect(rowsSql).toContain("s.status::text IN ('candidate', 'published')");
-  });
-
-  it('excludes type filter from WHERE when not provided', () => {
-    const { rowsSql, params } = buildSearchSql({
-      q: 'AI',
-      type: undefined,
-      page: 1,
-      perPage: 20,
-    });
-    // NULL check; SQL 用 $2 IS NULL 而非直接跳过
-    expect(rowsSql).toContain('IS NULL');
-    expect(params[1]).toBeNull();
-  });
-
-  it('orders by ts_rank DESC then publishedAt DESC', () => {
-    const { rowsSql } = buildSearchSql({
-      q: 'AI',
-      type: undefined,
-      page: 1,
-      perPage: 20,
-    });
-    // 不强制正则在多行 SQL 上的贪婪匹配；改为分段断言
-    expect(rowsSql).toContain('ORDER BY');
-    expect(rowsSql).toContain('(rank + boost) DESC');
-    expect(rowsSql).toContain('"publishedAt" DESC');
-    // rank + boost 必须在 publishedAt 之前（第一排序键）
-    const rankIdx = rowsSql.indexOf('(rank + boost) DESC');
-    const pubIdx = rowsSql.indexOf('"publishedAt" DESC');
-    expect(rankIdx).toBeGreaterThan(0);
-    expect(pubIdx).toBeGreaterThan(rankIdx);
+  it('counts once before paging and hydrates/highlights only the selected page', () => {
+    const query = buildSearchSql({ q: 'AI', page: 1, perPage: 20 });
+    expect(query).not.toHaveProperty('countSql');
+    const sql = query.rowsSql;
+    expect(sql).toContain('count(*) OVER()::int AS total');
+    const limit = sql.indexOf('LIMIT $4 OFFSET $5');
+    expect(sql.indexOf('ts_headline(')).toBeGreaterThan(limit);
+    expect(sql.indexOf('LEFT JOIN researches r2')).toBeGreaterThan(limit);
+    expect(sql.match(/LEFT JOIN researches/g)).toHaveLength(1);
+    expect(sql).toContain('COALESCE(ranked.total,(SELECT count(*)::int FROM matches))');
+    expect(sql).toContain('ORDER BY (rank+boost) DESC, "publishedAt" DESC, id ASC');
   });
 });
-
-// ──────────────────────────────────────────────────────────────────────
-// shapeSearchRow
-// ──────────────────────────────────────────────────────────────────────
 
 describe('shapeSearchRow', () => {
   it('decodes legacy HTML entities in result titles', () => {

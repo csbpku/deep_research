@@ -142,7 +142,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
 
   const needsReviewQuery = needsReview === true;
   type ListRow = {
-    id: string; type: string; status: string; title: string; body: string;
+    id: string; type: string; status: string; title: string; excerpt: string;
     background: string | null; conclusion: string | null; risks: string | null;
     tags: string[]; authorId: string; creationMethod: string; aiAssisted: boolean;
     publishedAt: Date | null; featuredAt: Date | null; createdAt: Date; updatedAt: Date;
@@ -191,7 +191,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
     const rows = await prisma.research.findMany({
       where: { id: { in: pageIds } },
       select: {
-        id: true, type: true, status: true, title: true, body: true, background: true,
+        id: true, type: true, status: true, title: true, excerpt: true, background: true,
         conclusion: true, risks: true, tags: true, authorId: true, creationMethod: true,
         aiAssisted: true, publishedAt: true, featuredAt: true, createdAt: true, updatedAt: true,
         author: { select: { id: true, name: true, email: true } },
@@ -211,7 +211,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
         skip: (page - 1) * limit,
         take: limit,
         select: {
-          id: true, type: true, status: true, title: true, body: true, background: true,
+          id: true, type: true, status: true, title: true, excerpt: true, background: true,
           conclusion: true, risks: true, tags: true, authorId: true, creationMethod: true,
           aiAssisted: true, publishedAt: true, featuredAt: true, createdAt: true, updatedAt: true,
           judgement: true, judgementConfidence: true, judgementScope: true, judgementReviewAt: true,
@@ -230,7 +230,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
       type: item.type,
       status: item.status,
       title: item.title,
-      body: item.body,
+      excerpt: item.excerpt,
       background: item.background,
       conclusion: item.conclusion,
       risks: item.risks,
