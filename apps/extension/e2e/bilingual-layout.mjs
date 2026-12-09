@@ -42,6 +42,8 @@ const executablePath = process.env.CHROME_FOR_TESTING || [
 const context = await chromium.launchPersistentContext(tempPath(`reader-bilingual-profile-${Date.now()}`), {
   executablePath,
   headless: process.env.READER_HEADLESS === '1',
+  // These fixtures assert Chinese UI labels as well as rendered model content.
+  locale: 'zh-CN',
   viewport: { width: 1280, height: 900 },
   args: [
     '--enable-extensions',
