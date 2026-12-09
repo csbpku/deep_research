@@ -42,7 +42,7 @@ const manifest = JSON.parse(await readFile(`${extension}/manifest.json`, 'utf8')
 manifest.host_permissions.push('http://127.0.0.1/*');
 await writeFile(`${extension}/manifest.json`, JSON.stringify(manifest));
 const context = await chromium.launchPersistentContext(`${directory}/profile`, {
-  executablePath: '/Users/shaobo.chen/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+  executablePath: process.env.CHROME_FOR_TESTING || chromium.executablePath(),
   headless: true, locale: 'en', viewport: { width: 420, height: 780 },
   args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
 });
