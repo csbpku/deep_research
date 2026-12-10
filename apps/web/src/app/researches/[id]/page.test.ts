@@ -34,7 +34,7 @@ vi.mock('@/components/research/ExportResearchMarkdownButton', () => ({
 // 页面本身不引入 React 默认导出，这里补上 SSR 渲染所需的全局 React。
 (globalThis as unknown as { React: typeof React }).React = React;
 
-import ResearchDetailPage from './page';
+import ResearchDetailPage from './ResearchDetailClient';
 
 function research(overrides: Record<string, unknown> = {}) {
   return {

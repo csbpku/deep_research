@@ -14,6 +14,7 @@
 
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../../lib/db';
 import { apiHandler, parseBody } from '../../../lib/api-handler';
 import { requireUser } from '../../../lib/auth/session';
@@ -27,6 +28,81 @@ import { rankResearchForReview } from '../../../lib/research-review-priority';
 import { judgementDueSummary } from '../../../lib/research-judgement-due';
 import { isLearningReviewStale } from '../../../lib/learning-review-policy';
 import { confirmedKnowledgeIndexText, queuePersonalKnowledgeIndex } from '../../../lib/personal-knowledge-index';
+
+export const researchListSelect = {
+  id: true,
+  type: true,
+  status: true,
+  title: true,
+  excerpt: true,
+  background: true,
+  conclusion: true,
+  risks: true,
+  tags: true,
+  authorId: true,
+  creationMethod: true,
+  aiAssisted: true,
+  publishedAt: true,
+  featuredAt: true,
+  createdAt: true,
+  updatedAt: true,
+  judgement: true,
+  judgementConfidence: true,
+  judgementScope: true,
+  judgementReviewAt: true,
+  author: { select: { id: true, name: true, email: true } },
+} as const;
+
+export type ResearchListRow = Prisma.ResearchGetPayload<{ select: typeof researchListSelect }>;
+
+export function shapeResearchListRow(
+  item: ResearchListRow & {
+    learningSelfChecks?: { rating: string; updatedAt: Date; firstMissedAt: Date | null }[];
+  },
+  userId: string,
+  userRole: 'member' | 'admin',
+  needsReviewQuery: boolean,
+) {
+  return {
+    id: item.id,
+    type: item.type,
+    status: item.status,
+    title: item.title,
+    excerpt: item.excerpt,
+    background: item.background,
+    conclusion: item.conclusion,
+    risks: item.risks,
+    tags: item.tags,
+    authorId: item.authorId,
+    creationMethod: item.creationMethod,
+    aiAssisted: item.aiAssisted,
+    publishedAt: item.publishedAt?.toISOString() ?? null,
+    featuredAt: item.featuredAt?.toISOString() ?? null,
+    canEdit:
+      item.authorId === userId ||
+      (userRole === 'admin' && item.status === RESEARCH_STATUS.PUBLISHED),
+    createdAt: item.createdAt.toISOString(),
+    updatedAt: item.updatedAt.toISOString(),
+    ...(needsReviewQuery ? (() => {
+      const checks = item.learningSelfChecks ?? [];
+      const oldest = checks.reduce<Date | null>((acc, check) => {
+        const at = check.firstMissedAt ?? check.updatedAt;
+        return !acc || at < acc ? at : acc;
+      }, null);
+      return {
+        reviewDue: {
+          missed: checks.filter(check => check.rating === 'missed').length,
+          unsure: checks.filter(check => check.rating === 'unsure').length,
+          stale: isLearningReviewStale(oldest),
+        },
+      };
+    })() : {}),
+    ...('judgementReviewAt' in item && item.judgementReviewAt
+      ? { judgementDue: judgementDueSummary(item) }
+      : {}),
+    author: { id: item.author.id, name: item.author.name },
+  };
+}
 
 export const POST = apiHandler<[NextRequest]>(async (req) => {
   const requestId = withRequestId(req.headers);
@@ -141,15 +217,8 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
   });
 
   const needsReviewQuery = needsReview === true;
-  type ListRow = {
-    id: string; type: string; status: string; title: string; excerpt: string;
-    background: string | null; conclusion: string | null; risks: string | null;
-    tags: string[]; authorId: string; creationMethod: string; aiAssisted: boolean;
-    publishedAt: Date | null; featuredAt: Date | null; createdAt: Date; updatedAt: Date;
-    author: { id: string; name: string; email: string };
-    learningSelfChecks?: { rating: string; updatedAt: Date }[];
-    judgement?: string | null; judgementConfidence?: string | null;
-    judgementScope?: string | null; judgementReviewAt?: Date | null;
+  type ListRow = ResearchListRow & {
+    learningSelfChecks?: { rating: string; updatedAt: Date; firstMissedAt: Date | null }[];
   };
   let items: ListRow[];
   let total: number;
@@ -191,10 +260,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
     const rows = await prisma.research.findMany({
       where: { id: { in: pageIds } },
       select: {
-        id: true, type: true, status: true, title: true, excerpt: true, background: true,
-        conclusion: true, risks: true, tags: true, authorId: true, creationMethod: true,
-        aiAssisted: true, publishedAt: true, featuredAt: true, createdAt: true, updatedAt: true,
-        author: { select: { id: true, name: true, email: true } },
+        ...researchListSelect,
         learningSelfChecks: {
           where: { userId: u.id, rating: { in: ['unsure', 'missed'] } },
           select: { rating: true, updatedAt: true, firstMissedAt: true },
@@ -210,13 +276,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
         orderBy: researchListOrderBy(sort),
         skip: (page - 1) * limit,
         take: limit,
-        select: {
-          id: true, type: true, status: true, title: true, excerpt: true, background: true,
-          conclusion: true, risks: true, tags: true, authorId: true, creationMethod: true,
-          aiAssisted: true, publishedAt: true, featuredAt: true, createdAt: true, updatedAt: true,
-          judgement: true, judgementConfidence: true, judgementScope: true, judgementReviewAt: true,
-          author: { select: { id: true, name: true, email: true } },
-        },
+        select: researchListSelect,
       }),
       prisma.research.count({ where }),
     ]);
@@ -225,40 +285,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
   }
 
   return NextResponse.json({
-    items: items.map((item) => ({
-      id: item.id,
-      type: item.type,
-      status: item.status,
-      title: item.title,
-      excerpt: item.excerpt,
-      background: item.background,
-      conclusion: item.conclusion,
-      risks: item.risks,
-      tags: item.tags,
-      authorId: item.authorId,
-      creationMethod: item.creationMethod,
-      aiAssisted: item.aiAssisted,
-      publishedAt: item.publishedAt?.toISOString() ?? null,
-      featuredAt: item.featuredAt?.toISOString() ?? null,
-      canEdit:
-        item.authorId === u.id ||
-        (u.role === 'admin' && item.status === RESEARCH_STATUS.PUBLISHED),
-      createdAt: item.createdAt.toISOString(),
-      updatedAt: item.updatedAt.toISOString(),
-      ...(needsReviewQuery ? (() => {
-        const checks = (item as { learningSelfChecks?: { rating: string; updatedAt: Date; firstMissedAt: Date | null }[] }).learningSelfChecks ?? [];
-        const oldest = checks.reduce<Date | null>((acc, check) => { const at = check.firstMissedAt ?? check.updatedAt; return !acc || at < acc ? at : acc; }, null);
-        return {
-          reviewDue: {
-            missed: checks.filter(check => check.rating === 'missed').length,
-            unsure: checks.filter(check => check.rating === 'unsure').length,
-            stale: isLearningReviewStale(oldest),
-          },
-        };
-      })() : {}),
-      ...('judgementReviewAt' in item && item.judgementReviewAt ? { judgementDue: judgementDueSummary(item) } : {}),
-      author: { id: item.author.id, name: item.author.name },
-    })),
+    items: items.map((item) => shapeResearchListRow(item, u.id, u.role, needsReviewQuery)),
     page,
     limit,
     total,

@@ -13,7 +13,7 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 
-import ResearchesPage from './page';
+import ResearchesPage from './ResearchesPageClient';
 
 interface QueryOptions {
   queryKey: unknown[];

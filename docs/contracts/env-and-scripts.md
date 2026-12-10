@@ -160,6 +160,7 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | `ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED` | enum: 0/1 | 独立个人知识向量索引总开关；按用户隔离 workspace，不复用共享雷达/聊天 workspace。固定镜像的隔离账号入库、检索、编辑、删除闭环和资源核验完成前必须保持关闭 | `0` |
 | `KNOWLEDGE_INDEX_WORKER_POLL_SECONDS` | float | 个人知识索引 outbox worker 空队列轮询间隔 | `2` |
 | `KNOWLEDGE_INDEX_LEASE_SECONDS` | int | 个人知识索引 outbox 任务租约；小于 `60` 会按 `60` 处理 | `300` |
+| `PGVECTOR_PERSONAL_SEARCH_ENABLED` | bool | 受控的 PostgreSQL pgvector 个人知识检索开关；仅适用于已显式切换 `pgvector/pgvector:pg16-alpine` 并执行 `infra/pgvector/local-semantic-schema.sql` 的环境。默认保持关闭 | `0` |
 | `WEWE_AUTH_CODE` | secret | WeWe RSS 控制台授权码；自动 feed.refreshArticles 必需 | 空 |
 | `PRODUCTHUNT_API_TOKEN` | secret | ProductHunt GraphQL token；留空禁用该来源 | 空 |
 | `RETRIEVER` | enum: tavily/duckduckgo | AI 调研检索后端；仅 tavily 需要 `TAVILY_API_KEY` | `tavily` |

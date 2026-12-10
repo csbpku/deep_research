@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import MarkdownContent, { prepareContent } from './MarkdownContent';
+import { detectMarkdownFeatures } from './MarkdownRenderer';
 import { cleanExtractedPlainText } from '@/lib/markdown-content';
 import { isMermaidSource } from './MermaidDiagram';
 
@@ -16,7 +17,7 @@ describe('MarkdownContent links', () => {
 
     expect(html).toContain('href="https://example.com/paper"');
     expect(html).toContain('target="_blank"');
-    expect(html).toContain('color:var(--dr-color-primary)');
+    expect(html).toContain('class="reading-workbench-link"');
   });
 
   it('keeps footnote references and back links in the current page', () => {
@@ -46,8 +47,6 @@ describe('MarkdownContent links', () => {
     expect(html).toContain('href="#bib-1"');
     expect(html).toContain('>1</a>');
     expect(html).toContain('aria-label="参考文献 1"');
-    expect(html).toContain(':focus-visible{');
-    expect(html).toContain('outline:2px solid var(--dr-color-primary)');
     expect(html).toContain('id="bib-1"');
     expect(html).toContain('>DuckDB vs SQLite vs PostgreSQL</a>');
     expect(html).toContain(`href="${href}"`);
@@ -84,14 +83,12 @@ describe('MarkdownContent links', () => {
   it('renders sanitized inline SVG images but rejects other data URLs', () => {
     const html = renderToStaticMarkup(
       createElement(MarkdownContent, {
-        content: '![图形](data:image/svg+xml;base64,PHN2Zy8+#A1.F12)\n\n![不应保留](data:image/png;base64,broken)',
+        content: '![图形](data:image/svg+xml;base64,PHN2Zy8%2B%23A1.F12)\n\n![不应保留](data:image/png;base64,broken)',
       }),
     );
 
-    expect(html).toContain('src="data:image/svg+xml;base64,PHN2Zy8+#A1.F12"');
+    expect(html).toContain('src="data:image/svg+xml;base64,PHN2Zy8%2B%23A1.F12"');
     expect(html).toContain('alt="图形"');
-    expect(html).toContain('overflow-x:auto');
-    expect(html).toContain('max-width:100%');
     expect(html).toContain('aria-label="在新标签页查看原图"');
     expect(html).not.toContain('data:image/png');
   });
@@ -258,7 +255,7 @@ describe('MarkdownContent prepareContent', () => {
 
     expect(prepared).toContain('$$');
     expect(prepared).toContain(String.raw`\tag{1}`);
-    expect(html).toContain('katex-display');
+    expect(detectMarkdownFeatures(prepared).math).toBe(true);
     expect(html).not.toContain('<table>');
   });
 
@@ -322,7 +319,8 @@ $$
   it('keeps hash-prefixed code comments inside tilde fences', () => {
     const md = '~~~python\nfor result in results.objects:\n    # Weaviate reports the MaxSim score as a negated distance\n~~~';
     const html = renderToStaticMarkup(createElement(MarkdownContent, { content: md }));
-    expect(html).toMatch(/class="[^"]*\bhljs\b[^"]*\blanguage-python\b/);
+    expect(html).toContain('class="language-python"');
+    expect(detectMarkdownFeatures(md).code).toBe(true);
     expect(html).not.toContain('<h1>Weaviate reports');
   });
 
@@ -383,14 +381,18 @@ $$
   });
 
   it('renders inline and display math with KaTeX', () => {
+    const content = 'Inline $x^2$\n\n$$\nC=(m,v,q)\n$$';
     const html = renderToStaticMarkup(
       createElement(MarkdownContent, {
-        content: 'Inline $x^2$\n\n$$\nC=(m,v,q)\n$$',
+        content,
       }),
     );
-    expect(html).toContain('class="katex"');
-    expect(html).toContain('katex-display');
-    expect(html).not.toContain('katex-mathml');
+    expect(detectMarkdownFeatures(content)).toEqual({ math: true, code: false });
+    // The base semantic output is available without waiting for the optional
+    // KaTeX bundle. Browser hydration enhances it after the math chunk loads.
+    expect(html).toContain('Inline');
+    expect(html).toContain('C=(m,v,q)');
+    expect(html).not.toContain('katex-error');
   });
 
   it('keeps extracted equation numbers attached to display math', () => {
@@ -439,7 +441,7 @@ $$ J=\mathbb{E}[g(q)]. $$
     expect(out).toContain(String.raw`\middle|`);
     expect(out).not.toContain(String.raw`\middle\\|`);
     const html = renderToStaticMarkup(createElement(MarkdownContent, { content: input }));
-    expect(html).toContain('class="katex"');
+    expect(detectMarkdownFeatures(input).math).toBe(true);
     expect(html).not.toContain('katex-error');
   });
 
@@ -473,5 +475,21 @@ describe('Mermaid detection', () => {
     expect(isMermaidSource('flowchart TB\nA --> B')).toBe(true);
     expect(isMermaidSource('sequenceDiagram\nAlice->>Bob: Hello')).toBe(true);
     expect(isMermaidSource('const graph = true;')).toBe(false);
+  });
+});
+
+describe('Markdown feature loading', () => {
+  it('detects math and fenced code only when those features are present', () => {
+    expect(detectMarkdownFeatures('Plain **markdown** only.')).toEqual({ math: false, code: false });
+    expect(detectMarkdownFeatures('Inline $x$ and a currency \\$5.')).toEqual({ math: true, code: false });
+    expect(detectMarkdownFeatures('```ts\nconst x = 1;\n```')).toEqual({ math: false, code: true });
+    expect(detectMarkdownFeatures('~~~python\nprint(1)\n~~~')).toEqual({ math: false, code: true });
+  });
+
+  it('renders plain Markdown without requiring enhancement chunks', () => {
+    const html = renderToStaticMarkup(createElement(MarkdownContent, { content: '# Plain' }));
+    expect(html).toContain('<h1>Plain</h1>');
+    expect(html).not.toContain('class="katex"');
+    expect(html).not.toContain('class="hljs');
   });
 });

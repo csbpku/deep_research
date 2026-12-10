@@ -287,6 +287,17 @@ PostgreSQL 使用 128 MB shared_buffers、384 MB effective_cache_size、4 MB wor
 
 AnythingLLM 功能与数据卷保留。需要它的安装将 `COMPOSE_PROFILES=anythingllm` 写入私有 `.env`（或在每次 Compose 调用传 `--profile anythingllm`），保留原有 `ANYTHINGLLM_*` 配置。启用将额外允许 900 MiB，不能把该组合当成 1,600 MiB 默认拓扑。升级已有安装不会自动删除原有 AnythingLLM 容器或卷。
 
+## Optional pgvector personal search
+
+The default PostgreSQL image and Prisma migration path remain unchanged. An
+operator that explicitly chooses pgvector can switch to
+`pgvector/pgvector:pg16-alpine`, apply
+`infra/pgvector/local-semantic-schema.sql`, and set
+`PGVECTOR_PERSONAL_SEARCH_ENABLED=1`. The optional SQL keeps ownership,
+`type = 'knowledge'`, and `status = 'draft'` predicates inside PostgreSQL and
+stores external embeddings as `halfvec(1536)`. See
+[`pgvector/README.md`](./pgvector/README.md) for the rollout boundary.
+
 HTTP/TLS 边缘都启用 gzip、HTTP/1.1 upstream keepalive、50 req/s（burst 100）的 IP 限流与每 IP 100 个并发连接上限。代理覆盖客户端提供的转发 IP；`/api/reading/*` 始终经过 Web BFF，`/ai/*` 仍返回 404。只有 `/_next/static/` 缓存到磁盘（最多 128 MiB，元数据 4 MiB）；该 location 清空上游 Cookie/Authorization，已登录浏览器同样可命中缓存；仅非 GET/HEAD 旁路，Set-Cookie 响应隐藏且不入缓存，HTML/API 不缓存。`X-Cache-Status` 提供 MISS/HIT/BYPASS 验证。Next 关闭应用层压缩，直接访问内网 Web 端口不会 gzip。
 
 `nginx-stream.conf` 同时供 HTTP/TLS 的 Reader 图像与现有四类 SSE 路由使用：不缓冲、不缓存、不压缩，read timeout 1200s。TLS session cache 为 10 MiB。普通页面 X-Frame-Options 统一 SAMEORIGIN，Reader panel 保留已有 CSP 例外。

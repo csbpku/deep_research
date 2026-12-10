@@ -33,9 +33,29 @@ const config: NextConfig = {
           { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
         ],
       },
+      {
+        source: '/radar',
+        headers: [
+          { key: 'Cache-Control', value: 'private, no-store' },
+          { key: 'Vary', value: 'Cookie' },
+        ],
+      },
+      {
+        source: '/researches/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'private, no-store' },
+          { key: 'Vary', value: 'Cookie' },
+        ],
+      },
     ];
   },
   experimental: {
+    optimizePackageImports: [
+      '@mui/material',
+      'lucide-react',
+      '@deep-research/design-system',
+      '@deep-research/shared',
+    ],
     // Server Actions 默认开启
     serverActions: {
       bodySizeLimit: '5mb', // P0 文件导入限制

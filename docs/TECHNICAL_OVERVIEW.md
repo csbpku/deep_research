@@ -104,6 +104,11 @@ Slides 提供“精确技术 / 编辑式研究 / 明亮教学”三种风格，�
 
 PostgreSQL `Research` 是研究库权威数据源；AnythingLLM 只提供可选的个人知识语义候选，不另建个人聊天入口，也不复用旧共享雷达/讨论 workspace。
 
+可选的原生 pgvector 路径放在 `infra/pgvector/`，默认关闭；只有运维显式切换
+`pgvector/pgvector:pg16-alpine` 并应用专用 SQL 后才生效。检索函数在 SQL 内强制
+`authorId`、`knowledge` 与 `draft` 三重边界，外部 embedding 以 `halfvec(1536)`
+保存，主服务不引入本地 PyTorch 或额外 sidecar。
+
 - Reader 在平台模式下保存为本人私人草稿；原文摘录与锚点保留为来源，不进入向量文本。索引只含本人笔记和确认过的 AI 结论。AI 调研稿自动入研究库、不复制整份报告；用户选中一条回答或报告判断并确认后，才另存为私人知识草稿。
 - 知识索引文本与持久 outbox 操作在同一数据库事务提交。outbox 不设 Research 外键，以便硬删除后保留清理墓碑；worker 从数据库读取当前有效草稿和来源引用，再执行 upsert/delete，失败时退避重试。编辑会生成新一代任务；发布、归档和硬删除会排队移除向量文档。
 - 每位用户使用独立的 `dr-private-<user UUID>` workspace。AnythingLLM 检索 API 只返回记录 UUID；Web BFF 按当前用户、`knowledge` 类型和 `draft` 状态回查数据库最新版本，不信任向量返回的文本。候选在“已有资料”中默认不勾选，用户确认后才写入调研 `sourceRefs`；AnythingLLM 关闭、超时或索引滞后时保留关键词结果。AI engine 还会重新校验调研来源权限。

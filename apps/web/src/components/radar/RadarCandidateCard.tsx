@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
 import Typography from '@mui/material/Typography';
@@ -18,12 +19,19 @@ import type { RadarFeedbackCounts } from './RadarFeedbackBar';
 import type { RadarFeedbackType } from '@deep-research/shared/states';
 import type { DistilledScore } from '@deep-research/shared/schemas';
 import { ArrowUpRight, BookOpenCheck, MessageSquare, Sparkles } from 'lucide-react';
-import { CommentSection } from '@/components/CommentSection';
 import { StatusBadge } from '@/components/domain/StatusBadge';
 import { readingTierColor } from '@/components/domain/ScoreBar';
 import { AppButton as Button } from '@/components/material/AppButton';
 import { AppTagLink } from '@/components/material/AppTagLink';
 import { RadarSourceChip } from './RadarSourceChip';
+
+const CommentSection = dynamic(
+  () => import('@/components/CommentSection').then((module) => module.CommentSection),
+  {
+    ssr: false,
+    loading: () => <div aria-busy="true">正在加载讨论…</div>,
+  },
+);
 
 interface RadarCandidate {
   id: string;
