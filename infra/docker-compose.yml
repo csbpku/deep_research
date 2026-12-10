@@ -149,7 +149,7 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@${DATABASE_HOST:-postgres}:5432/deep_research
       JOB_RUNNER_BACKEND: db
-      AI_ENGINE_ADAPTER: ${AI_ENGINE_ADAPTER:-gpt_researcher}
+      AI_ENGINE_ADAPTER: ${AI_ENGINE_ADAPTER:-direct}
       LLM_RUNTIME_ENV: production
       RADAR_ARTICLE_MAX_CALLS: ${RADAR_ARTICLE_MAX_CALLS:-8}
       RADAR_ARTICLE_MAX_TOKENS: ${RADAR_ARTICLE_MAX_TOKENS:-48000}
@@ -160,7 +160,7 @@ services:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?set in .env}
       AI_ENGINE_OPENAPI_ENABLED: ${AI_ENGINE_OPENAPI_ENABLED:-0}
       # Canonical purpose-based routing. Legacy slots below remain for
-      # compatibility with older gpt-researcher integrations.
+      # compatibility with older telemetry and routing configurations.
       RESEARCH_LLM: ${RESEARCH_LLM:-}
       UTILITY_LLM: ${UTILITY_LLM:-}
       TRANSLATION_LLM: ${TRANSLATION_LLM:-}
@@ -317,8 +317,7 @@ services:
     deploy:
       resources:
         limits:
-          # Transitional cap: tighten to 512M after P2-1 removes heavy dependencies.
-          memory: 640M
+          memory: 512M
 
   # AnythingLLM is intentionally internal-only. Configure its model and
   # workspace through the web UI over an SSH tunnel; the AI engine reaches it

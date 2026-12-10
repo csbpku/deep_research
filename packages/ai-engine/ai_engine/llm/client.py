@@ -304,8 +304,7 @@ def is_quota_exhausted_error(exc: BaseException) -> bool:
 
     Unlike ``is_quota_error``, a plain HTTP 429 or ``rate limit`` text does not
     match: those recover on their own and must not stop a sync run. The cause
-    chain is walked because gpt-researcher and the radar scorer wrap provider
-    errors.
+    chain is walked because research and radar callers may wrap provider errors.
     """
     current: BaseException | None = exc
     seen: set[int] = set()

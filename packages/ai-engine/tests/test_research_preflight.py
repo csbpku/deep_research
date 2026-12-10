@@ -12,7 +12,7 @@ from ai_engine.server.app import app
 
 
 class ConfiguredAdapter(FakeAdapter):
-    name = "gpt_researcher"
+    name = "direct"
 
 
 @pytest.fixture(autouse=True)

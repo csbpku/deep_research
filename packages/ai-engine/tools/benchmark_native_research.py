@@ -1,14 +1,12 @@
-"""P2-1 private recording harness. Never synthesize golden model responses.
+"""Opt-in private recording harness for the native research adapter.
 
-Run from ai-engine with `uv run python tools/benchmark_native_research.py --help`.
-Recordings contain public source/model text: put --output under ignored docs/weekly.
-Provider credentials are read from the authorized file and never serialized.
-Each run uses an isolated local PostgreSQL ledger and an explicit daily ceiling.
+Executing ``record`` may make paid provider calls. Keep recordings and the
+credential file outside version control. The public CI gate is the deterministic
+offline suite in ``tests/test_direct_research_golden.py``.
 """
 from __future__ import annotations
 
 import argparse
-import base64
 import asyncio
 import hashlib
 import json
@@ -52,7 +50,6 @@ def digest(value: object) -> str:
 
 
 async def record(args: argparse.Namespace) -> None:
-    from tools.benchmark_legacy_meter import shared_client_call, install_meter
     from ai_engine.llm import client, token_budget
     from ai_engine.llm.db_runtime import LlmDbRuntime, bind_llm_runtime
     from ai_engine.llm.usage_audit import UsageAuditWriter
@@ -81,11 +78,7 @@ async def record(args: argparse.Namespace) -> None:
     async def generate(**kwargs: Any) -> Any:
         kwargs["request_id"] = identifier
         started = time.perf_counter()
-        token = shared_client_call.set(True)
-        try:
-            result = await original_generate(**kwargs)
-        finally:
-            shared_client_call.reset(token)
+        result = await original_generate(**kwargs)
         attempts.append({'kind': 'generate', 'prompt_hash': digest({
             key: value for key, value in kwargs.items() if key not in {'request_id', 'budget_user_id'}
         }), 'elapsed_ms': (time.perf_counter() - started) * 1000, 'result': asdict(result)})
@@ -101,11 +94,7 @@ async def record(args: argparse.Namespace) -> None:
             deltas.append({'elapsed_ms': (time.perf_counter() - started) * 1000, 'text': value})
             await emit(value)
         kwargs['on_delta'] = delta
-        token = shared_client_call.set(True)
-        try:
-            result = await original_stream(**kwargs)
-        finally:
-            shared_client_call.reset(token)
+        result = await original_stream(**kwargs)
         attempts.append({'kind': 'stream', 'prompt_hash': digest({
             key: value for key, value in kwargs.items() if key not in {'on_delta', 'request_id', 'budget_user_id'}
         }), 'elapsed_ms': (time.perf_counter() - started) * 1000,
@@ -113,7 +102,6 @@ async def record(args: argparse.Namespace) -> None:
         return result
 
     client.generate_text, client.stream_text = generate, stream
-    restore_legacy = install_meter(identifier, attempts.append)
     pool = AsyncConnectionPool(dsn, min_size=1, max_size=4, kwargs={'row_factory': dict_row}, open=False)
     await pool.open()
     await pool.wait()
@@ -140,21 +128,23 @@ async def record(args: argparse.Namespace) -> None:
                     common['brief_kind'] = radar_brief_kind(spec.get('source_type', 'rss'), spec['url'])
                     fused_result = await score_and_brief_with_llm(spec['title'], spec['content'], **common)
                 else:
-                    from ai_engine.adapters.base import build_adapter
-                    from ai_engine.ingestion.pipeline import _generate_brief
                     from ai_engine.radar.brief_kind import radar_brief_kind
                     from ai_engine.radar.shared_evidence import prepare_shared_evidence
+                    from ai_engine.adapters.brief import generate_summary_brief
                     shared = await prepare_shared_evidence(spec['title'], spec['content'], is_excerpt=False)
-                    brief_result = await _generate_brief(
-                        build_adapter('gpt_researcher'), {'title': spec['title'], 'snippet': shared.text,
-                        'context_is_source_snapshot': True, 'context_is_evidence': shared.source_chunks > 1,
-                        'context_is_source_excerpt': shared.is_excerpt,
-                        'brief_kind': radar_brief_kind(spec.get('source_type', 'rss'), spec['url'])},
-                        spec['url'], timeout_seconds=180,
+                    brief_result = await generate_summary_brief(
+                        title=spec['title'],
+                        context=shared.text,
+                        brief_kind=radar_brief_kind(
+                            spec.get('source_type', 'rss'),
+                            spec['url'],
+                        ),
+                        context_is_source_excerpt=shared.is_excerpt,
+                        context_is_evidence=True,
+                        timeout_seconds=180,
+                        reuse_context=True,
                     )
-                    if brief_result.status != 'succeeded':
-                        raise RuntimeError('Legacy brief did not succeed')
-                    output['brief'] = brief_result.output_text
+                    output['brief'] = brief_result.text
                     score_result = await score_with_llm(
                         spec['title'], spec['content'], raise_on_error=True,
                         source_evidence=shared.text if shared.source_chunks > 1 else None,
@@ -198,7 +188,7 @@ async def record(args: argparse.Namespace) -> None:
                            VALUES(%s,%s,%s,'running',now())''',
                         (identifier, PHASE_USER, spec['topic'][:200]),
                     )
-                adapter = build_adapter('direct' if args.variant == 'native' else 'gpt_researcher')
+                adapter = build_adapter('direct')
                 if args.variant == 'native':
                     from ai_engine.adapters import direct
                     output['input'] = spec
@@ -217,15 +207,21 @@ async def record(args: argparse.Namespace) -> None:
                     original_fetch, original_search = getattr(direct, 'safe_fetch'), direct._search
 
                     async def fetch(url: str) -> Any:
-                        try:
-                            doc = await original_fetch(url)
-                            value = asdict(doc)
-                            value['content'] = base64.b64encode(doc.content).decode()
-                            captures[url] = {'document': value}
-                            return doc
-                        except Exception as exc:
-                            captures[url] = {'error_type': type(exc).__name__}
-                            raise
+                        doc = await original_fetch(url)
+                        value = asdict(doc)
+                        artifact = args.output.parent / 'transport' / (
+                            hashlib.sha256(url.encode()).hexdigest() + '.bin'
+                        )
+                        artifact.parent.mkdir(parents=True, exist_ok=True)
+                        artifact.write_bytes(doc.content)
+                        captures[url] = {
+                            'document': {
+                                **value,
+                                'contentSha256': hashlib.sha256(doc.content).hexdigest(),
+                                'contentPath': str(artifact.relative_to(args.output.parent)),
+                            },
+                        }
+                        return doc
 
                     async def search(query: str, domains: tuple[str, ...]) -> Any:
                         rows = await original_search(query, domains)
@@ -239,6 +235,25 @@ async def record(args: argparse.Namespace) -> None:
                         setattr(direct, 'safe_fetch', original_fetch)
                         direct._search = original_search
                     restore_io = restore_native_io
+                elif args.variant == 'baseline':
+                    if args.baseline_root is None:
+                        raise ValueError(
+                            'Research baseline requires --baseline-root exact archived source'
+                        )
+                    import importlib.util
+                    baseline_path = (
+                        args.baseline_root
+                        / 'packages/ai-engine/ai_engine/adapters/gpt_researcher.py'
+                    )
+                    module_spec = importlib.util.spec_from_file_location(
+                        'p21_baseline_gpt_researcher',
+                        baseline_path,
+                    )
+                    assert module_spec is not None and module_spec.loader is not None
+                    module = importlib.util.module_from_spec(module_spec)
+                    sys.modules[module_spec.name] = module
+                    module_spec.loader.exec_module(module)
+                    adapter = module.GptResearcherAdapter()
 
                 request = ResearchRequest(**{**spec, 'job_id': identifier, 'request_id': identifier,
                                              'source_refs': tuple(spec.get('source_refs', []))})
@@ -286,7 +301,6 @@ async def record(args: argparse.Namespace) -> None:
         await close_http_pool(http_pool)
         await pool.close()
         client.generate_text, client.stream_text = original_generate, original_stream
-        restore_legacy()
         restore_io()
         setattr(client, 'release_llm_tokens', original_client_release)
         token_budget.release_llm_tokens = original_task_release

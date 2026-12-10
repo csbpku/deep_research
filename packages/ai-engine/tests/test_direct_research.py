@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from ai_engine.adapters import direct
+from ai_engine.adapters import brief as brief_module
 from ai_engine.adapters.base import ResearchEngineAdapter, ResearchRequest, build_adapter
 from ai_engine.llm.client import TextGenerationResult
 from ai_engine.fetcher.safe_fetch import FetchedDocument
@@ -109,6 +110,35 @@ async def test_cancel_interrupts_live_request(monkeypatch: pytest.MonkeyPatch) -
     assert (await adapter.get_status(req.job_id)).status == 'cancelled'
 
 
+async def test_terminal_direct_jobs_are_pruned() -> None:
+    adapter = direct.DirectResearchAdapter()
+    adapter._jobs["live"] = direct._Job(request(), status="running")
+    for index in range(40):
+        adapter._jobs[f"done-{index}"] = direct._Job(
+            request(),
+            status="succeeded",
+            finished_at=float(index),
+        )
+
+    original_env = dict(os.environ)
+    os.environ["ADAPTER_JOB_MAX_RETAINED"] = "5"
+    os.environ["ADAPTER_JOB_TTL_SECONDS"] = "3600"
+    try:
+        async def complete(job: direct._Job) -> None:
+            job.status = "succeeded"
+
+        original_run = adapter._run
+        adapter._run = complete  # type: ignore[method-assign]
+        await adapter.submit(request(job_id="prune-trigger"))
+    finally:
+        adapter._run = original_run  # type: ignore[method-assign]
+        os.environ.clear()
+        os.environ.update(original_env)
+
+    assert "live" in adapter._jobs
+    assert len(adapter._jobs) <= 7
+
+
 async def test_search_dedup_and_single_capture_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     captured_urls: list[str] = []
 
@@ -195,7 +225,7 @@ async def test_brief_captures_url_and_rejects_missing_required_source(monkeypatc
         await kwargs['on_delta']('Faithful source summary.')
         return result('Faithful source summary.')
     monkeypatch.setattr(direct, 'safe_fetch', fetch)
-    monkeypatch.setattr(direct, 'stream_text', stream)
+    monkeypatch.setattr(brief_module, 'stream_text', stream)
     req = request(report_type='summary_brief', context=None, source_refs=(
         {'type': 'url', 'value': 'https://example.org/source', 'required': True},
     ))
@@ -224,8 +254,8 @@ async def test_long_brief_reads_every_chunk_including_tail(monkeypatch: pytest.M
         assert 'TAIL_FACT' in kwargs['user_prompt']
         await kwargs['on_delta']('Whole article summary including tail.')
         return result('Whole article summary including tail.')
-    monkeypatch.setattr(direct, 'generate_text', generate)
-    monkeypatch.setattr(direct, 'stream_text', stream)
+    monkeypatch.setattr(brief_module, 'generate_text', generate)
+    monkeypatch.setattr(brief_module, 'stream_text', stream)
     status = await finished(direct.DirectResearchAdapter(), request(
         report_type='summary_brief', source_refs=(), context=('paragraph evidence. '*400)+'TAIL_FACT',
     ))

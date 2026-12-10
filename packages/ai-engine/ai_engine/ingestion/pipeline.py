@@ -98,6 +98,7 @@ async def _generate_brief(
         context_max_chars=context_max_chars,
         context_is_source_excerpt=item.get("context_is_source_excerpt") is True,
         context_is_evidence=item.get("context_is_evidence") is True,
+        reuse_context=item.get("reuse_source_evidence") is True,
         brief_kind=_brief_kind_from_item(item),
     )
     await adapter.submit(request)

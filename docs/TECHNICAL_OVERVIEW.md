@@ -30,7 +30,7 @@ Deep Research 是面向个人和小团队的技术调研平台，负责：
 | `apps/extension` | 独立 Chrome 侧栏、正文/图片处理、会话与收藏 | 加载解压目录 | Chrome 116+ |
 | AnythingLLM | AI 调研助手的可选集成、个人知识语义索引及遗留雷达会话 API | 可选独立服务 | Compose 内网服务；宿主只绑定 loopback |
 
-默认生产 Compose 运行 PostgreSQL、Web、AI engine 和 nginx，四服务内存上限合计 1,600 MiB（512/384/640/64 MiB）。AI engine 现役重依赖仍保留，过渡期使用 640 MiB，待 P2-1 剥离 `gpt-researcher` / `litellm` 后收紧至 512 MiB。AnythingLLM 通过 `anythingllm` profile 显式启用，功能与数据卷保留，UI/API 只绑定 VPS loopback；Chromium `render-review` 使用 `browser-review` profile。可选服务不属于默认生产资源预算；启用配置与边缘/备份契约见 [infra/README.md](../infra/README.md)。
+默认生产 Compose 运行 PostgreSQL、Web、AI engine 和 nginx，四服务内存上限合计 1,472 MiB（512/384/512/64 MiB）。原生 DirectResearchAdapter 不再依赖 `gpt-researcher`、`litellm`、`langchain-*`、`unstructured`、`spacy` 或 `numba`。AnythingLLM 通过 `anythingllm` profile 显式启用，功能与数据卷保留，UI/API 只绑定 VPS loopback；Chromium `render-review` 使用 `browser-review` profile。可选服务不属于默认生产资源预算；启用配置与边缘/备份契约见 [infra/README.md](../infra/README.md)。
 个人知识索引使用独立于旧共享讨论 workspace 的 per-user workspace，`ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED` 默认关闭。
 
 ## 3. 核心数据流
@@ -161,9 +161,9 @@ Web 的主题模式由 next-themes 和 `dr-theme` 统一管理；旧 CSS 变量�
 
 ### 原生研究候选与审核写入
 
-`AI_ENGINE_ADAPTER=direct` 可显式选择原生异步研究候选；默认仍为 `gpt_researcher`，`fake` 保持测试契约。候选使用结构化规划、并发检索、单次 URL 抓取与官方域补全，再流式写稿；截断后保留已生成正文并续写。官方域、证据编号和产物格式规则由两个适配器共享。独立事实审核与发布门槛继续由现有 worker 和 Web API 执行。
+`AI_ENGINE_ADAPTER=direct` 是默认原生异步研究引擎，`fake` 保持测试契约。Direct 使用结构化规划、并发检索、单次 URL 抓取与官方域补全，再流式写稿；截断后保留已生成正文并续写。官方域、证据编号和产物格式规则位于共享模块。独立事实审核与发布门槛继续由现有 worker 和 Web API 执行。
 
-`RADAR_FUSED_SCORE_BRIEF=1` 为显式试验开关：单块完整来源直接进入同一次结构化评分和类型化导读调用；完整 5.1 scoring prompt 保持不变，只在末尾追加同一 JSON 的 `brief` 契约。长文继续走共享证据与旧评分链路，片段/元数据的噪声保护边界不变。默认关闭；研究引用/官方覆盖与100篇雷达语义黄金门禁通过前，不切换默认适配器，不移除旧引擎依赖，也不把生产 AI 内存上限收紧到512 MiB。
+`RADAR_FUSED_SCORE_BRIEF=1` 为显式试验开关：单块完整来源直接进入同一次结构化评分和类型化导读调用；完整 5.1 scoring prompt 保持不变，只在末尾追加同一 JSON 的 `brief` 契约。生产默认继续使用零漂移 Score-First 顺序：先完成 Distilled 5.1 评分，仅为非噪声候选生成导读。融合路径因语义门禁未通过仍默认关闭。
 
 事实审核的声明清单只记录一次，裁决按批次写入 `research_review_checkpoints`，并带 `claimToken` 和批次键；过期租约不能追加当前审核记录。Web 只为正在审核的 run 重建进度，最终不可变审核结果仍落在原有账本。批次使用滑动并发，保留失败隔离、原文逐字绑定和完整覆盖检查。同一输入的专题综述最多自动尝试3次，使用独立退避时间；新成员变化或管理员显式重试才重置次数，成功快照在替换提交前保留。
 
@@ -175,13 +175,13 @@ Web 的主题模式由 next-themes 和 `dr-theme` 统一管理；旧 CSS 变量�
 
 | 用途 | 环境变量 | 默认职责 |
 |---|---|---|
-| 重量级研究 | `RESEARCH_LLM` | gpt-researcher 主流程 |
+| 重量级研究 | `RESEARCH_LLM` | DirectResearchAdapter 主流程 |
 | 工具型调用 | `UTILITY_LLM` | 评分、摘要、审核、聊天、热点聚类 |
 | 统一备用 | `FALLBACK_LLM` | 主路由失败后的 fallback |
 | Reader 文本翻译 | `TRANSLATION_LLM` | 可选快速模型；为空兼容 RESEARCH_ASSISTANT_LLM / UTILITY_LLM |
 | Reader 图像翻译 | `READING_VISION_LLM` | 默认跟随 `UTILITY_LLM`；可单独指定可接收图片的模型 |
 
-格式统一为 `<provider>:<model>`。当前默认模型路由为 MiniMax M3.1 Flash（`minimax:MiniMax-M3.1-Flash`）主模型、DeepSeek fallback；凭据只通过运行时环境注入。旧的 `SMART_LLM`、`FAST_LLM`、`STRATEGIC_LLM`、`BRIEF_LLM` 只作为兼容镜像，不是业务真相源。M3.1 不支持关闭思考：共享客户端的工具型调用使用 `low`，重量级研究默认使用 `high`；gpt-researcher 的 OpenAI 兼容调用也显式设置研究思考档位，避免供应商默认 `max`。
+格式统一为 `<provider>:<model>`。当前默认模型路由为 MiniMax M3.1 Flash（`minimax:MiniMax-M3.1-Flash`）主模型、DeepSeek fallback；凭据只通过运行时环境注入。旧的 `SMART_LLM`、`FAST_LLM`、`STRATEGIC_LLM`、`BRIEF_LLM` 只作为兼容镜像，不是业务真相源。M3.1 不支持关闭思考：共享客户端的工具型调用使用 `low`，重量级研究默认使用 `high`。
 
 有效 fallback 与主路由相同时会被归一化为 `None`；清空变量仍可能使用代码默认值。AnythingLLM 的对话供应商独立配置，切换模型时需分别核对 AI Engine 有效路由与 AnythingLLM 设置。生产 registry Compose 可从 VPS 私有文件 `infra/anythingllm/.env` 加载设置快照，避免容器重建丢失供应商选择；通过 AnythingLLM API/UI 修改供应商后需同步更新该文件，不得提交凭据。嵌入模型与生成模型分别管理。
 

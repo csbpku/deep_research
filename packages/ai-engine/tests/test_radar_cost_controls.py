@@ -219,11 +219,9 @@ async def test_shared_evidence_bounds_verbose_cjk_packets_without_dropping_risks
     assert shared.is_excerpt
 
 
-@pytest.mark.parametrize("kind", ["brief", "score"])
 async def test_failed_reducer_cancels_and_awaits_paid_siblings(
-    kind: str, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ai_engine.adapters import gpt_researcher as gpt
     from ai_engine.radar import distilled_scorer as scoring
 
     entered = 0
@@ -246,18 +244,11 @@ async def test_failed_reducer_cancels_and_awaits_paid_siblings(
         raise AssertionError("unreachable")
 
     packets = [{"summary": "证据" * 50, "coverage": "事实" * 50} for _ in range(4)]
-    if kind == "brief":
-        monkeypatch.setattr(gpt, "BRIEF_REDUCE_INPUT_TOKEN_BUDGET", 1)
-        monkeypatch.setattr(gpt, "BRIEF_REDUCE_BATCH_TOKEN_BUDGET", 1100)
-        operation = gpt.GptResearcherAdapter()._reduce_brief_notes(
-            reduce_call, packets, original_content="source"
-        )
-    else:
-        monkeypatch.setattr(scoring, "SCORING_EVIDENCE_TOKEN_BUDGET", 1)
-        monkeypatch.setattr(scoring, "SCORING_REDUCE_BATCH_TOKEN_BUDGET", 1100)
-        operation = scoring._reduce_scoring_evidence(
-            reduce_call, llm_spec="openai:test", packets=packets, original_content="source"
-        )
+    monkeypatch.setattr(scoring, "SCORING_EVIDENCE_TOKEN_BUDGET", 1)
+    monkeypatch.setattr(scoring, "SCORING_REDUCE_BATCH_TOKEN_BUDGET", 1100)
+    operation = scoring._reduce_scoring_evidence(
+        reduce_call, llm_spec="openai:test", packets=packets, original_content="source"
+    )
     with pytest.raises(ValueError, match="bad structured packet"):
         await asyncio.wait_for(operation, 2)
     assert entered >= 2 and cancelled.is_set()

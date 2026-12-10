@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ai_engine.adapters.gpt_researcher import _report_output_contract
+from ai_engine.adapters.research_contracts import _report_output_contract
 
 
 def test_learning_contract_is_a_path_not_a_procurement_memo() -> None:

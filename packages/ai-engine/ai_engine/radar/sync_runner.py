@@ -1761,6 +1761,49 @@ async def _generate_brief_with_retry(
     return last
 
 
+async def _generate_brief_direct(
+    item: dict[str, Any],
+    *,
+    timeout_seconds: float,
+) -> AdapterStatus:
+    """Generate one radar brief through the shared LLM client.
+
+    Browser/manual sources already contain a source snapshot, so this path does
+    not submit another adapter job or poll for status. The prompt and typed
+    brief contract are shared with DirectResearchAdapter.summary_brief.
+    """
+    from ai_engine.adapters.brief import generate_summary_brief
+
+    brief = await generate_summary_brief(
+        title=str(item.get("title") or "Untitled"),
+        context=str(item.get("snippet") or ""),
+        brief_kind=(
+            str(item["brief_kind"])
+            if isinstance(item.get("brief_kind"), str)
+            else None
+        ),
+        context_is_source_excerpt=item.get("context_is_source_excerpt") is True,
+        context_is_evidence=item.get("context_is_evidence") is True,
+        reuse_context=item.get("reuse_context") is True,
+        timeout_seconds=timeout_seconds,
+        request_id=str(item.get("request_id") or "") or None,
+    )
+    return AdapterStatus(
+        job_id=str(item.get("canonical_url") or "radar-brief"),
+        status=cast(Any, AI_JOB_STATUS["SUCCEEDED"]),
+        current_step="write",
+        attempts=1,
+        sources=(),
+        output_text=brief.text,
+        cost=CostMetrics(
+            brief.input_tokens,
+            brief.output_tokens,
+            0,
+            0,
+        ),
+    )
+
+
 def _is_retryable_brief_failure(
     *,
     brief: Any | None = None,
@@ -2391,31 +2434,27 @@ async def _run_source(
                         and count_text_tokens(fusion_content) <= 6000
                     )
                     shared = None
-                    if browser_reading_mode_enabled() and not low_quality and not short_entry:
-                        shared = await prepare_shared_evidence(
-                            normalized.title, brief_context, is_excerpt=metadata_only_fallback,
-                        )
-                        if shared.is_excerpt:
-                            metadata_only_fallback = True
-                        logger.info(
-                            "ai-engine.radar.shared_evidence",
-                            extra={"request_id": run_id, "url": persisted_candidate_url,
-                                   "source_chunks": shared.source_chunks,
-                                   "selected_chunks": shared.selected_chunks,
-                                   "is_excerpt": shared.is_excerpt},
-                        )
                     brief_generated = False
                     fused_score = None
                     item = {
                         "title": normalized.title,
                         "snippet": shared.text if shared is not None else brief_context,
                         "context_is_source_snapshot": entry_snapshot or shared is not None,
-                        "context_is_evidence": shared is not None and shared.source_chunks > 1,
+                        "context_is_evidence": shared is not None,
                         "context_is_source_excerpt": metadata_only_fallback,
                         "brief_kind": brief_kind,
+                        "canonical_url": persisted_candidate_url,
+                        "request_id": run_id,
                     }
                     # 低质量 fallback（snippet 路径）已直接用 snippet 作 interpretation，跳过 LLM
-                    if not low_quality and not short_entry:
+                    # Default production uses Score-First below. Injected
+                    # generators remain before scoring so legacy unit seams
+                    # and experiments can preserve their historical behavior.
+                    score_first = (
+                        generate_brief is _generate_brief
+                        and not fusion_candidate
+                    )
+                    if not low_quality and not short_entry and not score_first:
                         try:
                             if fusion_candidate:
                                 from ai_engine.scoring.scoring_profiles import profile_for_source_url
@@ -2583,6 +2622,30 @@ async def _run_source(
                         if fused_score is not None:
                             distilled_result = fused_score
                         elif github_repo_candidate or scoreability is not None:
+                            if (
+                                browser_reading_mode_enabled()
+                                and not low_quality
+                                and not short_entry
+                            ):
+                                prepared = await prepare_shared_evidence(
+                                    normalized.title,
+                                    cleaned,
+                                    is_excerpt=metadata_only_fallback,
+                                )
+                                if prepared.is_excerpt:
+                                    metadata_only_fallback = True
+                                if len(prepared.text) < len(cleaned):
+                                    shared = prepared
+                                logger.info(
+                                    "ai-engine.radar.shared_evidence",
+                                    extra={
+                                        "request_id": run_id,
+                                        "url": persisted_candidate_url,
+                                        "source_chunks": prepared.source_chunks,
+                                        "selected_chunks": prepared.selected_chunks,
+                                        "is_excerpt": prepared.is_excerpt,
+                                    },
+                                )
                             scorer_kwargs: dict[str, Any] = dict(
                                 profile=profile,
                                 source_type=scoring_source_type,
@@ -2598,7 +2661,7 @@ async def _run_source(
                                 distilled_scorer, "content_is_source_excerpt"
                             ):
                                 scorer_kwargs["content_is_source_excerpt"] = True
-                            if shared is not None and shared.source_chunks > 1 and _accepts_keyword(
+                            if shared is not None and _accepts_keyword(
                                 distilled_scorer, "source_evidence"
                             ):
                                 scorer_kwargs["source_evidence"] = shared.text
@@ -2607,6 +2670,14 @@ async def _run_source(
                                 cleaned,
                                 **scorer_kwargs,
                             )
+                            if shared is not None:
+                                item["snippet"] = shared.text
+                                item["context_is_evidence"] = True
+                                item["reuse_context"] = True
+                                item["context_is_source_excerpt"] = (
+                                    metadata_only_fallback
+                                )
+                                item["context_is_source_snapshot"] = True
                         else:
                             from ai_engine.radar.distilled_scorer import default_score
                             distilled_result = default_score(profile)
@@ -2677,12 +2748,73 @@ async def _run_source(
                         skipped_distilled_noise += 1
                         return
 
+                    products_brief = (
+                        score_first
+                        and fused_score is None
+                        and distilled_result is not None
+                        and not getattr(distilled_result, "is_default", False)
+                        and getattr(distilled_result, "tier", None) != "noise"
+                    )
+                    if products_brief and not low_quality and not short_entry:
+                        try:
+                            brief = await _generate_brief_direct(
+                                item,
+                                timeout_seconds=generation_timeout_seconds,
+                            )
+                            token_in += brief.cost.token_input_total
+                            token_out += brief.cost.token_output_total
+                            cost_usd += _cost_usd(brief.cost)
+                            interpretation = _strip_reasoning_markup(
+                                brief.output_text or ""
+                            )
+                            brief_generated = bool(interpretation)
+                            if len(interpretation) < MIN_JUDGEMENT_OUTPUT_CHARS:
+                                logger.warning(
+                                    "ai-engine.radar.brief_output_short",
+                                    extra={
+                                        "request_id": run_id,
+                                        "source_id": source.id,
+                                        "title": normalized.title[:200],
+                                        "output_length": len(interpretation),
+                                        "content_length": len(raw_content),
+                                    },
+                                )
+                                interpretation = ""
+                                brief_generated = False
+                        except Exception as brief_exc:
+                            if isinstance(brief_exc, WorkBudgetExceeded):
+                                raise
+                            if _is_quota_exhausted_brief(exc=brief_exc):
+                                quota_tripped_here = True
+                                quota_circuit.trip()
+                            if not (
+                                _can_use_snippet_fallback(source, raw_candidate)
+                                or _can_use_candidate_metadata_fallback(
+                                    source, raw_candidate
+                                )
+                                or len(raw_content.strip()) >= 200
+                            ):
+                                raise
+                            fallback_count += 1
+                            brief = None
+                            interpretation = ""
+                            logger.info(
+                                "ai-engine.radar.snippet_brief_fallback",
+                                extra={
+                                    "request_id": run_id,
+                                    "source_id": source.id,
+                                    "error_code": _safe_error_code(brief_exc),
+                                },
+                            )
+
                     # Unassessable/default results remain unresolved candidates;
                     # source failures and zero dimensions do not establish noise.
                     if (
                         distilled_result is not None
                         and brief is not None
                         and getattr(distilled_result, "tier", None) == "noise"
+                        and not getattr(distilled_result, "is_default", False)
+                        and not getattr(distilled_result, "quota_exhausted", False)
                     ):
                         logger.info(
                             "ai-engine.radar.noise_skipped",
@@ -2717,6 +2849,64 @@ async def _run_source(
                             ),
                             markdown=markdown,
                         )
+                        total_skipped += 1
+                        skipped_distilled_noise += 1
+                        return
+
+                    referenced_confirmed_noise = (
+                        distilled_result is not None
+                        and not getattr(distilled_result, "is_default", False)
+                        and confirmed_noise(distilled_result.to_dict())
+                        and await _noise_has_references(pool, persisted_candidate_url)
+                    )
+                    if (
+                        score_first
+                        and referenced_confirmed_noise
+                        and not interpretation
+                        and not low_quality
+                        and not short_entry
+                    ):
+                        try:
+                            brief = await _generate_brief_direct(
+                                item,
+                                timeout_seconds=generation_timeout_seconds,
+                            )
+                            token_in += brief.cost.token_input_total
+                            token_out += brief.cost.token_output_total
+                            cost_usd += _cost_usd(brief.cost)
+                            interpretation = _strip_reasoning_markup(
+                                brief.output_text or ""
+                            )
+                            brief_generated = bool(interpretation)
+                        except Exception as brief_exc:
+                            if isinstance(brief_exc, WorkBudgetExceeded):
+                                raise
+                            if _is_quota_exhausted_brief(exc=brief_exc):
+                                quota_tripped_here = True
+                                quota_circuit.trip()
+                            brief = None
+                            interpretation = ""
+                            fallback_count += 1
+                            logger.info(
+                                "ai-engine.radar.snippet_brief_fallback",
+                                extra={
+                                    "request_id": run_id,
+                                    "source_id": source.id,
+                                    "error_code": _safe_error_code(brief_exc),
+                                    "protected_reference_noise": True,
+                                },
+                            )
+                    if (
+                        distilled_result is not None
+                        and not getattr(distilled_result, "is_default", False)
+                        and getattr(distilled_result, "tier", None) == "noise"
+                        and not referenced_confirmed_noise
+                        and not getattr(distilled_result, "quota_exhausted", False)
+                    ):
+                        # Default Score-First path: no brief call was made.
+                        total_skipped += 1
+                        skipped_distilled_noise += 1
+                        return
 
                     inserted = await _insert_candidate(
                         pool,

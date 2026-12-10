@@ -16,7 +16,7 @@
 注意：
   - 这是验收"流水线 + 状态机 + 成本记录"是否合规的回归门
   - 不替代 test_research_engine_adapter.py 的逐模式单元测试
-  - 实际生产运行会通过 gpt_researcher adapter 跑出真实结果；本测试
+  - 实际生产运行会通过 direct adapter 跑出真实结果；本测试
     保证契约/状态机/成本记录不被破坏
 """
 from __future__ import annotations

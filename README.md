@@ -60,7 +60,7 @@ flowchart LR
 
 - **`apps/web/`** —— Next.js 页面与 BFF：登录、技术雷达、专题、研究与知识库、搜索、文件导入、Reader 平台 API 和管理控制台。
 - **`apps/extension/`** —— Chrome Reader 扩展：网页阅读侧栏、本地模型配置、问答与翻译，以及可选的平台连接。
-- **`packages/ai-engine/`** —— FastAPI 后台：雷达同步与审核、专题聚合、AI 调研和事实审核、文件导入与分享任务；检索由所选的 gpt-researcher retriever 配置提供。
+- **`packages/ai-engine/`** —— FastAPI 后台：雷达同步与审核、专题聚合、AI 调研和事实审核、文件导入与分享任务；原生 DirectResearchAdapter 通过 Tavily 或 DDGS 检索。
 - **`packages/shared/`** —— TypeScript 与 Python 共用的 schema、错误码和状态契约。
 - **`packages/design-system/`** —— Web 与 Reader 共用的设计 token、主题和生成的样式基础。
 - **`infra/`** —— `docker-compose.yml` + nginx + 多阶段 Dockerfile + `pg-backup.sh` / `pg-restore.sh` / `import-tmp-cleanup.sh`。
@@ -116,7 +116,7 @@ launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.deep-research.w
 |---|---|
 | Web / BFF | Next.js 15（App Router）、React 19、TypeScript、MUI、NextAuth、Prisma、Vitest、Playwright |
 | Reader 扩展 | Chrome Manifest V3、WXT、React、TypeScript、MUI；可配置兼容模型服务或连接平台 |
-| AI / 后台 | Python 3.11、FastAPI、Pydantic、psycopg、`gpt-researcher` 主适配（`fake` 用于测试/快速体验）、uv |
+| AI / 后台 | Python 3.11、FastAPI、Pydantic、psycopg、原生 DirectResearchAdapter（`fake` 用于测试/快速体验）、uv |
 | 共享 UI | `packages/design-system/`：Web 与 Reader 共用的 token、主题和样式基础 |
 | 数据库 | PostgreSQL 16 + `pg_trgm` 模糊检索，`tsvector` 全文索引；migration 由 Prisma 管理 |
 | 部署 | Docker Compose + nginx 1.27，本地或单 VPS |
@@ -175,7 +175,7 @@ curl -fsS http://localhost:4000/healthz
 
 未配置 Google OAuth 时，仍可免登录浏览首页、雷达、调研库和主题等界面；提交 AI 调研、评论、关注/收藏、我的内容和管理后台等操作需要登录。`--quick` 使用 fake adapter，AI 调研返回 mock 数据，不产生 API 费用。
 
-选择真实 LLM 时，setup 默认提供 MiniMax 主模型 + DeepSeek fallback 的直连模式；两者使用独立的 API key 和 Base URL。也可以选择本地兼容 proxy：Anthropic-compatible（例如 cc-switch，默认本机端口 `15721`）或 OpenAI-compatible（例如 ais-switch / vibeproxy）。运行时只认三层 canonical 路由：`RESEARCH_LLM`、`UTILITY_LLM`、`FALLBACK_LLM`；旧的 `SMART_LLM` / `FAST_LLM` / `STRATEGIC_LLM` / `BRIEF_LLM` 仅作为 gpt-researcher 兼容镜像。直连模式使用 `MINIMAX_*` / `DEEPSEEK_*` profile，旧的 `ANTHROPIC_*` / `OPENAI_*` 变量继续用于 proxy 和兼容配置。
+选择真实 LLM 时，setup 默认提供 MiniMax 主模型 + DeepSeek fallback 的直连模式；两者使用独立的 API key 和 Base URL。也可以选择本地兼容 proxy：Anthropic-compatible（例如 cc-switch，默认本机端口 `15721`）或 OpenAI-compatible（例如 ais-switch / vibeproxy）。运行时只认三层 canonical 路由：`RESEARCH_LLM`、`UTILITY_LLM`、`FALLBACK_LLM`；旧的 `SMART_LLM` / `FAST_LLM` / `STRATEGIC_LLM` / `BRIEF_LLM` 仅作为旧配置兼容镜像。直连模式使用 `MINIMAX_*` / `DEEPSEEK_*` profile，旧的 `ANTHROPIC_*` / `OPENAI_*` 变量继续用于 proxy 和兼容配置。
 
 ### 本地 Docker
 
@@ -260,7 +260,7 @@ curl -fsS https://research.example.com/ai-healthz
 |---|---|
 | `apps/web/` | Next.js 15 Web + BFF + Prisma + Vitest / Playwright |
 | `apps/extension/` | WXT / React Chrome MV3 Reader 扩展与浏览器端阅读体验 |
-| `packages/ai-engine/` | FastAPI + `gpt-researcher` 适配 + 雷达、调研、审核、导入和分享 workers |
+| `packages/ai-engine/` | FastAPI + 原生 DirectResearchAdapter + 雷达、调研、审核、导入和分享 workers |
 | `packages/shared/` | TypeScript 与 Python 共用的 schema、错误码和状态契约 |
 | `packages/design-system/` | Web 与 Reader 共用的设计 token、主题和样式生成器 |
 | `infra/` | `docker-compose.yml`、nginx、Dockerfile、`pg-backup.sh`、`pg-restore.sh` |

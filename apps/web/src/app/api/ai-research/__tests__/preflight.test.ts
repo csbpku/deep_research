@@ -33,7 +33,7 @@ beforeEach(() => {
     body: {
       ok: true,
       checks: [
-        { name: 'adapter', ok: true, message: '适配器已就绪：gpt_researcher' },
+        { name: 'adapter', ok: true, message: '适配器已就绪：direct' },
         { name: 'research_llm', ok: true, message: 'RESEARCH_LLM 槽位可用：minimax:MiniMax-M3.1-Flash' },
         { name: 'model_probe', ok: true, message: '模型连通性正常' },
       ],

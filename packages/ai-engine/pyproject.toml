@@ -11,14 +11,9 @@ dependencies = [
     "psycopg[binary,pool]>=3.2.0",
     "tenacity>=9.0.0",
     "structlog>=24.4.0",
-    # ADR 0004 复评 (2026-07-27): 主引擎切换为 gpt-researcher (0.15.x)。
-    # litellm 锁定 <1.90 避免 Rust 编译 (maturin/cargo)。
-    # langchain-anthropic 让 gpt-researcher 支持 Anthropic LLM provider。
-    "gpt-researcher>=0.15.0",
-    "litellm<1.90",
-    "langchain-anthropic>=0.3.0",
-    "langchain-openai>=0.3.0",
-    "langchain-community>=0.3.0",
+    # Shared provider transports are explicit runtime dependencies.
+    "openai>=2.0.0",
+    "anthropic>=0.60.0",
     "tiktoken>=0.7.0",
     "json-repair>=0.30.0",
     "beautifulsoup4>=4.12.0",
@@ -31,9 +26,7 @@ dependencies = [
     "trafilatura>=2.0.0",
     # feedparser is the industry-standard RSS/Atom parser. We use it as the
     # primary path in ai_engine.ingestion.sources._parse_rss_xml_simple and
-    # fall back to the built-in regex parser if feedparser raises. Marked
-    # >=6.0.11 to align with the version that ships transitively with
-    # gpt-researcher so we don't bump a transitive package just for this.
+    # fall back to the built-in regex parser if feedparser raises.
     "feedparser>=6.0.11",
     "curl-cffi>=0.16.2",
 ]

@@ -1,18 +1,13 @@
 """Adapter Protocol and DTOs.
 
-The Protocol describes the contract that the Week 5 worker, the Week 2
-summary ingestion, and the test suite all depend on. Implementations live
-in sibling modules (`fake.py`, `gpt_researcher.py`).
-
-Why Protocol + DTOs and not concrete classes:
-- The business layer must not depend on a vendor's data shape
-  (gpt-researcher returns Markdown + costs; the Protocol DTOs are
-   returns `Message` / `Usage`). DTOs are the contract.
-- Duck-typing keeps the fake adapter cheap to instantiate in tests.
+The Protocol describes the contract used by workers, summary ingestion, and
+tests. Implementations live in sibling modules (``fake.py`` and ``direct.py``).
+Business code depends on these DTOs rather than a vendor SDK's data shape.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
@@ -25,6 +20,8 @@ from ai_engine.contracts.states import (
     ReportType,
     SourcePolicy,
 )
+
+logger = logging.getLogger("ai_engine.adapters")
 
 
 # Source-ref union — mirrors packages/shared/src/schemas.ts `SourceRefUrl`
@@ -64,6 +61,8 @@ class ResearchRequest:
     # The caller supplied only bounded source evidence, not verified full text.
     context_is_source_excerpt: bool = False
     context_is_evidence: bool = False
+    # The context is already the bounded evidence packet shared with scoring.
+    reuse_context: bool = False
     # Publication shape for radar brief prompting (see ai_engine.radar.brief_kind).
     # None keeps the generic brief prompt unchanged.
     brief_kind: str | None = None
@@ -183,28 +182,29 @@ CreationMethodLiteral = CreationMethod  # type alias for clarity
 
 
 def build_adapter(name: str | None = None) -> ResearchEngineAdapter:
-    """Select fake, gated native direct, or default gpt_researcher.
-
-    The factory keeps the engine entry point explicit and easy to mock. It
-    is the only place that imports concrete adapter classes — missing
-    optional deps (gpt-researcher) surface as ImportError at startup,
-    not at import time of `adapters`.
-    """
+    """Select fake or the default native direct research engine."""
     chosen = (
-        name or os.environ.get("AI_ENGINE_ADAPTER") or "gpt_researcher"
+        name or os.environ.get("AI_ENGINE_ADAPTER") or "direct"
     ).lower()
     if chosen == "fake":
         from ai_engine.adapters.fake import FakeAdapter
 
         return FakeAdapter()
-    if chosen == "direct":
+    if chosen in {"direct", "gpt_researcher"}:
+        if chosen == "gpt_researcher":
+            logger.warning(
+                "ai-engine.adapter.retired_alias adapter=%s replacement=direct "
+                "message=AI_ENGINE_ADAPTER=gpt_researcher has been retired; "
+                "migrate the environment value to direct",
+                chosen,
+                extra={
+                    "legacy_adapter": chosen,
+                    "replacement_adapter": "direct",
+                },
+            )
         from ai_engine.adapters.direct import DirectResearchAdapter
 
         return DirectResearchAdapter()
-    if chosen == "gpt_researcher":
-        from ai_engine.adapters.gpt_researcher import GptResearcherAdapter
-
-        return GptResearcherAdapter()
     raise AdapterError(
         code="VALIDATION_FAILED",
         message=f"unknown AI_ENGINE_ADAPTER={chosen!r}",

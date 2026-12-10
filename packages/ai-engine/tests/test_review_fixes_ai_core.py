@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 
-from ai_engine.adapters import gpt_researcher as gr
 from ai_engine.adapters.base import (
     AdapterCancelOutcome,
     AdapterHealth,
@@ -250,64 +249,13 @@ async def test_db_quota_atomic_and_effective_limit_equals_budget() -> None:
 # ───────────── 4. env restore ─────────────
 
 
-class _Boom:
-    def __init__(self, *a: object, **k: object) -> None:
-        raise RuntimeError("stop after env mutation")
-
-
 def _clear_llm_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for k in list(os.environ):
         if k.upper().endswith(("_LLM", "_API_KEY", "_API_KEY_HEAVY", "_BASE_URL", "_BASE_URL_HEAVY", "_PROTOCOL")):
             monkeypatch.delenv(k, raising=False)
 
 
-async def test_minimax_credentials_restored_after_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    _clear_llm_env(monkeypatch)
-    for spec in ("RESEARCH_LLM", "UTILITY_LLM", "FALLBACK_LLM"):
-        monkeypatch.setenv(spec, "minimax:MiniMax-M3")
-    monkeypatch.setenv("MINIMAX_API_KEY", "light-key")
-    monkeypatch.setenv("MINIMAX_BASE_URL", "https://light.example/v1")
-    monkeypatch.setenv("MINIMAX_API_KEY_HEAVY", "heavy-key")
-    monkeypatch.setenv("MINIMAX_BASE_URL_HEAVY", "https://heavy.example/v1")
-    monkeypatch.setenv("RETRIEVER", "duckduckgo")
-    monkeypatch.setenv("TOTAL_WORDS", "123")
-    monkeypatch.delenv("MAX_URLS_TO_SCRAPE", raising=False)
-    monkeypatch.setattr(gr, "GPTResearcher", _Boom)
-    adapter = gr.GptResearcherAdapter()
-    req = ResearchRequest(
-        job_id="env-1", request_id="env-1", topic="t", context=None,
-        report_type="research_report", source_policy="prefer_user_sources",
-        source_refs=(), timeout_seconds=20,
-    )
-    await adapter.submit(req)
-    for _ in range(200):
-        st = await adapter.get_status("env-1")
-        if st.status in ("failed", "succeeded", "partial", "cancelled"):
-            break
-        await asyncio.sleep(0.05)
-    after = resolve_route("utility", tier="light")
-    assert after.api_key == "light-key"
-    assert after.base_url == "https://light.example/v1"
-    assert os.environ["MINIMAX_API_KEY"] == "light-key"
-    assert os.environ["TOTAL_WORDS"] == "123"
-    assert "MAX_URLS_TO_SCRAPE" not in os.environ
-
-
-def test_env_scope_is_refcounted_so_stale_snapshots_cannot_win(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "orig")
-    gr._enter_env_scope()
-    os.environ["DEEPSEEK_API_KEY"] = "heavy-from-run-1"
-    gr._enter_env_scope()  # second concurrent run snapshots AFTER run 1 mutated
-    os.environ["DEEPSEEK_API_KEY"] = "heavy-from-run-2"
-    gr._exit_env_scope()  # run 2 finishes first: must NOT restore a stale value
-    assert os.environ["DEEPSEEK_API_KEY"] == "heavy-from-run-2"
-    gr._exit_env_scope()  # last one out restores the true original
-    assert os.environ["DEEPSEEK_API_KEY"] == "orig"
-
-
-# ───────────── 5. credentials never cross hosts ─────────────
+# ───────────── 4. credentials never cross hosts ─────────────
 
 
 def test_protocol_key_not_borrowed_onto_vendor_default_host(
@@ -367,62 +315,6 @@ def test_native_anthropic_route_keeps_its_own_pair(monkeypatch: pytest.MonkeyPat
     primary, fallback = resolve_primary_and_fallback("utility")
     assert (primary.api_key, primary.base_url) == ("sk-ant", "https://api.deepseek.com/anthropic")
     assert fallback is not None and fallback.api_key == ""
-
-
-# ───────────── 6. adapter job pruning ─────────────
-
-
-async def test_terminal_jobs_are_pruned(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ADAPTER_JOB_MAX_RETAINED", "5")
-    monkeypatch.setenv("ADAPTER_JOB_TTL_SECONDS", "3600")
-
-    async def instant(self: Any, job: Any) -> None:
-        await self._mark_failed(job, "INTERNAL", "x")
-
-    monkeypatch.setattr(gr.GptResearcherAdapter, "_run_impl", instant)
-    adapter = gr.GptResearcherAdapter()
-    for i in range(40):
-        await adapter.submit(
-            ResearchRequest(
-                job_id=f"p-{i}", request_id="r", topic="t", context=None,
-                report_type="summary_brief", source_policy="prefer_user_sources",
-                source_refs=(),
-            )
-        )
-        await asyncio.sleep(0.01)
-    assert len(adapter._jobs) <= 7  # cap + not-yet-observed tail
-    # Running jobs are never evicted.
-    running = gr._Job(
-        request=ResearchRequest(
-            job_id="live", request_id="r", topic="t", context=None,
-            report_type="summary_brief", source_policy="prefer_user_sources",
-            source_refs=(),
-        ),
-        status="running",
-    )
-    adapter._jobs["live"] = running
-    monkeypatch.setenv("ADAPTER_JOB_MAX_RETAINED", "0")
-    async with adapter._global_lock:
-        adapter._prune_jobs_locked()
-        adapter._prune_jobs_locked()
-    assert "live" in adapter._jobs
-
-
-async def test_terminal_jobs_expire_by_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ADAPTER_JOB_TTL_SECONDS", "0")
-    adapter = gr.GptResearcherAdapter()
-    job = gr._Job(
-        request=ResearchRequest(
-            job_id="old", request_id="r", topic="t", context=None,
-            report_type="summary_brief", source_policy="prefer_user_sources",
-            source_refs=(),
-        ),
-        status="failed",
-    )
-    adapter._jobs["old"] = job
-    async with adapter._global_lock:
-        adapter._prune_jobs_locked()
-    assert "old" not in adapter._jobs
 
 
 # ───────────── 7/8. reaper clamp + retry caps (DB) ─────────────

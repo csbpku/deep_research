@@ -124,14 +124,15 @@ for (const tls of [false, true]) {
   });
 }
 
-test('base and registry Compose keep the transitional four-service budget at 1600 MiB', () => {
+test('base and registry Compose keep the Direct-only four-service budget at 1472 MiB', () => {
   const env = { ...process.env, COMPOSE_PROFILES: '', POSTGRES_PASSWORD: 'compose-fixture', NEXTAUTH_SECRET: 'compose-fixture-secret', INTERNAL_SERVICE_TOKEN: 'compose-fixture-token', WEB_IMAGE: 'fixture-web:test', AI_ENGINE_IMAGE: 'fixture-ai:test' };
   for (const registry of [false, true]) {
     const files = ['-f', 'infra/docker-compose.yml', ...(registry ? ['-f', 'infra/docker-compose.registry.yml'] : [])];
     const config = JSON.parse(run('docker', ['compose', '--env-file', '/dev/null', ...files, 'config', '--format', 'json'], { cwd: repo, env }));
-    const expected = { postgres: 512, web: 384, 'ai-engine': 640, nginx: 64 };
+    const expected = { postgres: 512, web: 384, 'ai-engine': 512, nginx: 64 };
     for (const [name, mib] of Object.entries(expected)) assert.equal(Number(config.services[name].deploy.resources.limits.memory), mib * 1024 ** 2);
-    assert.equal(Object.keys(expected).reduce((total, name) => total + Number(config.services[name].deploy.resources.limits.memory), 0), 1600 * 1024 ** 2);
+    assert.equal(Object.keys(expected).reduce((total, name) => total + Number(config.services[name].deploy.resources.limits.memory), 0), 1472 * 1024 ** 2);
+    assert.equal(config.services['ai-engine'].environment.AI_ENGINE_ADAPTER, 'direct');
     const defaults = run('docker', ['compose', '--env-file', '/dev/null', ...files, 'config', '--services'], { cwd: repo, env }).split('\n').sort();
     assert.deepEqual(defaults, Object.keys(expected).sort());
     assert.equal(config.services.anythingllm, undefined);
