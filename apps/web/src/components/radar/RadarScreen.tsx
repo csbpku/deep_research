@@ -551,11 +551,22 @@ export default function RadarScreen({ initialData }: { initialData?: RadarListRe
       `article [data-radar-preview-trigger="${CSS.escape(selectedId)}"]`,
     );
     if (trigger) previewTriggerRef.current = trigger;
-    const panel = previewPanelRef.current;
-    if (!panel) return;
-    const heading = panel.querySelector<HTMLElement>('h2');
-    heading?.setAttribute('tabindex', '-1');
-    heading?.focus({ preventScroll: true });
+    // The dynamically loaded panel can mount one commit after the query data.
+    // Retry on the next frame so the same focus handoff still works when the
+    // optional chunk arrives after this effect's first pass.
+    let frame = 0;
+    const focusPanel = () => {
+      const panel = previewPanelRef.current;
+      const heading = panel?.querySelector<HTMLElement>('h2');
+      if (!panel || !heading) {
+        frame = window.requestAnimationFrame(focusPanel);
+        return;
+      }
+      heading.setAttribute('tabindex', '-1');
+      heading.focus({ preventScroll: true });
+    };
+    focusPanel();
+    return () => window.cancelAnimationFrame(frame);
   }, [selectedId, previewQuery.data]);
 
   // Esc 关闭预览。
