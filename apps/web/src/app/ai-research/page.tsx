@@ -17,6 +17,7 @@ const AiResearchConversation = dynamic(
   () => import('@/components/ai-research/AiResearchConversation')
     .then((module) => module.AiResearchConversation),
   {
+    ssr: false,
     loading: () => <Skeleton variant="rounded" height={320} />,
   },
 );
