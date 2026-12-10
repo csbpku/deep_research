@@ -2450,7 +2450,10 @@ async def _run_source(
                     # Default production uses Score-First below. Injected
                     # generators remain before scoring so legacy unit seams
                     # and experiments can preserve their historical behavior.
-                    score_first = generate_brief is _generate_brief
+                    score_first = (
+                        generate_brief is _generate_brief
+                        and not fusion_candidate
+                    )
                     if not low_quality and not short_entry and not score_first:
                         try:
                             if fusion_candidate:

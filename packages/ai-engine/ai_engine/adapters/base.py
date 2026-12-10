@@ -7,6 +7,7 @@ Business code depends on these DTOs rather than a vendor SDK's data shape.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
@@ -19,6 +20,8 @@ from ai_engine.contracts.states import (
     ReportType,
     SourcePolicy,
 )
+
+logger = logging.getLogger("ai_engine.adapters")
 
 
 # Source-ref union — mirrors packages/shared/src/schemas.ts `SourceRefUrl`
@@ -187,7 +190,18 @@ def build_adapter(name: str | None = None) -> ResearchEngineAdapter:
         from ai_engine.adapters.fake import FakeAdapter
 
         return FakeAdapter()
-    if chosen == "direct":
+    if chosen in {"direct", "gpt_researcher"}:
+        if chosen == "gpt_researcher":
+            logger.warning(
+                "ai-engine.adapter.retired_alias adapter=%s replacement=direct "
+                "message=AI_ENGINE_ADAPTER=gpt_researcher has been retired; "
+                "migrate the environment value to direct",
+                chosen,
+                extra={
+                    "legacy_adapter": chosen,
+                    "replacement_adapter": "direct",
+                },
+            )
         from ai_engine.adapters.direct import DirectResearchAdapter
 
         return DirectResearchAdapter()

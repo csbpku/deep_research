@@ -187,5 +187,47 @@ async def test_score_first_does_not_add_shared_evidence_in_enriched_mode(
     assert calls == []
 
 
+async def test_fusion_flag_keeps_explicit_experiment_reachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ai_engine.radar.sync_runner as runner
+    import ai_engine.radar.distilled_scorer as distilled
+
+    seen: list[str] = []
+
+    async def fused(*args: Any, **kwargs: Any) -> Any:
+        del args, kwargs
+        seen.append("fused")
+        return type("Fused", (), {
+            "score": _score("skim"),
+            "brief": "融合路径在显式实验开关下生成了非噪声导读。",
+            "input_tokens": 31,
+            "output_tokens": 17,
+        })()
+
+    async def scorer(*args: Any, **kwargs: Any) -> Any:
+        seen.append("score")
+        raise AssertionError("fusion must own scoring when explicitly enabled")
+
+    async def brief(*args: Any, **kwargs: Any) -> Any:
+        seen.append("brief")
+        raise AssertionError("fusion must own brief generation")
+
+    monkeypatch.setenv("RADAR_FUSED_SCORE_BRIEF", "1")
+    monkeypatch.setattr(distilled, "score_and_brief_with_llm", fused)
+    monkeypatch.setattr(runner, "_generate_brief_direct", brief)
+    result = await run_radar_sync(
+        _Pool([_source()]),
+        adapter=FakeAdapter(),
+        fetchers={"rss": lambda config: _one_candidate()},
+        document_fetcher=_safe_fetch,
+        distilled_scorer=distilled.score_with_llm,
+    )
+    assert seen == ["fused"]
+    assert result.runs[0].total_new == 1
+    assert result.runs[0].token_input_total == 31
+    assert result.runs[0].token_output_total == 17
+
+
 async def _one_candidate() -> list[Any]:
     return [_candidate()]
