@@ -697,7 +697,23 @@ async def _review_one_item(store: JobStore, work: ReviewWorkItem) -> None:
             # previous duplicate-key literal was valid Python but obscured
             # that the dynamic phase key is the recovery boundary used by
             # _claims_from_review_inventory().
+            previous = workflow_checkpoints.get(phase)
+            merged = dict(previous) if isinstance(previous, dict) else {}
+            merged.update({key: value for key, value in payload.items() if key != "settled_claims_delta"})
+            delta = payload.get("settled_claims_delta")
+            if isinstance(delta, list):
+                settled = merged.get("settled_claims")
+                by_id = {
+                    str(item.get("claim_id")): item for item in settled
+                    if isinstance(item, dict) and item.get("claim_id")
+                } if isinstance(settled, list) else {}
+                by_id.update({str(item.get("claim_id")): item for item in delta
+                              if isinstance(item, dict) and item.get("claim_id")})
+                merged["settled_claims"] = list(by_id.values())
+            # Send only this delta to PG, but retain the complete in-memory
+            # recovery view for timeout/final publication checks.
             await checkpoint({"phase": phase, **{phase: payload}})
+            workflow_checkpoints[phase] = merged
 
         try:
             reviewer_llm = os.environ.get("FACT_REVIEWER_LLM")

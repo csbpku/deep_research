@@ -72,7 +72,7 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | `MINIMAX_BASE_URL` | url | MiniMax 模型专用直连 API base | `https://api.minimaxi.com/v1` |
 | `DEEPSEEK_API_KEY` | secret | DeepSeek 模型专用直连凭证；匹配 `deepseek-*` | 可选 |
 | `DEEPSEEK_BASE_URL` | url | DeepSeek 模型专用直连 API base | `https://api.deepseek.com/v1` |
-| `AI_ENGINE_ADAPTER` | str | `gpt_researcher` (默认) 或 `fake` | `gpt_researcher` |
+| `AI_ENGINE_ADAPTER` | str | `gpt_researcher` (默认)、`fake`；`direct` 为黄金门禁前的显式原生候选 | `gpt_researcher` |
 | `SCORING_PROFILE` | enum: paper/engineering/news | 蒸馏评分受众画像（Distilled v2）；沿用 `tech_blog` 自动映射 `engineering` | `engineering` |
 | `RADAR_DEEPDIVE_ENABLED` | bool | sync 是否抓 originalMarkdown 入摘要（Week 9 feature flag） | `true` |
 | `GH_TOKEN` | secret | GitHub API 配额提升 | 可选 |
@@ -95,6 +95,9 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | `REPORT_EVIDENCE_MAX_CHARS` | int | 写稿证据包总字符预算（24000–500000），先保留全部来源引用，再分配摘录，不因顺序丢掉后部来源 | `120000` |
 | `REPORT_WRITER_REASONING_EFFORT` | `low` / `high` | MiniMax M3.1 主写稿的思考档位，与 heavy 凭据独立；不改变正文输出预算或强制压缩篇幅；研究检索/规划档位不受影响 | `low` |
 | `FACT_REVIEW_TIMEOUT_SECONDS` | int | 独立事实审核单次尝试超时，范围 30–600 秒 | `180` |
+| `RESEARCH_REVIEW_CHUNK_TOKENS` | int | 声明清单抽取分块预算，完整覆盖所有分块 | `9000` |
+| `FACT_REVIEW_BATCH_SIZE` | int | 每裁决批次声明数，限制2–15 | `12` |
+| `FACT_REVIEW_CONCURRENCY` | int | 滑动裁决并发，限制1–4 | `3` |
 | `URL_FETCH_MAX_BYTES` | int | 单次抓取大小上限（字节） | `2097152`（2MB） |
 | `URL_FETCH_TIMEOUT_SECONDS` | int | 单次抓取超时 | `10` |
 | `URL_FETCH_MAX_REDIRECTS` | int | 最大重定向次数 | `3` |
@@ -103,6 +106,7 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | `DB_POOL_MAX_SIZE` | int | ai-engine PostgreSQL 连接池最大连接数 | `10` |
 | `RADAR_SOURCE_CONCURRENCY` | int | 同时运行的雷达来源数 | `5` |
 | `RADAR_CANDIDATE_CONCURRENCY` | int | 单来源同时处理的候选数 | `3` |
+| `RADAR_FUSED_SCORE_BRIEF` | bool | 单块完整来源的单次 Score+Brief 候选开关；长文回退旧评分链路，100篇语义黄金门禁放行前默认关闭 | `0` |
 | `RADAR_BRIEF_TIMEOUT_SECONDS` | float | 雷达单篇导读的总预算，包含抓取复核、分块提炼、合成及重试退避；范围 60–900 秒，无效值回退默认值 | `300` |
 | `RADAR_FETCH_RETRIES` | int | 来源与候选传输失败后的额外重试次数 | `2` |
 | `RADAR_FETCH_RETRY_BACKOFF_SECONDS` | float | 传输重试的初始退避秒数（指数增长） | `0.5` |

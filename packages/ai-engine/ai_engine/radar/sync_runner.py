@@ -38,7 +38,7 @@ from ai_engine.radar.noise_policy import confirmed_noise
 from ai_engine.radar.admin_alerts import emit_admin_alert
 from ai_engine.radar.brief_kind import TYPED_BRIEF_TAG, radar_brief_kind
 from ai_engine.radar.brief_quality import is_unavailable_brief
-from ai_engine.adapters.base import CostMetrics, ResearchEngineAdapter, build_adapter
+from ai_engine.adapters.base import AdapterStatus, CostMetrics, ResearchEngineAdapter, build_adapter
 from ai_engine.contracts.errors import ERROR_CODES
 from ai_engine.contracts.states import AI_JOB_STATUS
 from ai_engine.llm.client import is_quota_exhausted_error
@@ -2381,6 +2381,15 @@ async def _run_source(
                         persisted_candidate_url,
                         github_repo_candidate=github_repo_candidate,
                     )
+                    from ai_engine.radar.distilled_scorer import score_and_brief_with_llm, score_with_llm
+                    fusion_content = _clean_content(raw_content)
+                    fusion_candidate = (
+                        os.environ.get("RADAR_FUSED_SCORE_BRIEF", "0").lower() in {"1", "true"}
+                        and distilled_scorer is score_with_llm
+                        and generate_brief is _generate_brief
+                        and _scoreability(fusion_content) is not None
+                        and count_text_tokens(fusion_content) <= 6000
+                    )
                     shared = None
                     if browser_reading_mode_enabled() and not low_quality and not short_entry:
                         shared = await prepare_shared_evidence(
@@ -2396,6 +2405,7 @@ async def _run_source(
                                    "is_excerpt": shared.is_excerpt},
                         )
                     brief_generated = False
+                    fused_score = None
                     item = {
                         "title": normalized.title,
                         "snippet": shared.text if shared is not None else brief_context,
@@ -2407,14 +2417,35 @@ async def _run_source(
                     # 低质量 fallback（snippet 路径）已直接用 snippet 作 interpretation，跳过 LLM
                     if not low_quality and not short_entry:
                         try:
-                            brief = await _generate_brief_with_retry(
-                                generate_brief,
-                                adapter,
-                                item,
-                                normalized.canonical_url,
-                                timeout_seconds=generation_timeout_seconds,
-                                context_max_chars=None,
-                            )
+                            if fusion_candidate:
+                                from ai_engine.scoring.scoring_profiles import profile_for_source_url
+                                fused_profile, _ = profile_for_source_url(scoring_source_type, persisted_candidate_url)
+                                fused = await score_and_brief_with_llm(
+                                    normalized.title, _clean_content(raw_content),
+                                    brief_kind=brief_kind, profile=fused_profile,
+                                    source_type=scoring_source_type, url=persisted_candidate_url,
+                                    published_at=normalized.published_at,
+                                    structured_signals=(
+                                        _github_repo_signals(raw_candidate, raw_content) if github_repo_candidate else None
+                                    ),
+                                    content_is_source_excerpt=metadata_only_fallback,
+                                    source_evidence=shared.text if shared is not None and shared.source_chunks > 1 else None,
+                                )
+                                fused_score = fused.score
+                                brief = AdapterStatus(
+                                    job_id=normalized.canonical_url, status="succeeded", current_step="write",
+                                    attempts=1, sources=(), output_text=fused.brief,
+                                    cost=CostMetrics(fused.input_tokens, fused.output_tokens, 0, 0),
+                                )
+                            else:
+                                brief = await _generate_brief_with_retry(
+                                    generate_brief,
+                                    adapter,
+                                    item,
+                                    normalized.canonical_url,
+                                    timeout_seconds=generation_timeout_seconds,
+                                    context_max_chars=None,
+                                )
                             token_in += brief.cost.token_input_total
                             token_out += brief.cost.token_output_total
                             cost_usd += _cost_usd(brief.cost)
@@ -2549,7 +2580,9 @@ async def _run_source(
                             # discovery triage, but are never evidence of a full
                             # article regardless of their character count.
                             scoreability = "limited"
-                        if github_repo_candidate or scoreability is not None:
+                        if fused_score is not None:
+                            distilled_result = fused_score
+                        elif github_repo_candidate or scoreability is not None:
                             scorer_kwargs: dict[str, Any] = dict(
                                 profile=profile,
                                 source_type=scoring_source_type,

@@ -31,7 +31,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ai_engine.fetcher.safe_fetch import raise_for_document_status, safe_fetch
-from ai_engine.radar.enrichment_worker import (
+from ai_engine.radar.enrichment_access import (
     DEFAULT_ENRICHMENT_KINDS,
     request_enrichment_run,
     run_enrichment_for_pending,

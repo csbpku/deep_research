@@ -346,6 +346,8 @@ async def test_refresh_invalidates_synthesis_when_membership_changes_at_same_cou
             if 'UPDATE "topics"' in sql:
                 self.update_params = params
                 assert '"synthesisInputHash" = CASE WHEN %s THEN NULL' in sql
+                assert '"synthesisPayload" =' not in sql
+                assert '"synthesisGeneratedAt" =' not in sql
                 return Cursor([])
             if 'FROM "summaries" s' in sql:
                 return Cursor([{"id": "candidate", "title": "MCP server", "url": "https://example.com/article", "tags": [], "originalKind": None}])
@@ -362,4 +364,4 @@ async def test_refresh_invalidates_synthesis_when_membership_changes_at_same_cou
     result = await refresh_existing_topics(pool)
     assert result["topics_refreshed"] == 1
     assert pool.conn.update_params[0] == 1
-    assert pool.conn.update_params[5:8] == (replace_candidate,) * 3
+    assert pool.conn.update_params[5] == replace_candidate

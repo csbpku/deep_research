@@ -34,6 +34,7 @@ REFERENCE_TABLES = (
     'ai_chat_sessions', 'ai_chat_messages', 'ai_research_conversations',
     'ai_research_conversation_messages', 'radar_submissions', 'topic_candidates',
     'topic_issue_candidates', 'topic_proposal_candidates', 'topics', 'radar_tracked_repos',
+    'research_review_checkpoints',
 )
 UUID_RE = re.compile(r'\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b', re.I)
 URL_RE = re.compile(r'https?://[^\s"<>\\)]+')
@@ -111,9 +112,10 @@ async def protected_ids(
 ) -> dict[str, list[str]]:
     """Indexed, write-atomic protection with the unchanged canonicalizer.
 
-    Synchronous source triggers and the locked migration backfill cover all 20
-    tables, including arbitrary JSON keys/values and free text. No source table
-    or article body is scanned here. Missing index/schema fails closed.
+    Synchronous source triggers and the locked migration backfill cover every
+    table in ``REFERENCE_TABLES``, including arbitrary JSON keys/values and free
+    text. No source table or article body is scanned here. Missing index/schema
+    fails closed.
     """
     if not rows:
         return {}

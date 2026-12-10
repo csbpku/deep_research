@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from ai_engine.http_pool import pooled_client
 
+import asyncio
 import os
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -114,51 +115,54 @@ async def fetch_github(
         headers=_headers(token or os.getenv("GH_TOKEN")),
         follow_redirects=True,
     )
-    candidates: list[RadarCandidate] = []
-    try:
-        for org in orgs:
-            response = await http_client.get(
-                f"{_GITHUB_API}/orgs/{org}/repos",
-                params={"sort": "updated", "direction": "desc", "per_page": "30"},
-            )
+    # Validate all names before issuing requests, then keep concurrency bounded
+    # independently of the number of configured organizations/repositories.
+    if any(repo.count("/") != 1 for repo in repos):
+        raise ValueError("GitHub repo must use owner/name format")
+    semaphore = asyncio.Semaphore(3)
+
+    async def fetch_one(name: str, *, organization: bool) -> list[RadarCandidate]:
+        if organization:
+            path = f"/orgs/{name}/repos"
+            params = {"sort": "updated", "direction": "desc", "per_page": "30"}
+        elif mode == "releases":
+            path = f"/repos/{name}/releases"
+            params = {"per_page": "20"}
+        else:
+            path = f"/repos/{name}"
+            params = {}
+        async with semaphore:
+            response = await http_client.get(f"{_GITHUB_API}{path}", params=params)
             response.raise_for_status()
             payload = response.json()
-            if not isinstance(payload, list):
-                raise ValueError("GitHub organization response is not a list")
-            for raw in payload:
-                if not isinstance(raw, dict):
-                    continue
-                candidate = _repo_candidate(raw)
-                if candidate is not None:
-                    candidates.append(candidate)
+        plural = organization or mode == "releases"
+        if not isinstance(payload, list if plural else dict):
+            raise ValueError("GitHub response has an invalid shape")
+        rows = payload if plural else [payload]
+        result: list[RadarCandidate] = []
+        for raw in rows:
+            if not isinstance(raw, dict):
+                continue
+            candidate = (
+                _release_candidate(name, raw)
+                if not organization and mode == "releases" else _repo_candidate(raw)
+            )
+            if candidate is not None:
+                result.append(candidate)
+        return result
 
-        for repo in repos:
-            if repo.count("/") != 1:
-                raise ValueError("GitHub repo must use owner/name format")
-            if mode == "releases":
-                response = await http_client.get(
-                    f"{_GITHUB_API}/repos/{repo}/releases", params={"per_page": "20"}
-                )
-                response.raise_for_status()
-                payload = response.json()
-                if not isinstance(payload, list):
-                    raise ValueError("GitHub releases response is not a list")
-                for raw in payload:
-                    if not isinstance(raw, dict):
-                        continue
-                    candidate = _release_candidate(repo, raw)
-                    if candidate is not None:
-                        candidates.append(candidate)
-            else:
-                response = await http_client.get(f"{_GITHUB_API}/repos/{repo}")
-                response.raise_for_status()
-                payload = response.json()
-                if not isinstance(payload, dict):
-                    raise ValueError("GitHub repository response is not an object")
-                candidate = _repo_candidate(payload)
-                if candidate is not None:
-                    candidates.append(candidate)
+    tasks = [asyncio.create_task(fetch_one(org, organization=True)) for org in orgs]
+    tasks.extend(asyncio.create_task(fetch_one(repo, organization=False)) for repo in repos)
+    try:
+        # gather preserves configured source order; failures keep the prior
+        # fail-the-source contract rather than silently losing a repository.
+        groups = await asyncio.gather(*tasks)
+        candidates = [candidate for group in groups for candidate in group]
     finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         if owns_client:
             await http_client.aclose()
 

@@ -5,11 +5,12 @@ from __future__ import annotations
 import logging
 import json
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import os
 import uuid
 from dataclasses import dataclass
 from math import isfinite
+from typing import Any
 
 import psycopg
 from psycopg_pool import AsyncConnectionPool
@@ -97,11 +98,43 @@ def _attempt_values(attempt: LlmUsageAttempt) -> tuple[object, ...]:
     )
 
 
-async def _insert_batch(connection: psycopg.AsyncConnection, rows: Sequence[tuple[object, ...]]) -> None:
+async def _insert_batch(connection: psycopg.AsyncConnection[Any], rows: Sequence[tuple[object, ...]]) -> None:
+    job_ids: set[str] = set()
+    for row in rows:
+        try:
+            job_ids.add(str(uuid.UUID(str(row[3]))))
+        except (ValueError, TypeError, AttributeError):
+            pass
+    if job_ids:
+        # Serialize only the affected jobs, in stable order, before inserting
+        # events. A second process then sees committed events in its following
+        # statement snapshot; concurrent audit batches cannot lose totals.
+        cursor = await connection.execute(
+            'SELECT "id" FROM "ai_research_jobs" WHERE "id" = ANY(%s::uuid[]) '
+            'ORDER BY "id" FOR UPDATE', (sorted(job_ids),),
+        )
+        matches = await cursor.fetchall()
+        job_ids = {str(row["id"] if isinstance(row, Mapping) else row[0]) for row in matches}
     query = (
         _INSERT_HEADER + "VALUES " + ",".join(_INSERT_VALUES for _ in rows) + ' ON CONFLICT ("id") DO NOTHING'
     )
     await connection.execute(query, tuple(value for row in rows for value in row))
+    if job_ids:
+        await connection.execute(
+            '''
+            UPDATE "ai_research_jobs" j
+            SET "tokenInputTotal" = GREATEST(j."tokenInputTotal", u.input_tokens),
+                "tokenOutputTotal" = GREATEST(j."tokenOutputTotal", u.output_tokens)
+            FROM (
+                SELECT "requestId", COALESCE(SUM("inputTokens"), 0)::int AS input_tokens,
+                       COALESCE(SUM("outputTokens"), 0)::int AS output_tokens
+                FROM "llm_usage_events" WHERE "requestId" = ANY(%s::text[])
+                GROUP BY "requestId"
+            ) u
+            WHERE j."id"::text = u."requestId"
+            ''',
+            (sorted(job_ids),),
+        )
     await connection.commit()
 
 

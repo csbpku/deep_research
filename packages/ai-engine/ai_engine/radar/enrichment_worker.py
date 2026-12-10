@@ -23,6 +23,8 @@ Design points:
 
 from __future__ import annotations
 
+from ai_engine.radar.enrichment_access import DEFAULT_ENRICHMENT_KINDS
+
 from ai_engine.blocking import run_blocking
 
 from ai_engine.http_pool import pooled_client
@@ -366,16 +368,7 @@ _GITHUB_RELEASE_PATH_RE = _re.compile(
 # All originalKind values that the deep-dive worker can enrich. GitHub issue /
 # PR / release pages are fetched through the REST API (the HTML page is mostly
 # JS navigation noise), everything else goes through safe_fetch + markdown.
-DEFAULT_ENRICHMENT_KINDS: tuple[str, ...] = (
-    "github_repo",
-    "arxiv",
-    "github_other",
-    "github_issue",
-    "github_pr",
-    "github_release",
-    "rss",
-    "web_share",
-)
+
 
 
 def _parse_github_item_url(url: str) -> tuple[str, str, str, str] | None:

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ai_engine.radar.candidate_postprocessor import score_missing_candidates
-from ai_engine.radar.enrichment_worker import run_enrichment_for_pending
+from ai_engine.radar.enrichment_access import run_enrichment_for_pending
 from ai_engine.radar.runtime_flags import radar_enrichment_enabled
 
 

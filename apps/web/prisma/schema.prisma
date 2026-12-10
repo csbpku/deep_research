@@ -787,6 +787,7 @@ model ResearchReviewRun {
   aiResearchJob AiResearchJob? @relation(fields: [aiResearchJobId], references: [id], onDelete: SetNull)
   decisions     ResearchReviewDecision[]
   evidenceTasks ResearchEvidenceTask[]
+  checkpoints   ResearchReviewCheckpoint[]
 
   @@index([researchId, createdAt(sort: Desc)])
   @@index([executionStatus, createdAt(sort: Asc)])
@@ -796,6 +797,22 @@ model ResearchReviewRun {
   // queued/reviewing run per draft. Prisma schema cannot express its WHERE
   // predicate, so this remains documented here as a database invariant.
   @@map("research_review_runs")
+}
+
+// Append-only per-lease phase/batch deltas. Final verdicts stay on the run;
+// these records preserve in-flight progress without rewriting three ledgers.
+model ResearchReviewCheckpoint {
+  runId         String   @db.Uuid
+  claimToken    String   @db.VarChar(64)
+  checkpointKey String   @db.VarChar(80)
+  phase         String   @db.VarChar(24)
+  payload       Json     @db.JsonB
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  run ResearchReviewRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@id([runId, claimToken, checkpointKey])
+  @@map("research_review_checkpoints")
 }
 
 // 人工处理声明的追加式审计记录。机器审核结果属于 run 本身，不被覆盖；
@@ -1437,6 +1454,7 @@ model LlmUsageEvent {
 
   @@index([createdAt(sort: Desc)])
   @@index([operation, createdAt(sort: Desc)])
+  @@index([requestId], map: "llm_usage_events_request_id_idx")
   @@index([requestedModel, createdAt(sort: Desc)])
   @@index([userId, createdAt(sort: Desc)])
   @@map("llm_usage_events")
@@ -1706,6 +1724,8 @@ model Topic {
   synthesisPayload       Json?     @db.JsonB
   synthesisErrorCode     String?   @db.VarChar(64)
   synthesisErrorMessage  String?   @db.VarChar(500)
+  synthesisAttempts      Int       @default(0)
+  synthesisNextRetryAt   DateTime? @db.Timestamptz(3)
   // ADR 0010: durable topic-issue cursor. The worker must not call the LLM
   // forever for the same candidate snapshot after an upstream failure.
   issueLastCandidateAt   DateTime? @db.Timestamptz(3)

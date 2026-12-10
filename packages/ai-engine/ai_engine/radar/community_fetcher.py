@@ -57,6 +57,8 @@ async def fetch_hackernews_candidates(
         ]
 
         for start in range(0, len(top_ids), _HN_BATCH_SIZE):
+            if len(candidates) >= max_results:
+                break
             batch_ids = top_ids[start:start + _HN_BATCH_SIZE]
             results = await asyncio.gather(
                 *(http.get(_HN_ITEM_URL.format(item_id=item_id)) for item_id in batch_ids),

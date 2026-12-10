@@ -1,3 +1,4 @@
+import { materializeReviewCheckpoints, reviewCheckpointSelect } from '@/lib/research-review-checkpoints';
 // Full result read, plus a private ETag-enabled ?view=progress projection.
 
 import { NextResponse } from 'next/server';
@@ -160,6 +161,7 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ jobId: string }>
               summary: true,
               claims: true,
               details: true,
+              checkpoints: reviewCheckpointSelect,
               triggeredBy: true,
               createdAt: true,
               decisions: {
@@ -274,6 +276,7 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ jobId: string }>
             summary: true,
             claims: true,
             details: true,
+            checkpoints: reviewCheckpointSelect,
             triggeredBy: true,
             createdAt: true,
             decisions: {
@@ -448,7 +451,7 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ jobId: string }>
   // even though the durable body is only an evidence digest. That digest is
   // deliberately not a report and never entered fact review; do not let the
   // stale snapshot label the evidence checkpoint as “needs revision”.
-  const reviewRuns = draftResearch?.reviewRuns ?? [];
+  const reviewRuns = (draftResearch?.reviewRuns ?? []).map(materializeReviewCheckpoints);
   const latestReviewRun = reviewRuns[0] ?? null;
   const upstreamReviewStatus = typeof up.review?.status === 'string'
     ? up.review.status

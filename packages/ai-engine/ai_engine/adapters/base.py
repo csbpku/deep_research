@@ -183,7 +183,7 @@ CreationMethodLiteral = CreationMethod  # type alias for clarity
 
 
 def build_adapter(name: str | None = None) -> ResearchEngineAdapter:
-    """Factory selected by `AI_ENGINE_ADAPTER` env var (default: `gpt_researcher`).
+    """Select fake, gated native direct, or default gpt_researcher.
 
     The factory keeps the engine entry point explicit and easy to mock. It
     is the only place that imports concrete adapter classes — missing
@@ -197,6 +197,10 @@ def build_adapter(name: str | None = None) -> ResearchEngineAdapter:
         from ai_engine.adapters.fake import FakeAdapter
 
         return FakeAdapter()
+    if chosen == "direct":
+        from ai_engine.adapters.direct import DirectResearchAdapter
+
+        return DirectResearchAdapter()
     if chosen == "gpt_researcher":
         from ai_engine.adapters.gpt_researcher import GptResearcherAdapter
 

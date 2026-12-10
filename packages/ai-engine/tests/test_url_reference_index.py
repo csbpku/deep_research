@@ -72,7 +72,7 @@ async def compare(connection: Any, rows: list[dict[str, Any]]) -> dict[str, list
     return actual
 
 
-async def test_native_installation_covers_exactly_all_twenty_sources(conn: Any) -> None:
+async def test_native_installation_covers_all_reference_sources(conn: Any) -> None:
     rows = await (await conn.execute("""
         SELECT c.relname, count(*) AS triggers FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
         WHERE c.relnamespace='public'::regnamespace
@@ -82,7 +82,7 @@ async def test_native_installation_covers_exactly_all_twenty_sources(conn: Any) 
     assert {row['relname']: row['triggers'] for row in rows} == dict.fromkeys(g.REFERENCE_TABLES, 2)
 
 
-async def test_all_twenty_write_paths_preserve_free_text_and_delete_sync(conn: Any) -> None:
+async def test_all_reference_write_paths_preserve_free_text_and_delete_sync(conn: Any) -> None:
     sid, url = str(uuid4()), 'https://example.org/reference-' + uuid4().hex
     rows = [{'id': sid, 'canonicalUrl': url}]
     for table in g.REFERENCE_TABLES:

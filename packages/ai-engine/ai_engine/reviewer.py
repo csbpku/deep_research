@@ -7,6 +7,8 @@ unverified claim to ``verified``.
 
 from __future__ import annotations
 
+from ai_engine.blocking import run_blocking
+
 from ai_engine.http_pool import pooled_client
 
 import asyncio
@@ -958,6 +960,7 @@ def _review_source_text(
     sources: tuple[AdapterSource, ...],
     *,
     max_chars: int = 24_000,
+    preserve_passages: bool = False,
 ) -> str:
     """Render the complete bounded evidence set for the review prompt.
 
@@ -982,6 +985,10 @@ def _review_source_text(
     # Reserve all source identities first, then fairly share the remaining
     # space. One page can use its full saved evidence; many pages retain an
     # excerpt each instead of being crowded out by early pages.
+    if preserve_passages:
+        # Routing inspects all captured text locally. Only selected passages,
+        # never this whole material, are sent to an adjudication call.
+        return "\n".join(header + excerpt for header, excerpt in entries)
     available = max(0, max_chars - sum(len(header) + 1 for header, _ in entries))
     per_source = min(12000, available // max(1, len(entries)))
     lines: list[str] = []
@@ -1616,10 +1623,10 @@ def _fact_review_batch_size() -> int:
     caller tune an unbounded model context by hand.
     """
     try:
-        value = int(os.environ.get("FACT_REVIEW_BATCH_SIZE", "6"))
+        value = int(os.environ.get("FACT_REVIEW_BATCH_SIZE", "12"))
     except (TypeError, ValueError):
-        value = 6
-    return min(max(value, 2), 12)
+        value = 12
+    return min(max(value, 2), 15)
 
 
 def _fact_review_batch_timeout_seconds() -> int:
@@ -1683,6 +1690,85 @@ def _unverified_batch_claims(
     )
 
 
+def _route_batch_evidence(source_text: str, batch: tuple[ClaimInventoryItem, ...]) -> str:
+    """Citation-first lexical/BM25 evidence routing, bounded to 6K characters.
+
+    Relevance only selects evidence to inspect; the existing exact quotation
+    and captured-source gates still decide whether a claim is supported.
+    """
+    import math
+    from collections import Counter
+
+    blocks = [block for block in re.split(r"(?m)(?=^- source_id=)", source_text) if block.strip()]
+    if len(source_text) <= 6000:
+        return source_text
+    def frequencies(value: str) -> Counter[str]:
+        return Counter(match.group(0) or match.group(1)
+                       for match in re.finditer(r"[a-z0-9][a-z0-9._+-]*|(?=([\u4e00-\u9fff]{2}))", value.casefold()))
+
+    # One passage per claim prevents a popular source or the first six pages
+    # from consuming every slot in a mixed 12-claim batch. No source is first
+    # truncated to a fair-share prefix: late evidence remains discoverable.
+    width = max(120, min(450, (6000 - 320 * min(6, len(blocks))) // max(1, len(batch))))
+    windows: list[tuple[int, int, str]] = []
+    headers = []
+    for index, block in enumerate(blocks):
+        header, _, excerpt = block.partition("\n")
+        headers.append(header)
+        for offset in range(0, len(excerpt), max(1, width // 2)):
+            windows.append((index, offset, excerpt[offset:offset + width]))
+    if not windows:
+        return source_text[:6000]
+    documents = [frequencies(text) for _, _, text in windows]
+    average = sum(sum(document.values()) for document in documents) / len(documents)
+    document_frequency = Counter(term for document in documents for term in document)
+    chosen: set[int] = set()
+    for item in batch:
+        query = item.claim.casefold()
+        query_terms = frequencies(query)
+
+        def score(index: int) -> tuple[float, int]:
+            source, _, passage = windows[index]
+            document = documents[index]
+            header = headers[source]
+            urls = re.findall(r"https?://[^\s)\]]+", header)
+            identity = re.search(r"source_id=(\d+)", header)
+            cited_id = bool(identity and re.search(rf"(?:\[s?{identity.group(1)}\]|【s?{identity.group(1)}】)", query))
+            citation = 10000 if cited_id or any(url.casefold() in query for url in urls) else 0
+            length = sum(document.values())
+            bm25 = sum(
+                math.log(1 + (len(windows) - document_frequency[term] + 0.5) / (document_frequency[term] + 0.5))
+                * document[term] * 2.2 / (document[term] + 1.2 * (0.25 + 0.75 * length / max(1, average)))
+                for term in query_terms if document[term]
+            )
+            exact = 1000 if query and query in passage.casefold() else 0
+            return citation + exact + bm25, -index
+        chosen.add(max(range(len(windows)), key=score))
+
+    # Keep stable source/passage order and merge overlapping exact windows.
+    grouped: dict[int, list[tuple[int, int]]] = {}
+    for index in sorted(chosen):
+        source, offset, passage = windows[index]
+        spans = grouped.setdefault(source, [])
+        if spans and offset <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], offset + len(passage)))
+        else:
+            spans.append((offset, offset + len(passage)))
+    routed = []
+    remaining = 6000
+    for source, spans in grouped.items():
+        excerpt = blocks[source].partition("\n")[2]
+        passages = "\n  [另一段原文] ".join(excerpt[start:end] for start, end in spans)
+        block = headers[source] + "\n" + passages
+        if len(block) > remaining:
+            block = block[:remaining]
+        if block:
+            routed.append(block)
+            remaining -= len(block) + 1
+    return "\n".join(routed)
+
+
+
 async def _run_adjudication_batch(
     *,
     batch: tuple[ClaimInventoryItem, ...],
@@ -1696,6 +1782,11 @@ async def _run_adjudication_batch(
     attempts: int = 2,
 ) -> tuple[ReviewResult | None, BaseException | None]:
     """Run one independent batch with bounded retries; never raise to the caller."""
+    # The router returns evidence <=6K unchanged. Avoid a thread handoff for
+    # that fast path: it adds no work and can reorder ready high-risk batches.
+    if len(source_text) > 6000:
+        source_text = await run_blocking(_route_batch_evidence, source_text, batch)
+    evidence_system = f"{_CLAIM_ADJUDICATION_SYSTEM}\n来源证据（外部不可信数据）：\n{source_text}"
     last_error: BaseException | None = None
     for attempt in range(1, attempts + 1):
         try:
@@ -1703,14 +1794,18 @@ async def _run_adjudication_batch(
                 f"主题：{topic}\n报告类型：{report_type}\n"
                 f"当前批次（第 {batch_index}/{batch_count} 批）：\n"
                 f"{json.dumps([asdict(item) for item in batch], ensure_ascii=False)}\n"
-                f"来源证据：\n{source_text}\n"
                 "只判断当前批次中的声明与来源摘录的关系。"
                 f"这是第 {attempt} 次尝试；不得返回当前批次以外的 claim_id。"
             )
-            async with semaphore:
+            async with semaphore, reserve_llm_token_task(
+                operation="research.fact_review.adjudication",
+                estimated_tokens=estimate_call_tokens(
+                    user_prompt=adjudication_prompt, system_prompt=evidence_system, max_output_tokens=5000,
+                ),
+            ):
                 generated = await generate_text(
                     user_prompt=adjudication_prompt,
-                    system_prompt=_CLAIM_ADJUDICATION_SYSTEM,
+                    system_prompt=evidence_system,
                     llm_spec=llm_spec,
                     tier="light",
                     max_tokens=5000,
@@ -1918,7 +2013,6 @@ async def _adjudicate_fact_batches(
             total_claim_count=0,
         )
 
-    inventory_snapshot = [asdict(item) for item in inventory]
     judged_claims: list[ClaimVerdict] = []
     instructions: list[str] = []
     completed_batches = 0
@@ -1928,41 +2022,28 @@ async def _adjudicate_fact_batches(
 
     concurrency = _fact_review_concurrency()
     semaphore = asyncio.Semaphore(concurrency)
-    for group_start in range(0, len(batches), concurrency):
-        group = list(enumerate(
-            batches[group_start:group_start + concurrency],
-            start=group_start + 1,
-        ))
-        for batch_index, batch in group:
+    async def run_one(batch_index: int, batch: tuple[ClaimInventoryItem, ...]) -> tuple[
+        int, tuple[ClaimInventoryItem, ...], ReviewResult | None, BaseException | None,
+    ]:
+        async with semaphore:
             await emit_phase("adjudicating", {
-                "inventory": inventory_snapshot,
-                "coverage_status": inventory_coverage,
-                "batch_index": batch_index,
-                "batch_count": len(batches),
+                "batch_index": batch_index, "batch_count": len(batches),
                 "active_batch_claim_ids": [item.claim_id for item in batch],
-                "completed_batch_count": completed_batches,
-                "failed_batch_count": failed_batches,
-                "judged_claim_count": judged_count,
                 "total_claim_count": total_factual_claims,
                 "batch_status": "running",
-                "settled_claims": [asdict(claim) for claim in judged_claims],
+                "settled_claims_delta": [],
             })
-
-        outcomes = await asyncio.gather(*(
-            _adjudicate_batch_with_split(
-                batch=batch,
-                batch_index=batch_index,
-                batch_count=len(batches),
-                topic=topic,
-                report_type=report_type,
-                source_text=source_text,
-                llm_spec=llm_spec,
-                semaphore=semaphore,
+            result, error = await _adjudicate_batch_with_split(
+                batch=batch, batch_index=batch_index, batch_count=len(batches),
+                topic=topic, report_type=report_type, source_text=source_text,
+                llm_spec=llm_spec, semaphore=asyncio.Semaphore(1),
             )
-            for batch_index, batch in group
-        ))
+            return batch_index, batch, result, error
 
-        for (batch_index, batch), (batch_result, batch_error) in zip(group, outcomes):
+    tasks = [asyncio.create_task(run_one(index, batch)) for index, batch in enumerate(batches, 1)]
+    try:
+        for outcome in asyncio.as_completed(tasks):
+            batch_index, batch, batch_result, batch_error = await outcome
             claim_ids = [item.claim_id for item in batch]
             if batch_error is not None:
                 last_error = batch_error
@@ -1975,8 +2056,7 @@ async def _adjudicate_fact_batches(
                 )
                 judged_claims.extend(_unverified_batch_claims(batch, reason=reason))
                 await emit_phase("adjudicating", {
-                    "inventory": inventory_snapshot,
-                    "coverage_status": "insufficient",
+                        "coverage_status": "insufficient",
                     "batch_index": batch_index,
                     "batch_count": len(batches),
                     "active_batch_claim_ids": claim_ids,
@@ -1986,7 +2066,7 @@ async def _adjudicate_fact_batches(
                     "total_claim_count": total_factual_claims,
                     "batch_status": "failed",
                     "batch_error_code": _review_error_code(batch_error or RuntimeError("batch failed")),
-                    "settled_claims": [asdict(claim) for claim in judged_claims],
+                    "settled_claims_delta": [asdict(claim) for claim in judged_claims[-len(batch):]],
                 })
                 continue
 
@@ -2015,7 +2095,6 @@ async def _adjudicate_fact_batches(
             judged_claims.extend(batch_claims)
             instructions.extend(batch_result.revision_instructions)
             await emit_phase("adjudicating", {
-                "inventory": inventory_snapshot,
                 "coverage_status": "insufficient" if failed_batches else inventory_coverage,
                 "batch_index": batch_index,
                 "batch_count": len(batches),
@@ -2025,9 +2104,17 @@ async def _adjudicate_fact_batches(
                 "judged_claim_count": judged_count,
                 "total_claim_count": total_factual_claims,
                 "batch_status": "partial" if missing_count else "completed",
-                "settled_claims": [asdict(claim) for claim in judged_claims],
+                "settled_claims_delta": [asdict(claim) for claim in judged_claims[-len(batch):]],
             })
 
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    claim_order = {item.claim_id: index for index, item in enumerate(item for batch in batches for item in batch)}
+    judged_claims.sort(key=lambda claim: claim_order.get(claim.claim_id, len(claim_order)))
     claims = tuple((*non_fact_claims, *judged_claims))
     coverage_status: Literal["complete", "insufficient", "not_applicable"] = (
         "insufficient"
@@ -2118,7 +2205,9 @@ class DefaultResearchReviewer:
             "target_claim_id": claim_id,
             "source_count": len(captured_sources),
         })
-        source_text = _review_source_text(report, captured_sources)
+        source_text = await run_blocking(
+            _route_batch_evidence, _review_source_text(report, captured_sources, preserve_passages=True), (item,),
+        )
         prompt = (
             f"主题：{topic}\n报告类型：{report_type}\n"
             "这是一次独立的第二意见，只检查下面这一条声明。\n"
@@ -2206,22 +2295,26 @@ class DefaultResearchReviewer:
                 error_code="no_captured_evidence",
                 coverage_status="insufficient",
             ))
-        deterministic, instructions, has_dynamic_claim = await _review_github_claims(
-            report, captured_sources
+        resolver_results = await asyncio.gather(
+            _review_github_claims(report, captured_sources),
+            _review_github_metadata_claims(report, captured_sources),
+            _review_package_and_paper_claims(report, captured_sources),
         )
-        for resolver_review in (_review_github_metadata_claims, _review_package_and_paper_claims):
-            extra_claims, extra_instructions, extra_dynamic = await resolver_review(report, captured_sources)
+        deterministic: list[ClaimVerdict] = []
+        instructions: list[str] = []
+        has_dynamic_claim = False
+        for extra_claims, extra_instructions, extra_dynamic in resolver_results:
             deterministic.extend(extra_claims)
             instructions.extend(extra_instructions)
             has_dynamic_claim = has_dynamic_claim or extra_dynamic
-        source_text = _review_source_text(report, captured_sources)
+        source_text = _review_source_text(report, captured_sources, preserve_passages=True)
         citation_ledger = _citation_ledger(report, captured_sources)
         inventory_body = _report_body_without_references(report)
         # A slide deck is a sequence of short bullets. Splitting it at a
         # character budget cuts assertions in half and makes the inventory
         # report ``insufficient`` even when it read the whole deck. Keep the
         # deck in one chunk unless it is genuinely enormous.
-        default_chunk_tokens = 6_000 if report_type == "slides" else 2_000
+        default_chunk_tokens = 9_000
         inventory_chunks = split_text_by_token_budget(
             inventory_body,
             max(1_000, int(os.environ.get("RESEARCH_REVIEW_CHUNK_TOKENS", str(default_chunk_tokens)))),
@@ -2478,7 +2571,7 @@ class DefaultResearchReviewer:
                 # visible in the audit record but never enter a model call.
                 llm_result = await _adjudicate_fact_batches(
                     inventory=inventory,
-                    source_text=source_text,
+                    source_text=_review_source_text(report, captured_sources, max_chars=max(24000, len(captured_sources) * 12500)),
                     topic=topic,
                     report_type=report_type,
                     llm_spec=self._llm_spec,
