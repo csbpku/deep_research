@@ -2,12 +2,12 @@
 //
 // tier + change 排序；支持全部/热门/升温/新出现/我的关注；
 // 输出含当前热度、未读议题数、最近重要变化、最近研究等。
-import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
 import { apiHandler } from '@/lib/api-handler';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth/session';
+import { cacheableJson } from '@/lib/http/cache-policy';
 import { collapseTopicIssues } from '@/lib/topics';
 
 type Filter = 'all' | 'hot' | 'warming' | 'emerging' | 'followed';
@@ -68,7 +68,10 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
   });
 
   if (items.length === 0) {
-    return NextResponse.json({ items: [], total: 0, filter });
+    return cacheableJson(req, { items: [], total: 0, filter }, {
+      authenticated: Boolean(user),
+      varyCookie: true,
+    });
   }
 
   const topicIds = items.map((i) => i.id);
@@ -150,7 +153,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
     },
   });
 
-  return NextResponse.json({
+  return cacheableJson(req, {
     items: items.map((t) => {
       const lastViewedAt = followedMap.get(t.id) ?? null;
       const activeIssues = activeIssuesByTopic.get(t.id) ?? [];
@@ -181,5 +184,8 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
     }),
     total: totalCount,
     filter,
+  }, {
+    authenticated: Boolean(user),
+    varyCookie: true,
   });
 });

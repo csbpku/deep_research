@@ -57,10 +57,28 @@
   /* All active long-form surfaces share the Reader typography tokens. */
   .reading-workbench-markdown {
     max-width: none;
-    color: var(--dr-color-text);
+    color: var(--dr-color-text-secondary);
     font-family: var(--dr-font-family);
     font-size: var(--dr-type-reading);
     line-height: var(--dr-line-height-reading);
+    overflow-wrap: break-word;
+  }
+
+  .reading-workbench-markdown.reading-measure-compact,
+  .reading-workbench-markdown.reading-measure-compact.reading-measure-regular {
+    width: 100%;
+    max-width: none;
+    margin-inline: 0;
+    font-size: var(--dr-type-body);
+    line-height: var(--dr-line-height-body);
+  }
+
+  .reading-workbench-markdown > :first-child {
+    margin-top: 0;
+  }
+
+  .reading-workbench-markdown > :last-child {
+    margin-bottom: 0;
   }
 
   .reading-workbench-markdown.reading-measure-regular {
@@ -116,6 +134,7 @@
   .reading-workbench-markdown :where(p) {
     margin-bottom: var(--dr-space-3);
     margin-top: var(--dr-space-3);
+    white-space: pre-line;
   }
 
   .reading-workbench-markdown .katex-display {
@@ -136,6 +155,10 @@
     padding-left: var(--dr-space-6);
   }
 
+  .reading-workbench-markdown :where(li)::marker {
+    color: var(--dr-color-text-muted);
+  }
+
   .reading-workbench-markdown :where(li) {
     margin-bottom: var(--dr-space-2);
     padding-left: var(--dr-space-1);
@@ -149,6 +172,25 @@
     padding: var(--dr-space-3) var(--dr-space-4);
   }
 
+  .reading-workbench-markdown :where(blockquote p)::before,
+  .reading-workbench-markdown :where(blockquote p)::after {
+    content: none;
+  }
+
+  .reading-workbench-markdown :where(code:not(pre code)) {
+    border-radius: var(--dr-radius-xs);
+    background-color: var(--dr-color-surface-container);
+    padding: 0.125em 0.25em;
+    color: var(--dr-color-primary);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.85em;
+  }
+
+  .reading-workbench-markdown :where(code:not(pre code))::before,
+  .reading-workbench-markdown :where(code:not(pre code))::after {
+    content: none;
+  }
+
   .reading-workbench-markdown :where(pre) {
     border: 1px solid var(--dr-color-outline);
     border-radius: var(--dr-radius-small);
@@ -156,17 +198,256 @@
     color: var(--dr-color-text);
     margin: var(--dr-space-6) 0;
     padding: var(--dr-space-4);
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: var(--dr-type-label);
+    line-height: var(--dr-line-height-body);
+  }
+
+  .reading-workbench-markdown :where(pre code) {
+    display: block;
+    background: transparent;
+    padding: 0;
+    color: inherit;
+    font-size: inherit;
+    line-height: inherit;
   }
 
   .reading-workbench-markdown :where(table) {
     width: max-content;
     min-width: 100%;
     white-space: nowrap;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: var(--dr-type-label);
+    line-height: var(--dr-line-height-body);
   }
 
   .reading-workbench-markdown :where(th) {
     background: var(--dr-color-surface-container);
     color: var(--dr-color-text);
+    font-weight: var(--dr-weight-semibold);
+  }
+
+  .reading-workbench-markdown :where(th, td) {
+    border-bottom: 1px solid var(--dr-color-outline);
+    padding: var(--dr-space-2) var(--dr-space-3);
+    vertical-align: top;
+  }
+
+  .reading-workbench-markdown :where(hr) {
+    margin-block: var(--dr-space-8);
+    border: 0;
+    border-top: 1px solid var(--dr-color-outline);
+  }
+
+  .reading-workbench-markdown :where(figure) {
+    margin-block: calc(var(--dr-space-6) + var(--dr-space-1));
+    overflow: hidden;
+    border: 1px solid var(--dr-color-outline);
+    border-radius: var(--dr-radius-medium);
+    background: var(--dr-color-surface);
+  }
+
+  .reading-workbench-markdown :where(figcaption, p[role='note']) {
+    border-top: 1px solid var(--dr-color-outline);
+    padding: var(--dr-space-2) var(--dr-space-4);
+    color: var(--dr-color-text-muted);
+    font-size: var(--dr-type-caption);
+    line-height: var(--dr-line-height-body);
+    text-align: center;
+  }
+
+  .reading-workbench-markdown .hljs :is(.hljs-comment, .hljs-quote) {
+    color: var(--dr-color-text-muted);
+  }
+
+  .reading-workbench-markdown .hljs :is(.hljs-keyword, .hljs-doctag, .hljs-formula) {
+    color: var(--dr-color-inference);
+  }
+
+  .reading-workbench-markdown .hljs :is(.hljs-title, .hljs-section, .hljs-name, .hljs-selector-tag) {
+    color: var(--dr-color-evidence);
+  }
+
+  .reading-workbench-markdown .hljs :is(.hljs-string, .hljs-regexp, .hljs-template-tag, .hljs-template-variable) {
+    color: var(--dr-color-success);
+  }
+
+  .reading-workbench-markdown .hljs :is(.hljs-number, .hljs-literal, .hljs-attr, .hljs-attribute, .hljs-symbol, .hljs-bullet, .hljs-built_in, .hljs-type, .hljs-meta) {
+    color: var(--dr-color-warning);
+  }
+
+  .reading-workbench-markdown .hljs .hljs-deletion {
+    color: var(--dr-color-danger);
+    background: var(--dr-color-danger-container);
+  }
+
+  .reading-workbench-markdown .hljs .hljs-addition {
+    color: var(--dr-color-success);
+    background: var(--dr-color-success-container);
+  }
+
+  .reading-workbench-markdown .hljs .hljs-emphasis {
+    font-style: italic;
+  }
+
+  .reading-workbench-markdown .hljs .hljs-strong {
+    font-weight: var(--dr-weight-bold);
+  }
+
+  .reading-workbench-table-scroll {
+    margin-block: var(--dr-space-3);
+    overflow-x: auto;
+  }
+
+  .reading-workbench-table-scroll > [role='note'] {
+    border-top: 0;
+    padding: 0 0 var(--dr-space-2);
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .reading-workbench-link {
+    color: var(--dr-color-primary);
+    font-weight: var(--dr-weight-medium);
+    text-decoration-line: underline;
+    text-decoration-color: color-mix(in srgb, var(--dr-color-primary) 35%, transparent);
+    text-underline-offset: 2px;
+  }
+
+  .reading-workbench-link:hover {
+    text-decoration-color: var(--dr-color-primary);
+  }
+
+  .reading-workbench-link:focus-visible,
+  .reading-workbench-image-link:focus-visible {
+    outline: 2px solid var(--dr-color-primary);
+    outline-offset: 2px;
+    border-radius: var(--dr-radius-xs);
+  }
+
+  .reading-workbench-footnote-backref {
+    display: inline-flex;
+    align-items: center;
+    margin-left: var(--dr-space-1);
+    color: var(--dr-color-text-muted);
+    font-size: var(--dr-type-caption);
+    text-decoration: none;
+  }
+
+  .reading-workbench-reference {
+    position: relative;
+    display: inline-block;
+  }
+
+  .reading-workbench-reference-tooltip {
+    position: absolute;
+    left: 50%;
+    bottom: 100%;
+    z-index: 1500;
+    width: 18rem;
+    margin-bottom: var(--dr-space-2);
+    transform: translateX(-50%);
+    border: 1px solid var(--dr-color-outline);
+    border-radius: var(--dr-radius-small);
+    background: var(--dr-color-inverse-surface);
+    padding: var(--dr-space-2) var(--dr-space-3);
+    color: var(--dr-color-inverse-text);
+    font-size: var(--dr-type-caption);
+    line-height: var(--dr-line-height-body);
+    text-align: left;
+    box-shadow: var(--dr-elevation-2);
+  }
+
+  .reading-workbench-reference-label {
+    display: block;
+    margin-bottom: var(--dr-space-1);
+    color: var(--dr-color-primary);
+    font-size: var(--dr-type-caption);
+    font-weight: var(--dr-weight-semibold);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .reading-workbench-image-block {
+    margin-block: 1.25em;
+    white-space: pre-line;
+  }
+
+  .reading-workbench-image-scroll {
+    overflow-x: auto;
+  }
+
+  .reading-workbench-image-link {
+    position: relative;
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin-inline: auto;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .reading-workbench-markdown figure img {
+    display: block;
+    width: auto;
+    max-width: 100%;
+    max-height: min(70vh, 720px);
+    margin-inline: auto;
+    object-fit: contain;
+  }
+
+  .reading-workbench-markdown figure img[data-svg='true'] {
+    max-width: none;
+  }
+
+  @media (min-width: 1024px) {
+    .reading-workbench-markdown figure img[data-svg='true'] {
+      max-width: 100%;
+    }
+  }
+
+  .reading-workbench-image-zoom {
+    pointer-events: none;
+    position: absolute;
+    top: var(--dr-space-2);
+    right: var(--dr-space-2);
+    display: grid;
+    width: var(--dr-space-8);
+    height: var(--dr-space-8);
+    place-items: center;
+    border-radius: var(--dr-radius-small);
+    background: var(--dr-color-scrim);
+    color: var(--dr-color-inverse-text);
+    opacity: 0;
+    box-shadow: var(--dr-elevation-1);
+    transition: opacity var(--dr-motion-fast);
+  }
+
+  .reading-workbench-image-link:hover .reading-workbench-image-zoom,
+  .reading-workbench-image-link:focus-visible .reading-workbench-image-zoom {
+    opacity: 1;
+  }
+
+  .reading-workbench-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .reading-workbench-image-zoom {
+      transition: none;
+    }
   }
 
 }

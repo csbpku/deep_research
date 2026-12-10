@@ -8,12 +8,12 @@
 // 出参: { items, page, perPage, total, totalPages } —— 每条含 scores、interpretation
 //       当前用户已选反馈 + 整体反馈计数。
 
-import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../../lib/db';
 import { apiHandler } from '../../../lib/api-handler';
 import { getCurrentUser } from '../../../lib/auth/session';
+import { cacheableJson } from '../../../lib/http/cache-policy';
 import { toApiErrorResponse } from '../../../lib/errors';
 import { withRequestId } from '../../../lib/log';
 import { PublicRadarListQuery as RadarListQuery } from '../../../lib/schemas';
@@ -376,7 +376,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
       mine: [],
     } as const);
 
-  return NextResponse.json({
+  const responseBody = {
     page,
     perPage,
     total,
@@ -390,6 +390,12 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
         includeBody: false,
       });
     }),
+  };
+  return cacheableJson(req, responseBody, {
+    authenticated: Boolean(u),
+    // Authenticated responses include user-specific feedback and hidden-state
+    // permissions; prevent any intermediary from sharing them.
+    varyCookie: true,
   });
 });
 

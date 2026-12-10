@@ -7,12 +7,28 @@
 
 import { Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
+import dynamic from 'next/dynamic';
 
-import { AiResearchConversation } from '@/components/ai-research/AiResearchConversation';
-import { AiResearchWorkspaceSidebar } from '@/components/ai-research/AiResearchWorkspaceSidebar';
 import Box from '@mui/material/Box';
 import Skeleton from '@mui/material/Skeleton';
 import { PageHeader } from '@/components/domain/PageHeader';
+
+const AiResearchConversation = dynamic(
+  () => import('@/components/ai-research/AiResearchConversation')
+    .then((module) => module.AiResearchConversation),
+  {
+    ssr: false,
+    loading: () => <Skeleton variant="rounded" height={320} />,
+  },
+);
+const AiResearchWorkspaceSidebar = dynamic(
+  () => import('@/components/ai-research/AiResearchWorkspaceSidebar')
+    .then((module) => module.AiResearchWorkspaceSidebar),
+  {
+    ssr: false,
+    loading: () => <Skeleton variant="rounded" height={180} />,
+  },
+);
 
 function AiResearchPageClient() {
   const searchParams = useSearchParams();

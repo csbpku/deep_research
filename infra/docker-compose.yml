@@ -205,6 +205,7 @@ services:
       # Separate opt-in: personal indexes use one workspace per user and do
       # not reuse the legacy shared radar/chat workspace.
       ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED: ${ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED:-0}
+      PGVECTOR_PERSONAL_SEARCH_ENABLED: ${PGVECTOR_PERSONAL_SEARCH_ENABLED:-0}
       KNOWLEDGE_INDEX_WORKER_POLL_SECONDS: ${KNOWLEDGE_INDEX_WORKER_POLL_SECONDS:-2}
       KNOWLEDGE_INDEX_LEASE_SECONDS: ${KNOWLEDGE_INDEX_LEASE_SECONDS:-300}
       # Radar 源 token（缺失时对应源快速失败，不影响其他源）

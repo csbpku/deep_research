@@ -2,13 +2,10 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { AlertTriangle, Check, CheckCircle2, Clock3, RotateCw } from 'lucide-react';
 import NextLink from 'next/link';
 
-import { ArtifactPreview } from '@/components/ai-research/ArtifactPreview';
-import { ResearchWebBrief } from '@/components/ai-research/ResearchWebBrief';
-import { ResearchOutputViews } from '@/components/ai-research/ResearchOutputViews';
-import { MarkdownPreview } from '@/components/MarkdownPreview';
 import Box from '@mui/material/Box';
 import LinearProgress from '@mui/material/LinearProgress';
 import Paper from '@mui/material/Paper';
@@ -29,6 +26,23 @@ import { KnowledgeCardComposer } from '@/components/KnowledgeCardComposer';
 import type { AiResearchConversationDetail } from '@/lib/ai-research-chat';
 
 import { usePageVisible } from '@/lib/use-page-visible';
+
+const DeferredResearchOutput = dynamic(
+  () => import('./ResearchOutputViews').then((module) => module.ResearchOutputViews),
+  { ssr: false },
+);
+const DeferredMarkdownPreview = dynamic(
+  () => import('@/components/MarkdownPreview').then((module) => module.MarkdownPreview),
+  { ssr: false },
+);
+const DeferredResearchWebBrief = dynamic(
+  () => import('./ResearchWebBrief').then((module) => module.ResearchWebBrief),
+  { ssr: false },
+);
+const DeferredArtifactPreview = dynamic(
+  () => import('./ArtifactPreview').then((module) => module.ArtifactPreview),
+  { ssr: false },
+);
 
 interface InlineJob {
   jobId: string;
@@ -337,10 +351,10 @@ export function InlineAiResearchStatus({
   // the reading pane collapsed until the reader asks for it.
   function renderReport() {
     if (job.artifact?.content) {
-      if (job.artifact.type === 'slides') return <ArtifactPreview content={job.artifact.content} />;
+      if (job.artifact.type === 'slides') return <DeferredArtifactPreview content={job.artifact.content} />;
       if (job.reportType === 'web_brief') {
         return (
-          <ResearchWebBrief
+          <DeferredResearchWebBrief
             content={job.artifact.content}
             sources={job.sources}
             reviewStatus={job.review?.status}
@@ -348,7 +362,7 @@ export function InlineAiResearchStatus({
         );
       }
       return (
-        <ResearchOutputViews
+        <DeferredResearchOutput
           content={job.artifact.content}
           artifactType="markdown"
           sources={job.sources}
@@ -360,7 +374,7 @@ export function InlineAiResearchStatus({
     }
     if (job.outputText) {
       return (
-        <MarkdownPreview
+        <DeferredMarkdownPreview
           source={job.outputText}
           sx={{
             maxHeight: 'none',

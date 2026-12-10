@@ -12,6 +12,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import dynamic from 'next/dynamic';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Menu from '@mui/material/Menu';
@@ -33,8 +34,6 @@ import {
 } from 'lucide-react';
 
 import { RadarCandidateCard } from '@/components/radar/RadarCandidateCard';
-import { RadarPreviewPanel } from '@/components/radar/RadarPreviewPanel';
-import { ShareUrlDialog } from '@/components/radar/ShareUrlDialog';
 import type { ExternalReadingDetail } from '@/components/radar/radar-reading-detail';
 import { FilterBar } from '@/components/domain/FilterBar';
 import { Pagination } from '@/components/domain/Pagination';
@@ -53,7 +52,22 @@ import { radarSourceAppearance } from '@/lib/radar/source-appearance';
 import { HIGHLIGHT_LIMIT, HIGHLIGHT_POOL_SIZE, selectRadarHighlights } from '@/lib/radar/highlights';
 import styles from './radar-screen.module.css';
 
-interface RadarCandidateListItem {
+const RadarPreviewPanel = dynamic(
+  () => import('@/components/radar/RadarPreviewPanel').then((module) => module.RadarPreviewPanel),
+  {
+    ssr: false,
+    loading: () => <aside className={styles.previewState}>正在准备文章概览…</aside>,
+  },
+);
+const ShareUrlDialog = dynamic(
+  () => import('@/components/radar/ShareUrlDialog').then((module) => module.ShareUrlDialog),
+  {
+    ssr: false,
+    loading: () => null,
+  },
+);
+
+export interface RadarCandidateListItem {
   id: string;
   title: string;
   excerpt: string;
@@ -87,7 +101,7 @@ interface RadarCandidateListItem {
   }>;
 }
 
-interface RadarListResponse {
+export interface RadarListResponse {
   page: number;
   perPage: number;
   total: number;
@@ -306,7 +320,7 @@ function RadarSelect({ value, onChange, label, options }: {
   );
 }
 
-export default function RadarScreen() {
+export default function RadarScreen({ initialData }: { initialData?: RadarListResponse }) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -375,6 +389,8 @@ export default function RadarScreen() {
       if (judged) params.set('judged', '1');
       return fetchRadar(params);
     },
+    initialData,
+    initialDataUpdatedAt: 0,
     enabled: view !== 'source',
   });
 
@@ -535,11 +551,22 @@ export default function RadarScreen() {
       `article [data-radar-preview-trigger="${CSS.escape(selectedId)}"]`,
     );
     if (trigger) previewTriggerRef.current = trigger;
-    const panel = previewPanelRef.current;
-    if (!panel) return;
-    const heading = panel.querySelector<HTMLElement>('h2');
-    heading?.setAttribute('tabindex', '-1');
-    heading?.focus({ preventScroll: true });
+    // The dynamically loaded panel can mount one commit after the query data.
+    // Retry on the next frame so the same focus handoff still works when the
+    // optional chunk arrives after this effect's first pass.
+    let frame = 0;
+    const focusPanel = () => {
+      const panel = previewPanelRef.current;
+      const heading = panel?.querySelector<HTMLElement>('h2');
+      if (!panel || !heading) {
+        frame = window.requestAnimationFrame(focusPanel);
+        return;
+      }
+      heading.setAttribute('tabindex', '-1');
+      heading.focus({ preventScroll: true });
+    };
+    focusPanel();
+    return () => window.cancelAnimationFrame(frame);
   }, [selectedId, previewQuery.data]);
 
   // Esc 关闭预览。
