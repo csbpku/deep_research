@@ -2466,3 +2466,91 @@ __all__ = [
     "default_scorer",
     "score_with_llm",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class ScoreAndBrief:
+    score: DistilledScore
+    brief: str
+    input_tokens: int
+    output_tokens: int
+
+
+async def score_and_brief_with_llm(
+    title: str,
+    content: str,
+    *,
+    brief_kind: str | None = None,
+    profile: ScoringProfile | None = None,
+    source_type: str | None = None,
+    url: str | None = None,
+    published_at: datetime | None = None,
+    structured_signals: dict[str, Any] | None = None,
+    content_is_source_excerpt: bool = False,
+    source_evidence: str | None = None,
+) -> ScoreAndBrief:
+    """One structured Score+Brief call, using the unchanged 5.1 score gates.
+
+    This path is opt-in until the 100-item semantic parity gate passes. A
+    malformed brief cannot turn an unscored article into confirmed noise.
+    """
+    from ai_engine.llm.client import generate_text
+    from ai_engine.radar.brief_kind import TYPED_BRIEF_QUESTIONS
+
+    profile = profile or active_profile()
+    token_in = token_out = 0
+    last_brief = ''
+    verified_title = _verified_arxiv_source_title(title, content, source_type=source_type, url=url)
+    readable = await run_blocking(model_readable_text, content)
+    prepared = source_evidence if source_evidence is not None else await run_blocking(
+        _prepare_scoring_content, title, readable, source_type=source_type, url=url,
+    )
+
+    async def combined_scorer(title: str, content: str) -> str:
+        nonlocal token_in, token_out, last_brief
+        prompt = build_user_prompt(
+            title, prepared, profile=profile, source_type=source_type, url=url,
+            published_at=published_at, structured_signals=structured_signals,
+            content_is_chunk_evidence=source_evidence is not None,
+            content_is_source_excerpt=content_is_source_excerpt,
+            verified_arxiv_title=verified_title,
+            review_instruction=content.split('\n\n', 1)[0] if content.startswith('[评分纠错]') else None,
+        )
+        questions = TYPED_BRIEF_QUESTIONS.get(brief_kind or '', (
+            '核心判断与依据是什么', '有什么限制', '对实践有什么影响',
+        ))
+        # Keep the complete 5.1 scoring prompt byte-for-byte intact and append
+        # the brief contract. Reordering the rubric changes model authority and
+        # breaks semantic parity even though compute_score is unchanged.
+        prompt = (
+            f'{prompt}\n\n'
+            '在保持以上评分字段及判定规则完全不变的前提下，在同一个 JSON 根对象中'
+            '新增 brief 字段。brief 必须是 200–500 字中文来源导读，基于正文证据回答：'
+            + '；'.join(questions)
+            + '。只返回一个完整 JSON 对象，不要输出 Markdown 代码围栏或其他文本。'
+        )
+        generated = await generate_text(
+            system_prompt=SYSTEM_PROMPT, user_prompt=prompt,
+            llm_spec=resolve_spec('utility'), tier='light', max_tokens=5000,
+            timeout=90, disable_thinking=True, operation='radar.score_and_brief',
+        )
+        token_in += generated.input_tokens
+        token_out += generated.output_tokens
+        if generated.truncated:
+            raise ValueError('Truncated score/brief output')
+        payload = _parse_llm_response(generated.text)
+        brief = payload.get('brief')
+        if not isinstance(brief, str) or len(brief.strip()) < 120:
+            raise ValueError('Missing or incomplete typed brief')
+        last_brief = brief.strip()
+        return generated.text
+
+    score = await score_with_llm(
+        title, content, scorer=combined_scorer, profile=profile, source_type=source_type,
+        url=url, published_at=published_at, structured_signals=structured_signals,
+        content_is_source_excerpt=content_is_source_excerpt, source_evidence=source_evidence,
+        raise_on_error=True,
+    )
+    if score.is_default or not last_brief:
+        raise ValueError('Fused score is unavailable')
+    return ScoreAndBrief(score, last_brief, token_in, token_out)

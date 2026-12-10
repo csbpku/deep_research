@@ -677,13 +677,19 @@ async def test_generate_text_limits_global_concurrency(
 ) -> None:
     active = 0
     max_active = 0
+    saturated = asyncio.Event()
+    release = asyncio.Event()
 
     class Completions:
         async def create(self, **kwargs: object) -> object:
             nonlocal active, max_active
             active += 1
             max_active = max(max_active, active)
-            await asyncio.sleep(0.02)
+            if active == expected_peak:
+                saturated.set()
+            # CPU/GC pauses must not let an earlier fake request finish
+            # before the remaining permitted SDK calls have entered.
+            await release.wait()
             active -= 1
             return SimpleNamespace(
                 choices=[
@@ -702,16 +708,19 @@ async def test_generate_text_limits_global_concurrency(
     monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:8318/v1")
     monkeypatch.setenv("RADAR_LLM_CONCURRENCY", str(capacity))
 
-    await asyncio.gather(*(
-        generate_text(
-            llm_spec="openai:limited-model",
-            user_prompt=f"request-{index}",
-            operation=operation,
-        )
-        for index in range(18)
-    ))
-
-    assert max_active == expected_peak  # Background reserves a UI slot; Reader shares the global cap.
+    requests = [asyncio.create_task(generate_text(
+        llm_spec="openai:limited-model",
+        user_prompt=f"request-{index}",
+        operation=operation,
+    )) for index in range(18)]
+    try:
+        await asyncio.wait_for(saturated.wait(), timeout=2)
+        assert max_active == expected_peak
+    finally:
+        release.set()
+        await asyncio.wait_for(asyncio.gather(*requests), timeout=2)
+    # Keep the final assertion as well: later callers may not exceed the cap.
+    assert max_active == expected_peak
 
 
 async def test_endpoint_circuit_opens_after_configured_failures(

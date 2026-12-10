@@ -33,10 +33,15 @@ from ai_engine.adapters.base import (
 # part of the FastAPI startup path, while radar-only workers do not need the
 # gpt-researcher dependency tree until a research job is actually executed.
 if TYPE_CHECKING:
+    from ai_engine.adapters.direct import DirectResearchAdapter
     from ai_engine.adapters.gpt_researcher import GptResearcherAdapter
 
 
 def __getattr__(name: str) -> object:
+    if name == "DirectResearchAdapter":
+        from ai_engine.adapters.direct import DirectResearchAdapter
+
+        return DirectResearchAdapter
     if name == "GptResearcherAdapter":
         from ai_engine.adapters.gpt_researcher import GptResearcherAdapter
 
@@ -50,6 +55,7 @@ __all__ = [
     "AdapterStatus",
     "CostMetrics",
     "GptResearcherAdapter",
+    "DirectResearchAdapter",
     "ResearchEngineAdapter",
     "ResearchRequest",
     "build_adapter",

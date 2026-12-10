@@ -21,7 +21,7 @@ from fastapi import (
 from pydantic import BaseModel, Field
 
 from ai_engine.adapters.base import ResearchEngineAdapter
-from ai_engine.radar.enrichment_worker import (
+from ai_engine.radar.enrichment_access import (
     _generate_web_highlights as _gen_highlights,
     request_enrichment_run,
     run_enrichment_for_pending,
@@ -420,7 +420,11 @@ async def _run_background(
         try:
             from ai_engine.radar.topic_aggregation_worker import run_topic_aggregation
 
-            topic_result = await run_topic_aggregation(pool)
+            topic_result = (
+                await run_topic_aggregation(pool)
+                if sum(run.total_new for run in result.runs) > 0
+                else {"topics_refreshed": 0}
+            )
             log.info(
                 "ai-engine.radar.topic_refresh_done",
                 request_id=request_id,

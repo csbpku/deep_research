@@ -1,3 +1,4 @@
+import { materializeReviewCheckpoints, reviewCheckpointSelect } from '@/lib/research-review-checkpoints';
 // BFF handler: GET    /api/researches/[id] — 详情
 //               PUT    /api/researches/[id] — 编辑（含 published 修改审计）
 //               DELETE /api/researches/[id] — owner 永久删除自己的 draft
@@ -110,6 +111,7 @@ const researchSelect = {
       summary: true,
       claims: true,
       details: true,
+      checkpoints: reviewCheckpointSelect,
       triggeredBy: true,
       createdAt: true,
       decisions: {
@@ -815,6 +817,7 @@ function shapeResearchDetail(r: {
     }>;
   } | null;
   reviewRuns?: Array<{
+    checkpoints?: Array<{ claimToken: string; phase: string; payload: unknown }>;
     id: string;
     revisionHash: string;
     sourceSnapshotHash: string;
@@ -848,6 +851,8 @@ function shapeResearchDetail(r: {
   updatedAt: Date;
   author: { id: string; name: string; email: string };
 }, readerReviewRuns = r.reviewRuns, includeAuditInternals = true) {
+  r = { ...r, reviewRuns: r.reviewRuns?.map(materializeReviewCheckpoints) };
+  readerReviewRuns = readerReviewRuns?.map(materializeReviewCheckpoints);
   const currentReview = resolveCurrentReviewState(r, readerReviewRuns, r.reviewStatus);
   const currentRevisionHash = currentReview.revisionHash;
   const parsedBrief = ResearchBriefSchema.safeParse(r.sourceAiJob?.brief);

@@ -159,6 +159,16 @@ Web 与 Reader 共享 `packages/design-system` 的字体、间距、色彩、断
 
 Web 的主题模式由 next-themes 和 `dr-theme` 统一管理；旧 CSS 变量的生成桥接只用于尚需原生 DOM 的内容，不另维护颜色真值。修改基础值后运行设计系统生成器，提交生成 CSS 并执行 `--check` 和对比度测试。`/mui-demo` 仅为开发环境的真实雷达复用入口，生产返回 404。
 
+### 原生研究候选与审核写入
+
+`AI_ENGINE_ADAPTER=direct` 可显式选择原生异步研究候选；默认仍为 `gpt_researcher`，`fake` 保持测试契约。候选使用结构化规划、并发检索、单次 URL 抓取与官方域补全，再流式写稿；截断后保留已生成正文并续写。官方域、证据编号和产物格式规则由两个适配器共享。独立事实审核与发布门槛继续由现有 worker 和 Web API 执行。
+
+`RADAR_FUSED_SCORE_BRIEF=1` 为显式试验开关：单块完整来源直接进入同一次结构化评分和类型化导读调用；完整 5.1 scoring prompt 保持不变，只在末尾追加同一 JSON 的 `brief` 契约。长文继续走共享证据与旧评分链路，片段/元数据的噪声保护边界不变。默认关闭；研究引用/官方覆盖与100篇雷达语义黄金门禁通过前，不切换默认适配器，不移除旧引擎依赖，也不把生产 AI 内存上限收紧到512 MiB。
+
+事实审核的声明清单只记录一次，裁决按批次写入 `research_review_checkpoints`，并带 `claimToken` 和批次键；过期租约不能追加当前审核记录。Web 只为正在审核的 run 重建进度，最终不可变审核结果仍落在原有账本。批次使用滑动并发，保留失败隔离、原文逐字绑定和完整覆盖检查。同一输入的专题综述最多自动尝试3次，使用独立退避时间；新成员变化或管理员显式重试才重置次数，成功快照在替换提交前保留。
+
+用量审计批次按 `requestId` 汇总供应商真实 token 回写研究任务，使用每任务行锁保证多进程汇总不丢计数；进度写入不能覆盖回0。预算预留继续走同步 PostgreSQL fail-closed 路径，审计仍为非阻塞、毒丸隔离且有界关停。
+
 ## 4. LLM 路由
 
 业务代码只选择用途，不直接绑定供应商：
@@ -209,7 +219,7 @@ Token 用量预算由 `LLM_TOKEN_BUDGET_USER_LIMIT`、`LLM_TOKEN_BUDGET_USER_PER
 
 Radar 列表和 summary surface 使用数据库生成的 `isPublicScoreValid`、`isReaderItem` 与有界 excerpt，公开分页最多 100 项。搜索使用持久向量及 GIN 候选、单次窗口计数，分页后再高亮和补齐研究详情；排序仍保留判断时效与个人草稿权限。研究库列表返回 excerpt，详情保留完整正文与安全披露，历史审核快照通过 `?include=audits` 按需加载。
 
-噪声引用保护使用 20 表同步维护的 `url_references` 候选索引，最终比较复用原有 URL/UUID 规范化规则，索引回填未就绪时拒绝作出无引用判断。导入 worker 复用应用连接池，表级租约恢复规则由进程统一 reaper 执行。预算原子计数与原始账本同事务提交，用户窗口精确滚动、平台窗口按 UTC；Radar 单篇首次真实模型调用前统一预留，缓存/墓碑跳过不写额度账本。独立 CLI 保留显式连接生命周期。usage audit 单独使用非阻塞的有界异步批量队列：溢出或毒丸行告警计数后降级，瞬态故障退避重试；服务退出在关闭连接池前尝试 drain，默认 10 秒截止，逾期取消并告警未确认落盘数量。无损空间维护、迁移锁与恢复步骤见 [数据库维护手册](./operations/database-maintenance.md)。
+噪声引用保护使用同步维护的 `url_references` 候选索引（原 20 表加 `research_review_checkpoints`），最终比较复用原有 URL/UUID 规范化规则，索引回填未就绪时拒绝作出无引用判断。导入 worker 复用应用连接池，表级租约恢复规则由进程统一 reaper 执行。预算原子计数与原始账本同事务提交，用户窗口精确滚动、平台窗口按 UTC；Radar 单篇首次真实模型调用前统一预留，缓存/墓碑跳过不写额度账本。独立 CLI 保留显式连接生命周期。usage audit 单独使用非阻塞的有界异步批量队列：溢出或毒丸行告警计数后降级，瞬态故障退避重试；服务退出在关闭连接池前尝试 drain，默认 10 秒截止，逾期取消并告警未确认落盘数量。无损空间维护、迁移锁与恢复步骤见 [数据库维护手册](./operations/database-maintenance.md)。
 
 ## 5. 认证与权限
 
@@ -309,3 +319,5 @@ curl -fsS https://<host>/ai-healthz
 - [`contracts/`](./contracts/README.md)：API、状态、错误、环境与指标契约。
 - 架构决策与日期化验收记录保留在本地维护层，不随公开文档发布。
 - [`infra/README.md`](../infra/README.md)：部署与运维操作。
+
+P2-1 审核 delta 的自由文本 URL 同样纳入 `url_references` 写触发器与迁移回填：原 20 张引用表继续保持等价保护，新增 `research_review_checkpoints` 为第 21 个引用来源，避免将大 JSON 移出兼容镜像后丢失噪声清理保护。

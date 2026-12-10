@@ -28,7 +28,7 @@ export const POST = apiHandler<[NextRequest, { params: Promise<{ slug: string }>
   // 清错 + 标记 pending；实际 LLM 调用由 ai-engine 端 topic_synthesis worker 拉取
   await prisma.topic.update({
     where: { id: topic.id },
-    data: { synthesisErrorCode: null, synthesisErrorMessage: null, synthesisGeneratedAt: null },
+    data: { synthesisErrorCode: null, synthesisErrorMessage: null, synthesisInputHash: null, synthesisAttempts: 0, synthesisNextRetryAt: null },
   });
   return NextResponse.json({ ok: true, slug, requestId });
 });

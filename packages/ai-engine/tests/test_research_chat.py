@@ -250,3 +250,45 @@ def test_follow_up_passes_late_current_evidence_to_adapter_without_search() -> N
     assert "A failure other than CancelledError" in (adapter.captured.context or "")
     assert "ExceptionGroup" in (adapter.captured.context or "")
     assert adapter.captured.source_refs == ()
+
+
+@pytest.mark.asyncio
+async def test_native_stream_disconnect_cancels_producer_with_full_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    from ai_engine.server.research_chat import FollowUpBody, _native_events
+    filled = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def stream(**kwargs):
+        try:
+            for i in range(100):
+                if i == 32:
+                    filled.set()
+                await kwargs['on_delta']('visible token')
+        finally:
+            stopped.set()
+    monkeypatch.setattr('ai_engine.server.research_chat.stream_text', stream)
+    events = _native_events(FollowUpBody(user_id='fixture', question='question'), 'stable system', 'question', 'fixture')
+    assert b'event: start' in await anext(events)
+    await asyncio.wait_for(filled.wait(), 1)
+    await asyncio.wait_for(events.aclose(), 1)
+    assert stopped.is_set()
+
+
+@pytest.mark.asyncio
+async def test_native_stream_emits_delta_before_provider_completion(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    from ai_engine.server.research_chat import FollowUpBody, _native_events
+    finish = asyncio.Event()
+
+    async def stream(**kwargs):
+        await kwargs['on_delta']('grounded answer')
+        await finish.wait()
+    monkeypatch.setattr('ai_engine.server.research_chat.stream_text', stream)
+    events = _native_events(FollowUpBody(user_id='fixture', question='question'), 'stable system', 'question', 'fixture')
+    assert b'event: start' in await anext(events)
+    assert b'event: delta' in await asyncio.wait_for(anext(events), 1)
+    assert not finish.is_set()
+    finish.set()
+    assert b'event: done' in await asyncio.wait_for(anext(events), 1)
+    await events.aclose()

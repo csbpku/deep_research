@@ -205,7 +205,7 @@ async def _fetch_payload(pool: Any, topic_id: str) -> dict[str, Any] | None:
         conn.row_factory = dict_row
         topic = await (
             await conn.execute(
-                'SELECT "id", "name", "tier" FROM "topics" WHERE "id" = %s',
+                'SELECT "id", "name", "tier", "synthesisInputHash" FROM "topics" WHERE "id" = %s',
                 (topic_id,),
             )
         ).fetchone()
@@ -228,6 +228,7 @@ async def _fetch_payload(pool: Any, topic_id: str) -> dict[str, Any] | None:
             )
         ).fetchall()
     if not rows:
+        await _mark_failed(pool, topic_id, "no_eligible_candidates", "No eligible evidence")
         return None
 
     candidate_ids = [str(r["id"]) for r in rows]
@@ -237,16 +238,16 @@ async def _fetch_payload(pool: Any, topic_id: str) -> dict[str, Any] | None:
     window_first_seen = min((r["appearAt"] for r in rows), default=None)
 
     new_hash = _hash_input(candidate_ids, candidate_titles, tier, window_first_seen)
-    async with pool.connection() as conn:
-        conn.row_factory = dict_row
-        prev = await (
+    if topic.get("synthesisInputHash") == new_hash:
+        # Membership may change without changing the bounded synthesis input.
+        # Acknowledge that state so every sweep does not select it again.
+        async with pool.connection() as conn:
             await conn.execute(
-                'SELECT "synthesisInputHash" FROM "topics" WHERE "id" = %s',
-                (topic_id,),
+                'UPDATE "topics" SET "previousCandidateCount" = "candidateCount", '
+                '"synthesisVersion" = %s, "synthesisErrorCode" = NULL, '
+                '"synthesisErrorMessage" = NULL, "synthesisAttempts" = 0, "synthesisNextRetryAt" = NULL WHERE "id" = %s',
+                (SYNTHESIS_VERSION, topic_id),
             )
-        ).fetchone()
-    prev_hash = prev["synthesisInputHash"] if prev else None
-    if prev_hash == new_hash:
         return {"__skip__": True}
 
     candidates = [
@@ -293,7 +294,8 @@ async def _mark_failed(pool: Any, topic_id: str, code: str, message: str) -> Non
             UPDATE "topics"
             SET "synthesisErrorCode" = %s,
                 "synthesisErrorMessage" = %s,
-                "synthesisGeneratedAt" = NULL,
+                "synthesisAttempts" = "synthesisAttempts" + 1,
+                "synthesisNextRetryAt" = now() + (LEAST(900, 30 * power(2, LEAST("synthesisAttempts", 5))) * interval '1 second'),
                 "updatedAt" = now()
             WHERE "id" = %s
             """,
@@ -302,6 +304,7 @@ async def _mark_failed(pool: Any, topic_id: str, code: str, message: str) -> Non
 
 
 async def _persist_payload(pool: Any, topic_id: str, payload: dict[str, Any]) -> None:
+    payload = dict(payload)
     synthesis_hash = str(payload.pop("_synthesisInputHash", ""))[:64] or None
     synthesis_model = str(payload.pop("_synthesisModel", "unknown"))[:120] or "unknown"
     async with pool.connection() as conn:
@@ -317,6 +320,7 @@ async def _persist_payload(pool: Any, topic_id: str, payload: dict[str, Any]) ->
                 "synthesisInputHash" = %s,
                 "synthesisErrorCode" = NULL,
                 "synthesisErrorMessage" = NULL,
+                "synthesisAttempts" = 0, "synthesisNextRetryAt" = NULL,
                 "previousCandidateCount" = "candidateCount",
                 "updatedAt" = now()
             WHERE "id" = %s
@@ -342,10 +346,12 @@ async def _claim_topics(pool: Any, limit: int) -> list[str]:
                 FROM "topics" t
                 WHERE t."candidateCount" >= 1
                   AND t."enabled" = true
+                  AND t."synthesisAttempts" < 3
+                  AND (t."synthesisNextRetryAt" IS NULL OR t."synthesisNextRetryAt" <= now())
                   AND (
                     t."synthesisErrorCode" IS NOT NULL
                     OR t."synthesisPayload" IS NULL
-                    OR t."synthesisVersion" <> %s
+                    OR t."synthesisVersion" IS DISTINCT FROM %s
                     OR t."synthesisInputHash" IS NULL
                     OR t."previousCandidateCount" <> t."candidateCount"
                   )
@@ -378,6 +384,7 @@ async def run_topic_synthesis_v2(
                 "ai-engine.radar.topic_synthesis_v2.exception",
                 extra={"topic_id": topic_id, "error": type(exc).__name__},
             )
+            await _mark_failed(pool, topic_id, type(exc).__name__, "Synthesis execution failed")
             failed += 1
             continue
         if payload is None:

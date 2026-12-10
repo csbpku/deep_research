@@ -189,7 +189,9 @@ Existing valid scores are preserved rather than replaced to force eligibility.
 
 New sync skips unreferenced confirmed noise before inserting into `summaries`.
 Research/chat URL references and pinned repositories that predate a summary also
-protect that discovery. A dismissed
+protect that discovery. Review checkpoint deltas also participate in the indexed
+URL reference ledger, including URLs in free-text claims; moving a checkpoint out
+of job/research mirrors must not remove its protection. A dismissed
 `NOISE_NOT_STORED` receipt keeps only source, URL, publication identity, scoring
 version and policy; no body, brief or dimensional score is stored. The same
 publication/version is skipped before fetch/model work. A new identity or scoring

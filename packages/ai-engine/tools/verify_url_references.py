@@ -1,7 +1,9 @@
-"""Read-only comparison with the pre-P0-2 20-table reference oracle.
+"""Read-only comparison with the pre-P0-2 reference oracle.
 
 Run after migrations: DATABASE_URL=... uv run python -m tools.verify_url_references
 Only aggregate counts/timings are printed; no article text or URLs are emitted.
+The oracle uses the current governance table list, including the P2-1 review
+checkpoint source, because those references must remain protected as well.
 """
 from __future__ import annotations
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import json
+from functools import lru_cache
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlsplit
@@ -50,6 +51,14 @@ def _topic_anchor_tags(rows: list[dict[str, Any]], name: str) -> set[str]:
     return anchors or _topic_terms(name)
 
 
+@lru_cache(maxsize=2048)
+def _anchor_pattern(anchor: str) -> re.Pattern[str]:
+    expression = re.escape(anchor).replace(r"\ ", r"[-\s]+")
+    if anchor.isascii():
+        expression = rf"(?<![a-z0-9]){expression}(?![a-z0-9])"
+    return re.compile(expression)
+
+
 def _matches_topic(summary: dict[str, Any], anchors: set[str]) -> bool:
     tags = {
         str(raw_tag).strip().lower()
@@ -67,10 +76,7 @@ def _matches_topic(summary: dict[str, Any], anchors: set[str]) -> bool:
         anchor = raw_anchor.strip().casefold()
         if not anchor:
             continue
-        expression = re.escape(anchor).replace(r"\ ", r"[-\s]+")
-        if anchor.isascii():
-            expression = rf"(?<![a-z0-9]){expression}(?![a-z0-9])"
-        if re.search(expression, haystack):
+        if _anchor_pattern(anchor).search(haystack):
             return True
     return False
 
@@ -129,7 +135,8 @@ async def refresh_existing_topics(
     Existing ``admin_manual`` links are preserved.  Automatically-derived
     links outside the rolling window, or no longer meeting summary quality and
     status gates, are removed.  A changed candidate count invalidates the old
-    synthesis so the synthesis loop can regenerate it.
+    synthesis input hash so the synthesis loop can regenerate it while the
+    last successful payload remains available until its replacement commits.
     """
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=WINDOW_DAYS)
@@ -213,22 +220,25 @@ async def refresh_existing_topics(
             removed += len(removed_rows)
             membership_changed = bool(removed_rows)
 
-            for summary in summary_rows:
-                if not _matches_topic(dict(summary), topic["anchors"]):
-                    continue
+            matching_ids = [
+                str(summary["id"]) for summary in summary_rows
+                if _matches_topic(dict(summary), topic["anchors"])
+            ]
+            if matching_ids:
                 result = await conn.execute(
-                    """
+                    '''
                     INSERT INTO "topic_candidates"
                       ("id", "topicId", "summaryId", "addedReason", "addedAt")
-                    VALUES (gen_random_uuid(), %s, %s, 'auto', now())
+                    SELECT gen_random_uuid(), %s::uuid, summary_id, 'auto', now()
+                    FROM UNNEST(%s::uuid[]) AS new_candidates(summary_id)
                     ON CONFLICT ("topicId", "summaryId") DO NOTHING
                     RETURNING "id"
-                    """,
-                    (topic_id, str(summary["id"])),
+                    ''',
+                    (topic_id, matching_ids),
                 )
-                if await result.fetchone():
-                    linked += 1
-                    membership_changed = True
+                added_rows = await result.fetchall()
+                linked += len(added_rows)
+                membership_changed = membership_changed or bool(added_rows)
 
             rows = await (
                 await conn.execute(
@@ -249,9 +259,9 @@ async def refresh_existing_topics(
                 SET "candidateCount" = %s, "sourceCount" = %s, "tier" = %s,
                     "lastSyncedAt" = now(), "aggregationWindowStart" = %s,
                     "aggregationWindowEnd" = %s,
-                    "synthesisPayload" = CASE WHEN %s THEN NULL ELSE "synthesisPayload" END,
-                    "synthesisGeneratedAt" = CASE WHEN %s THEN NULL ELSE "synthesisGeneratedAt" END,
                     "synthesisInputHash" = CASE WHEN %s THEN NULL ELSE "synthesisInputHash" END,
+                    "synthesisAttempts" = CASE WHEN %s THEN 0 ELSE "synthesisAttempts" END,
+                    "synthesisNextRetryAt" = CASE WHEN %s THEN NULL ELSE "synthesisNextRetryAt" END,
                     "updatedAt" = now()
                 WHERE "id" = %s
                 """,

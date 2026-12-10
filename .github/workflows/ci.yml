@@ -466,19 +466,24 @@ jobs:
         working-directory: apps/web
         run: pnpm exec prisma migrate deploy
 
+      - name: Verify Prisma schema matches migrated PostgreSQL
+        run: scripts/check-schema-drift.sh
+
       - name: Create isolated published-review regression database
         run: |
           docker exec '${{ job.services.postgres.id }}' createdb -U postgres -T deep_research_e2e pr61_65_test
           docker exec '${{ job.services.postgres.id }}' createdb -U postgres -T deep_research_e2e pr56_publication_test
           docker exec '${{ job.services.postgres.id }}' createdb -U postgres -T deep_research_e2e p02_reference_test
           docker exec '${{ job.services.postgres.id }}' createdb -U postgres -T deep_research_e2e p02_budget_test
+          docker exec '${{ job.services.postgres.id }}' createdb -U postgres -T deep_research_e2e perf_p21_native_test
 
       - name: Exact URL protection and atomic LLM quota PostgreSQL regressions
         working-directory: packages/ai-engine
         env:
           REFERENCE_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/p02_reference_test
           LLM_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/p02_budget_test
-        run: uv run pytest tests/test_url_reference_index.py tests/test_llm_db_runtime.py -q
+          NATIVE_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/perf_p21_native_test
+        run: uv run pytest tests/test_url_reference_index.py tests/test_llm_db_runtime.py tests/test_native_research_db.py -q
 
       - name: Published review worker PostgreSQL regression
         working-directory: packages/ai-engine

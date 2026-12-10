@@ -40,6 +40,13 @@ os.environ["JOB_RUNNER_BACKEND"] = "memory"
 os.environ["AI_ENGINE_ADAPTER"] = "fake"  # tests always use fake adapter
 os.environ["LLM_CIRCUIT_ENABLED"] = "false"
 os.environ["LLM_QUOTA_STATUS_QUERY_ENABLED"] = "0"
+# Unit fixtures must never inherit a real profile's budget or ledger. Tests
+# that exercise the fail-closed PG implementation set these values and a
+# dedicated test DSN explicitly.
+os.environ["LLM_TOKEN_BUDGET_USER_LIMIT"] = "0"
+os.environ["LLM_TOKEN_BUDGET_PLATFORM_DAILY_LIMIT"] = "0"
+os.environ["LLM_TOKEN_BUDGET_USER_PERIOD_DAYS"] = "30"
+os.environ["LLM_TOKEN_BUDGET_RESERVATION_TTL_SECONDS"] = "3600"
 # Never let test clients inherit a developer or production service credential.
 os.environ["INTERNAL_SERVICE_TOKEN"] = "test-only-ai-engine-token"
 
@@ -51,6 +58,17 @@ def isolate_provider_quota_cooldowns() -> Iterator[None]:
     _cooldowns.clear()
     yield
     _cooldowns.clear()
+
+
+@pytest.fixture(autouse=True)
+def isolate_token_budget_defaults(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep fixture-only tests off production budgets even if another test
+    monkeypatches process-wide budget values through ``os.environ``."""
+    monkeypatch.setenv("LLM_TOKEN_BUDGET_USER_LIMIT", "0")
+    monkeypatch.setenv("LLM_TOKEN_BUDGET_PLATFORM_DAILY_LIMIT", "0")
+    monkeypatch.setenv("LLM_TOKEN_BUDGET_USER_PERIOD_DAYS", "30")
+    monkeypatch.setenv("LLM_TOKEN_BUDGET_RESERVATION_TTL_SECONDS", "3600")
+    yield
 
 # Clear the vendor fetchers' statefiles before the test session so dedupe
 # tests do not see URLs left behind by prior runs. Each test that wants

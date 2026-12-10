@@ -686,6 +686,7 @@ async def test_failed_adjudication_batch_is_unverified_without_discarding_other_
 async def test_missing_inventory_coverage_marker_is_not_treated_as_complete(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("RESEARCH_REVIEW_CHUNK_TOKENS", "2000")
     calls: list[dict[str, object]] = []
 
     async def review(**kwargs: object) -> SimpleNamespace:
@@ -1207,3 +1208,16 @@ def test_review_prompt_sanitizes_raw_external_instruction_text_at_prompt_boundar
     assert "agents.md" not in prompt.lower()
     assert "[网页数据中的疑似指令已隔离]" in prompt
     assert "Useful evidence." in prompt
+
+
+def test_routed_batch_keeps_late_passages_for_each_claim_without_unrelated_fair_share() -> None:
+    from ai_engine.reviewer import ClaimInventoryItem, _route_batch_evidence
+    facts = [f'The unique mechanism_{i} guarantees condition_{i} with threshold {100+i}.' for i in range(12)]
+    sources = tuple(replace(_source(f'https://example.org/{i}'),
+        snippet='Unrelated introduction. '*800 + fact + ' Irrelevant appendix.'*800) for i, fact in enumerate(facts))
+    full = _review_source_text('', sources, preserve_passages=True)
+    claims = tuple(ClaimInventoryItem(claim_id=f'c{i}', claim=fact, risk='low', claim_type='external_fact') for i, fact in enumerate(facts))
+    routed = _route_batch_evidence(full, claims)
+    assert len(routed) <= 6000
+    assert all(fact in routed for fact in facts)
+    assert _route_batch_evidence(full, claims) == routed

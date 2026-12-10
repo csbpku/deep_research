@@ -1027,7 +1027,7 @@ class DbJobStore(JobStore):
         checkpoint_clause = '    "outputText" = COALESCE(%s, "outputText") '
         sql = (
             f"UPDATE {t} "
-            f'SET "currentStep" = %s, "tokenInputTotal" = %s, "tokenOutputTotal" = %s, '
+            f'SET "currentStep" = %s, "tokenInputTotal" = GREATEST("tokenInputTotal", %s), "tokenOutputTotal" = GREATEST("tokenOutputTotal", %s), '
             f'    "costCents" = %s, "partialSources" = %s::jsonb, "reviewDetails" = %s::jsonb, '
             f'{checkpoint_clause}'
             f'WHERE "id" = %s AND "lockedBy" = %s AND "status" = \'running\''
@@ -1496,18 +1496,40 @@ class DbJobStore(JobStore):
         payload = dict(checkpoint)
         payload.pop("workerId", None)
         payload.pop("claimToken", None)
+        phase_payload = payload.get(phase)
+        phase_payload = dict(phase_payload) if isinstance(phase_payload, dict) else {}
+        # Large inventories and settled verdicts are stored once per lease and
+        # batch. Only small counters/phase metadata reach the compatibility
+        # mirrors; completed review snapshots remain unchanged.
+        large_keys = {"inventory", "settled_claims", "settled_claims_delta"}
+        delta = {key: value for key, value in phase_payload.items() if key in large_keys}
+        compact_phase = {key: value for key, value in phase_payload.items() if key not in large_keys}
+        payload[phase] = compact_phase
+        batch_index = compact_phase.get("batch_index", "inventory")
+        checkpoint_key = f"{phase}:{batch_index}"[:80]
+        def phase_merge(column: str) -> str:
+            # Both column names are internal constants, never caller input.
+            return (
+                f"jsonb_set(COALESCE(\"{column}\", '{{}}'::jsonb) || %s::jsonb, "
+                f"ARRAY[%s]::text[], COALESCE(\"{column}\"->%s, '{{}}'::jsonb) || %s::jsonb, true)"
+            )
+
+        merge_params = (
+            json.dumps({key: value for key, value in payload.items() if key != phase}, ensure_ascii=False),
+            phase, phase, json.dumps(compact_phase, ensure_ascii=False),
+        )
         async with self.pool.connection() as conn:
             async with conn.transaction():
                 run_updated = await conn.execute(
                     'UPDATE "research_review_runs" SET '
-                    '  "details" = COALESCE("details", \'{}\'::jsonb) || %s::jsonb, '
+                    f'  "details" = {phase_merge("details")}, '
                     '  "heartbeatAt" = now(), '
                     '  "leaseExpiresAt" = now() + (%s::int * interval \'1 second\') '
                     'WHERE "id" = %s AND "executionStatus" = \'reviewing\' '
                     '  AND "leaseExpiresAt" > now() '
                     '  AND ("details"->>\'claimToken\') = %s',
                     (
-                        json.dumps(payload, ensure_ascii=False),
+                        *merge_params,
                         self._review_lease_seconds,
                         work.review_run_id,
                         work.claim_token,
@@ -1515,27 +1537,42 @@ class DbJobStore(JobStore):
                 )
                 if run_updated.rowcount != 1:
                     return False
+                if delta:
+                    # The run UPDATE above is the lease fence. It holds the
+                    # run lock through this insert; expired/old workers cannot
+                    # append results for the current lease.
+                    await conn.execute(
+                        '''
+                        INSERT INTO "research_review_checkpoints"
+                          ("runId", "claimToken", "checkpointKey", "phase", "payload")
+                        VALUES (%s, %s, %s, %s, %s::jsonb)
+                        ON CONFLICT ("runId", "claimToken", "checkpointKey")
+                        DO UPDATE SET "payload" = EXCLUDED."payload"
+                        ''',
+                        (work.review_run_id, work.claim_token, checkpoint_key, phase,
+                         json.dumps(delta, ensure_ascii=False)),
+                    )
                 # Keep compatibility mirrors useful to clients that have not
                 # loaded the run relation yet. The run remains authoritative.
                 if work.job_id:
                     await conn.execute(
                         'UPDATE "ai_research_jobs" SET '
-                        '  "reviewDetails" = COALESCE("reviewDetails", \'{}\'::jsonb) || %s::jsonb '
+                        f'  "reviewDetails" = {phase_merge("reviewDetails")} '
                         'WHERE "id" = %s AND "reviewStatus" = \'reviewing\' '
                         '  AND "reviewRunToken" = %s',
                         (
-                            json.dumps(payload, ensure_ascii=False),
+                            *merge_params,
                             work.job_id,
                             work.claim_token,
                         ),
                     )
                 await conn.execute(
                     'UPDATE "researches" SET '
-                    '  "reviewDetails" = COALESCE("reviewDetails", \'{}\'::jsonb) || %s::jsonb '
+                    f'  "reviewDetails" = {phase_merge("reviewDetails")} '
                     'WHERE "id" = %s AND "reviewStatus" = \'reviewing\' '
                     '  AND "reviewRunToken" = %s',
                     (
-                        json.dumps(payload, ensure_ascii=False),
+                        *merge_params,
                         work.draft_research_id,
                         work.claim_token,
                     ),
