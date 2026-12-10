@@ -8,7 +8,7 @@ so that we'd catch a future contract change or auth wall before users do.
 
 What this script does NOT do:
   * Does not touch the database — read-only against public sources.
-  * Does not call gpt-researcher / LLM paths.
+  * Does not call research adapters / LLM paths.
   * Does not write back to ``radar_sources`` — that is left to the real
     sync_runner; this script only answers the question "how many sources
     returned < 1 candidate from the public endpoint right now?".

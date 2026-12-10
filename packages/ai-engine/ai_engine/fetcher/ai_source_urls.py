@@ -377,7 +377,7 @@ async def _fetch_via_arxiv_radar(
     of the AI engine pipeline does not need to know which fetcher served
     the document. When the radar fetcher returns nothing (off-topic,
     rate-limited, blocked), we surface ``is_accessible=False`` so the
-    source policy in ``adapters/gpt_researcher.py`` can fall back to
+    source policy in ``adapters/direct.py`` can fall back to
     auto-search.
     """
     try:

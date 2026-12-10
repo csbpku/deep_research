@@ -252,7 +252,7 @@ configure_llm_provider() {
         OPENAI_BASE_URL_VAL="$LLM_BASE_URL_VAL"
         ANTHROPIC_KEY=""; ANTHROPIC_BASE_URL_VAL=""
       else
-        ADAPTER_VAL="gpt_researcher"
+        ADAPTER_VAL="direct"
         MINIMAX_BASE_URL_VAL="${MINIMAX_BASE_URL_VAL:-https://api.minimaxi.com/v1}"
         DEEPSEEK_BASE_URL_VAL="${DEEPSEEK_BASE_URL_VAL:-https://api.deepseek.com/v1}"
         prompt "MiniMax base URL" "$MINIMAX_BASE_URL_VAL" MINIMAX_BASE_URL_VAL
@@ -313,7 +313,7 @@ configure_llm_provider() {
       ;;
   esac
 
-  ADAPTER_VAL="gpt_researcher"
+  ADAPTER_VAL="direct"
   select_llm_model "$LLM_PROTOCOL_VAL" "$LLM_BASE_URL_VAL" "${ANTHROPIC_KEY:-$OPENAI_KEY}" "$existing_model" \
     || fail "No LLM model selected"
   RESEARCH_LLM_VAL="${LLM_PROTOCOL_VAL}:${SELECTED_LLM_MODEL}"

@@ -12,7 +12,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from ai_engine.adapters.gpt_researcher import GptResearcherAdapter
+from ai_engine.adapters.direct import DirectResearchAdapter
 from ai_engine.llm import client
 from ai_engine.llm.client import TextGenerationResult
 from ai_engine.radar.distilled_scorer import score_with_llm
@@ -113,7 +113,7 @@ async def test_budget_deferral_is_durable_and_paid_usage_reconciles(monkeypatch)
         result = await run_radar_pipeline(
             pool,
             source_ids={sid},
-            adapter=GptResearcherAdapter(),
+            adapter=DirectResearchAdapter(),
             fetchers={"arxiv": fetcher},
             document_fetcher=no_fetch,
             distilled_scorer=score_with_llm,
@@ -123,8 +123,10 @@ async def test_budget_deferral_is_durable_and_paid_usage_reconciles(monkeypatch)
         assert len(result.sync.runs) == 1  # No whole-source retry after local budget.
         run = result.sync.runs[0]
         assert run.status == "partial" and run.error_code == "MODEL_WORK_BUDGET_EXCEEDED"
-        assert len(wire_calls) == 3  # One brief+score; next brief paid, score denied.
-        assert (run.token_input_total, run.token_output_total) == (60, 30)
+        # Score-First spends the first calls on scoring. The third score is
+        # denied before a brief is ever generated for a non-noise candidate.
+        assert len(wire_calls) == 2
+        assert (run.token_input_total, run.token_output_total) == (40, 20)
         async with pool.connection() as c:
             old = await (
                 await c.execute('SELECT body,"distilledScore" FROM summaries WHERE id=%s', (old_summary,))
@@ -145,13 +147,13 @@ async def test_budget_deferral_is_durable_and_paid_usage_reconciles(monkeypatch)
                     (run.run_id,),
                 )
             ).fetchone()
-            assert (recorded["tokenInputTotal"], recorded["tokenOutputTotal"]) == (60, 30)
+            assert (recorded["tokenInputTotal"], recorded["tokenOutputTotal"]) == (40, 20)
             audit = await (
                 await c.execute(
                     'SELECT COALESCE(sum("inputTokens"),0) AS inp, COALESCE(sum("outputTokens"),0) AS out FROM llm_usage_events'
                 )
             ).fetchone()
-            assert (audit["inp"] - before_usage["inp"], audit["out"] - before_usage["out"]) == (60, 30)
+            assert (audit["inp"] - before_usage["inp"], audit["out"] - before_usage["out"]) == (40, 20)
     finally:
         await pool.close()
 
@@ -229,14 +231,16 @@ async def test_abstract_noise_is_pending_and_next_sync_does_not_pay_again(monkey
             result = await run_radar_pipeline(
                 pool,
                 source_ids={sid},
-                adapter=GptResearcherAdapter(),
+                adapter=DirectResearchAdapter(),
                 fetchers={"arxiv": fetcher},
                 document_fetcher=no_fetch,
                 distilled_scorer=score_with_llm,
                 triggered_by="admin",
             )
             assert result.sync.runs[0].total_new == 0
-        assert len(calls) == 2
+        # Score-First scores the abstract once. A confirmed-noise result does
+        # not pay for a separate brief call on the first or subsequent sync.
+        assert len(calls) == 1
         async with pool.connection() as c:
             rows = await (
                 await c.execute(

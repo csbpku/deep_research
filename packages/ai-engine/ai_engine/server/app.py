@@ -197,7 +197,7 @@ def _is_idempotency_replay(existing: JobRowView | None, requested_job_id: str) -
 async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     structlog.get_logger("ai_engine.server").info(
         "ai-engine.boot",
-        extra={"adapter": os.environ.get("AI_ENGINE_ADAPTER", "gpt_researcher")},
+        extra={"adapter": os.environ.get("AI_ENGINE_ADAPTER", "direct")},
     )
     # W2 review 修正:process-level store singleton,所有 endpoint / 后台
     # task 共享同一个 instance。否则每次请求新建,POST 写进去的 job 在
@@ -1762,7 +1762,7 @@ class SubmitAiJobBody(BaseModel):
     topic: str = Field(min_length=2, max_length=200)
     context: str | None = Field(default=None, max_length=128000)
     report_type: ReportType = Field(default="research_report")
-    # P1.8: reportLength scales gpt-researcher's TOTAL_WORDS / MAX_URLS_TO_SCRAPE
+    # P1.8: reportLength scales DirectResearchAdapter's report and URL budget
     # (deep preset allows up to 48 captured web sources).
     source_policy: SourcePolicy = Field(default="prefer_user_sources")
     report_length: str = Field(default="standard")  # brief | standard | deep

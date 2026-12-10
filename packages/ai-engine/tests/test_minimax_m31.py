@@ -102,26 +102,3 @@ def test_default_primary_models_are_m31(monkeypatch):
         monkeypatch.delenv(key, raising=False)
     assert resolve_route("research").model == "MiniMax-M3.1-Flash"
     assert resolve_route("utility").model == "MiniMax-M3.1-Flash"
-
-
-async def test_gpt_researcher_passes_m31_research_effort(monkeypatch):
-    from ai_engine.adapters import gpt_researcher as adapter
-
-    captured = {}
-
-    class Provider:
-        async def get_chat_response(self, *args, **kwargs):
-            return "research result"
-
-    def get_llm(provider, **kwargs):
-        captured.update(kwargs)
-        return Provider()
-
-    monkeypatch.setattr(adapter._llm_mod, "get_llm", get_llm)
-    monkeypatch.setattr(adapter._llm_mod, "SUPPORT_REASONING_EFFORT_MODELS", ["MiniMax-M3.1-Flash"])
-    result = await adapter._llm_mod.create_chat_completion(
-        messages=[{"role": "user", "content": "test"}],
-        model="MiniMax-M3.1-Flash", llm_provider="openai",
-    )
-    assert result == "research result"
-    assert captured["reasoning_effort"] == "high"

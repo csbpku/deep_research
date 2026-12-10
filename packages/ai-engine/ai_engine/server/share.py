@@ -536,7 +536,7 @@ async def _summarise_via_adapter(
     name = getattr(adapter, "name", None)
     if name != "claude":
         return None
-    # For GptResearcherAdapter, we don't have a 1-shot summary endpoint, so
+    # Summary prompts use the adapter contract; no provider-specific endpoint
     # we keep the markdown body. W5 worker will replace this with
     # the real summary pipeline once `summary_brief` supports a
     # single-source input.

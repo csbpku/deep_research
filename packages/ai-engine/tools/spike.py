@@ -11,10 +11,10 @@ Runs a topic through a chosen adapter and records 7 metrics:
 
 The harness delegates
 to `build_adapter()` (same factory the server uses), so it Just Works when
-`AI_ENGINE_ADAPTER=gpt_researcher` is set in the environment.
+`AI_ENGINE_ADAPTER=direct` is set in the environment.
 
 Usage:
-    AI_ENGINE_ADAPTER=gpt_researcher uv run python tools/spike.py --adapter gpt_researcher
+    AI_ENGINE_ADAPTER=direct uv run python tools/spike.py --adapter direct
     uv run python tools/spike.py --adapter fake
 """
 
@@ -45,7 +45,7 @@ from ai_engine.contracts.states import (  # noqa: E402
 from ai_engine.job_runner.runner import run_one_available_job  # noqa: E402
 from ai_engine.job_runner.store import InMemoryJobStore, make_job_snapshot  # noqa: E402
 
-SUPPORTED_ADAPTERS = ("fake", "gpt_researcher")
+SUPPORTED_ADAPTERS = ("fake", "direct")
 
 DEFAULT_TOPICS = [
     "2025 年大模型 Agent 框架对比",

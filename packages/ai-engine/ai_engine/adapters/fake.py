@@ -62,7 +62,7 @@ class _Job:
     error_message: str | None = None
     body: str = ""
     # W7 (工程师 B): mark output as inferred when no source was
-    # captured (mirrors GptResearcherAdapter.inferred for the contract).
+    # captured (mirrors the production adapter's inferred-output contract).
     inferred: bool = False
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -388,7 +388,7 @@ def _estimate_cost_cents(token_in: int, token_out: int) -> int:
     """Rough cost estimate — uses Claude Sonnet 4.5 list price as default.
 
     Override per env (COST_PER_1M_INPUT_CENTS / COST_PER_1M_OUTPUT_CENTS)
-    so spike reports can switch to gpt-researcher pricing without code.
+    so spike reports can override provider pricing without code.
 
     Default: $3 / 1M input, $15 / 1M output → 0.3 cents / 1k in,
     1.5 cents / 1k out. Returns integer cents.

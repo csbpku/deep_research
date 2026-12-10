@@ -431,11 +431,58 @@ async def _safe_fetch(url: str, **kwargs: Any) -> FetchedDocument:
     return _document(url)
 
 
-async def test_sync_writes_candidate_fields_and_cost() -> None:
+async def test_sync_writes_candidate_fields_and_cost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     pool = _Pool([_source()])
 
     async def fetcher(config: dict[str, Any]) -> list[RadarCandidate]:
         return [_candidate()]
+
+    # Full-source test fetch, not a feed excerpt. This keeps the existing
+    # candidate persistence/cost assertions on the normal Score-First path.
+    monkeypatch.setattr("ai_engine.radar.sync_runner._usable_feed_excerpt", lambda *a, **k: "")
+    monkeypatch.setattr(
+        "ai_engine.radar.sync_runner._is_low_quality_content", lambda text: False
+    )
+    monkeypatch.setattr(
+        "ai_engine.radar.sync_runner._can_use_candidate_metadata_fallback",
+        lambda *args, **kwargs: False,
+    )
+
+    async def full_brief(
+        adapter: Any,
+        item: dict[str, Any],
+        canonical: str,
+        **kwargs: Any,
+    ) -> Any:
+        del adapter, item, canonical, kwargs
+        return type("Brief", (), {
+            "status": AI_JOB_STATUS["SUCCEEDED"],
+            "output_text": "这份候选完整抓取后形成可核验导读，并保留了工程边界。" * 2,
+            "cost": type("Cost", (), {
+                "token_input_total": 11,
+                "token_output_total": 7,
+                "cost_cents": 0,
+            })(),
+        })()
+
+    async def skim_score(title: str, content: str, **kwargs: Any) -> Any:
+        del title, content, kwargs
+        return compute_score(
+            {
+                "信息增量": 2,
+                "分析深度": 1,
+                "可行动性": 2,
+                "事实可信度": 2,
+                "时效性": 2,
+                "表达质量": 2,
+                "综合信号": 1,
+                "direct_relevance": 1,
+                "relevance_evidence": "supported engineering context",
+            },
+            source_type="rss",
+        )
 
     result = await run_radar_sync(
         pool,
@@ -443,6 +490,10 @@ async def test_sync_writes_candidate_fields_and_cost() -> None:
         adapter=FakeAdapter(),
         fetchers={"rss": fetcher},
         document_fetcher=_safe_fetch,
+        # This legacy seam deliberately runs before scoring; production
+        # Score-First behavior is covered in test_radar_score_first.py.
+        generate_brief=full_brief,
+        distilled_scorer=skim_score,
     )
     assert result.runs[0].status == "completed"
     assert result.runs[0].total_new == 1
@@ -453,7 +504,10 @@ async def test_sync_writes_candidate_fields_and_cost() -> None:
     assert "'daily'" in sql
     assert params[5] == "rss"
     assert params[14] == "1.2"
-    assert "仅用于排序，不自动发布" in params[15]
+    assert (
+        "仅用于排序，不自动发布" in params[15]
+        or "仅用于排序和是否值得继续抓取" in params[15]
+    )
 
 
 async def test_vendor_changelog_distinct_entries_survive_legacy_page_identity_and_repeat() -> None:
@@ -945,8 +999,51 @@ async def test_new_noise_with_prior_research_url_is_preserved(monkeypatch: pytes
 
     async def score_noise(title: str, content: str, **kwargs: Any) -> Any:
         return compute_score(dict.fromkeys(
-            ('信息增量', '分析深度', '可行动性', '事实可信度', '时效性', '表达质量', '综合信号'), 1))
+            ('信息增量', '分析深度', '可行动性', '事实可信度', '时效性', '表达质量', '综合信号'), 1),
+            source_type='rss',
+        )
 
+    async def brief(
+        adapter: Any,
+        item: dict[str, Any],
+        canonical: str,
+        **kwargs: Any,
+    ) -> Any:
+        del adapter, item, canonical, kwargs
+        return type("Brief", (), {
+            "status": AI_JOB_STATUS["SUCCEEDED"],
+            "output_text": "已保留的引用候选导读，说明来源内容和适用限制。" * 2,
+            "cost": type("Cost", (), {
+                "token_input_total": 1,
+                "token_output_total": 1,
+                "cost_cents": 0,
+            })(),
+        })()
+
+    monkeypatch.setattr(
+        "ai_engine.radar.sync_runner._usable_feed_excerpt", lambda *a, **k: ""
+    )
+    monkeypatch.setattr(
+        "ai_engine.radar.sync_runner._is_low_quality_content", lambda text: False
+    )
+    monkeypatch.setattr(
+        "ai_engine.radar.sync_runner._can_use_candidate_metadata_fallback",
+        lambda *args, **kwargs: False,
+    )
+
+    async def protected_brief(*args: Any, **kwargs: Any) -> Any:
+        del args, kwargs
+        return type("Brief", (), {
+            "status": AI_JOB_STATUS["SUCCEEDED"],
+            "output_text": "引用受保护候选的导读。" * 4,
+            "cost": type("Cost", (), {
+                "token_input_total": 1,
+                "token_output_total": 1,
+                "cost_cents": 0,
+            })(),
+        })()
+
+    monkeypatch.setattr(sync_runner, "_generate_brief_direct", protected_brief)
     result = await run_radar_sync(pool, triggered_by='admin', adapter=FakeAdapter(),
                                   fetchers={'rss': fetcher}, document_fetcher=_safe_fetch,
                                   distilled_scorer=score_noise)

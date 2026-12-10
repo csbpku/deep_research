@@ -5,7 +5,7 @@
 - 输入：topic_candidates 列表（标题 + 摘要 + tags）。
 - 输出：JSON ``{ tldr, sections, references }`` 写入 topic.synthesisPayload。
 - 失败：不阻断主题创建，标 synthesisErrorCode；Admin 可重试。
-- 模型：复用现有 LLM 客户端（gpt-researcher 抽象），由 ``LLM_MODEL`` 决定。
+- 模型：复用现有共享 LLM 客户端与 canonical 路由。
 - 频率限制：每次循环最多处理 N 个 topic（默认 5），避免 LLM 配额尖峰。
 """
 

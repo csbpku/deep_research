@@ -5,23 +5,23 @@ FastAPI/Python 服务，负责 AI 调研适配、异步任务、技术雷达抓�
 ## 当前能力
 
 - `adapters/`：统一 `ResearchEngineAdapter` 协议，当前运行时使用
-  `gpt_researcher`，`fake` 仅用于测试/CI 或无凭证的 UI walkthrough。
+  `direct`，`fake` 仅用于测试/CI 或无凭证的 UI walkthrough。
 - `job_runner/`：内存/数据库 store、幂等 replay、日配额、lease、reaper、深度研究检查点和独立事实审核队列。
 - `radar/`：GitHub、arXiv、RSS source 管理、抓取、同步、解释、reader quality 和内容审核流水线；真实浏览器渲染审核是可选 profile。
-- `fetcher/`：SSRF-safe URL fetch 与 source URL 处理（gpt-researcher 内部使用 Tavily/DuckDuckGo 作为 retriever；该配置来自 `RETRIEVER` env，不再走我们 fetcher 目录）。
+- `fetcher/`：SSRF-safe URL fetch 与 source URL 处理；DirectResearchAdapter 使用 Tavily 或线程化的 DDGS 检索。
 - `server/`：health、AI job、独立 fact-review worker、radar sync、share submission 和 chat endpoints。
 - 顶层 worker：文件导入与分享提交处理。
 
 AI 调研当前支持四种产物：`research_report`（可编辑研究稿）、`summary_brief`（快速判断，不承诺完整检索或逐条事实审核）、`slides`（可编辑 Markdown 按页提纲，不承诺 `.pptx`）和 `web_brief`（从同一研究稿直接派生的响应式阅读版）。`succeeded` 表示研究执行产出了可读结果；事实审核通过前不能把结论描述为已核验或允许发布。深度任务可在写作/审核边界保留只读检查点，不能借此创建可发布草稿。
 
-`gpt-researcher` 是当前运行时主适配（ADR 0004 复评通过）；`fake` 是测试/CI fallback。Claude 适配（`adapters/claude.py`）已从 `build_adapter` 工厂移除，历史 spike 报告保留在 `reports/`，引擎选型见 `docs/decisions/0004-ai-engine-selection.md`。默认 retriever 通过 `RETRIEVER` env 切换（`tavily` / `duckduckgo` / `google` 等，由 gpt-researcher 内部负责；本仓库不直接调用 Tavily）。只有 `RETRIEVER=tavily` 时才需要 `TAVILY_API_KEY`。
+`DirectResearchAdapter` 是当前运行时主适配；`fake` 是测试/CI fallback。Claude 适配（`adapters/claude.py`）已从 `build_adapter` 工厂移除，历史 spike 报告保留在 `reports/`，引擎选型见 `docs/decisions/0004-ai-engine-selection.md`。检索通过 `RETRIEVER` env 选择 Tavily 或 DDGS；只有使用 Tavily 时才需要 `TAVILY_API_KEY`。
 
 ### LLM 配置真相源
 
 - 运行时只配置三层 `<provider>:<model>` 路由：`RESEARCH_LLM`（完整调研）、
   `UTILITY_LLM`（评分、摘要、审核、聊天）和 `FALLBACK_LLM`（统一备用）。
   `SMART_LLM` / `FAST_LLM` / `STRATEGIC_LLM` / `BRIEF_LLM` 仅作为
-  gpt-researcher 兼容镜像，不应再作为业务模块的配置入口。
+  旧配置兼容镜像，不应再作为业务模块的配置入口。
 - `scripts/setup.sh` 会按兼容端点的 `/models` 返回值选择模型，接口不可发现时
   允许手动输入，并把所选模型写入四个槽位。`--quick`/fake 模式会写入
   `anthropic:deepseek-v4-flash`，但不会发起真实 LLM 调用。
@@ -48,7 +48,7 @@ GitHub Repo 的 Zread 文档按以下顺序获取：先读取 Zread 已经公开
 ```text
 packages/ai-engine/
 ├── ai_engine/
-│   ├── adapters/           # gpt-researcher / fake adapter
+│   ├── adapters/           # direct / fake adapter
 │   ├── contracts/          # packages/shared 状态和错误码的 Python 镜像
 │   ├── fetcher/            # SSRF-safe fetch、Tavily、source URLs
 │   ├── ingestion/          # 摘要摄取流水线

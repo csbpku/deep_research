@@ -68,10 +68,10 @@ standalone 镜像仍要求构建阶段使用完整依赖；优化目标是 runne
 
 AI engine 镜像偏大的原因有两层：
 
-1. 研究引擎和雷达正文处理确实需要较重的 Python 依赖，包括 `gpt-researcher` 的 `unstructured` 链路、`PyMuPDF` 和 `litellm`。其中 Python 3.11 下的 `unstructured` 会带入 `spacy`、`numba` 和 `llvmlite`，不能只按包名删除，否则会破坏真实研究或 arXiv PDF enrichment。未被本项目实际导入的直接 `faiss-cpu` 和 `arxiv-mcp-server` 依赖已移除，保留 gpt-researcher 自身的依赖闭包。
+1. 研究引擎和雷达正文处理保留 `PyMuPDF`、trafilatura、BeautifulSoup 与 HTTP 客户端等实际运行依赖。原生 DirectResearchAdapter 已取代 `gpt-researcher`、`litellm`、`langchain-*`、`unstructured`、`spacy` 和 `numba`；镜像与锁文件不再携带这条旧依赖闭包。
 2. 旧 Dockerfile 在 runtime 中复制 `.venv` 后再执行递归 `chown -R`，会把整份依赖树重新写入一个镜像 layer。VPS 上的 `2.21GB` 镜像 history 已观察到该重复层约 `1.04GB`。
 
-当前 `ai-engine.Dockerfile` 已用 `COPY --chown` 在复制时设置属主，只复制运行时需要的 `ai_engine`、`configs` 和 `scripts`；根 `.dockerignore` 也排除了测试、报告和本地缓存。`ai_engine.adapters` 对 gpt-researcher 使用真正的懒加载，纯雷达工具和测试不会在导入阶段提前加载整套研究依赖。这样先消除 Docker layer 重复，再评估是否把深度研究依赖拆成独立 worker 镜像，避免为了体积牺牲现有功能。
+当前 `ai-engine.Dockerfile` 已用 `COPY --chown` 在复制时设置属主，只复制运行时需要的 `ai_engine`、`configs` 和 `scripts`；根 `.dockerignore` 也排除了测试、报告和本地缓存。`ai_engine.adapters` 对具体引擎保持懒加载，纯雷达工具和测试不会在导入阶段提前加载研究链路。
 
 生产 registry 覆盖还把连接池和后台并发调到资源受限 VPS 的保守档：DB pool `1/4`、source `2`、candidate `1`、LLM `3`、scoring `2`、enrichment `1`，并将 Node heap 上限设为 `256 MiB`。这会牺牲部分雷达批处理吞吐，但能把并发峰值限制在可控范围；本地开发 Compose 仍使用原来的高吞吐默认值。
 
@@ -281,7 +281,7 @@ main deployment. Preserve its checkpoint, deletion archives and verified backup.
 
 ## 小规格主机预算与边缘契约
 
-默认四服务的硬内存上限为 PostgreSQL 512 MiB、Web 384 MiB（V8 old-space 256 MiB）、AI engine 640 MiB、nginx 64 MiB，合计 1,600 MiB。1.8 GiB 主机约余 243 MiB 给操作系统与 Docker；上限不是实际 RSS 或突发负载验收结果。现役重依赖导入峰值已达 326 MiB，AI engine 过渡期使用 640 MiB；待 P2-1 剥离 `gpt-researcher` / `litellm` 后收紧至 512 MiB。该预算仍需真实并发模型与解析负载验收。
+默认四服务的硬内存上限为 PostgreSQL 512 MiB、Web 384 MiB（V8 old-space 256 MiB）、AI engine 512 MiB、nginx 64 MiB，合计 1,472 MiB。1.8 GiB 主机约余 371 MiB 给操作系统与 Docker；上限不是实际 RSS 或突发负载验收结果。AI engine 容量已在 Direct-only 依赖集上验证冷启动和 512 MiB 限制，真实生产并发仍持续观测。
 
 PostgreSQL 使用 128 MB shared_buffers、384 MB effective_cache_size、4 MB work_mem、40 个最大连接及 SSD/autovacuum 参数；effective_cache_size 是规划估算，work_mem 按每个执行节点分配。Web Prisma 池固定为 10 个连接、等待 30 秒。独立 repair/browser-review 及 AnythingLLM 不在默认四服务预算内；不要在相同主机上无预算并发开启。
 

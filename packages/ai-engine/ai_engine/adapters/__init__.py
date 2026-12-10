@@ -1,17 +1,16 @@
 """Research engine adapter layer.
 
-Exposes a single Protocol — `ResearchEngineAdapter` — that the worker
-calls regardless of whether the underlying engine is `fake` or
-`gpt_researcher`. Business code never depends on a vendor's data shape
-(see IMPLEMENTATION_PLAN §一全局 DoD "业务层不直接依赖 gpt-researcher 数据结构").
+Exposes a single Protocol — `ResearchEngineAdapter` — that workers call
+regardless of whether the implementation is ``fake`` or the native ``direct``
+engine. Business code never depends on a vendor SDK data shape.
 
 Subpackages:
 - ai_engine.adapters.base           — Protocol + Pydantic DTOs
 - ai_engine.adapters.fake           — deterministic in-memory implementation
-- ai_engine.adapters.gpt_researcher — GPT Researcher (primary engine, ADR 0004)
+- ai_engine.adapters.direct — native asynchronous research engine
 
-The factory `build_adapter()` reads `AI_ENGINE_ADAPTER` (default:
-gpt_researcher) so tests and CI can opt into `fake` with zero API keys.
+The factory `build_adapter()` reads `AI_ENGINE_ADAPTER` (default: direct) so
+tests and CI can opt into `fake` with zero API keys.
 """
 
 from __future__ import annotations
@@ -29,12 +28,10 @@ from ai_engine.adapters.base import (
     build_adapter,
 )
 
-# Keep the vendor adapter genuinely lazy. Importing ``ai_engine.adapters`` is
-# part of the FastAPI startup path, while radar-only workers do not need the
-# gpt-researcher dependency tree until a research job is actually executed.
+# Keep concrete engines lazy. Importing ``ai_engine.adapters`` is part of the
+# FastAPI startup path, while radar-only workers do not need research imports.
 if TYPE_CHECKING:
     from ai_engine.adapters.direct import DirectResearchAdapter
-    from ai_engine.adapters.gpt_researcher import GptResearcherAdapter
 
 
 def __getattr__(name: str) -> object:
@@ -42,10 +39,6 @@ def __getattr__(name: str) -> object:
         from ai_engine.adapters.direct import DirectResearchAdapter
 
         return DirectResearchAdapter
-    if name == "GptResearcherAdapter":
-        from ai_engine.adapters.gpt_researcher import GptResearcherAdapter
-
-        return GptResearcherAdapter
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
@@ -54,7 +47,6 @@ __all__ = [
     "AdapterSource",
     "AdapterStatus",
     "CostMetrics",
-    "GptResearcherAdapter",
     "DirectResearchAdapter",
     "ResearchEngineAdapter",
     "ResearchRequest",

@@ -6,7 +6,6 @@ from typing import Any
 
 import pytest
 
-from ai_engine.adapters import gpt_researcher as gr
 from ai_engine.adapters.base import AdapterSource
 from ai_engine.evidence_reconciliation import research_revision_hash
 from ai_engine.fetcher import ai_source_urls
@@ -15,7 +14,6 @@ from ai_engine.job_runner.db_store import DbJobStore
 from ai_engine.job_runner.models import JobSnapshot
 from ai_engine.reviewer import _review_source_text
 from ai_engine.server.app import _make_draft_factory
-from tests.test_research_failure_recovery import configure
 
 
 @pytest.mark.asyncio
@@ -41,7 +39,6 @@ async def test_selected_long_url_retains_text_for_writer_and_reviewer(
     source = fetched.adapter_source
     assert "TaskGroup" in (source.snippet or "")
     assert len(source.snippet or "") <= 12000
-    assert "TaskGroup" in str(gr._append_captured_evidence_to_context("", [source]))
     assert "TaskGroup" in _review_source_text("Compare TaskGroup and gather", (source,))
 
 
@@ -103,43 +100,30 @@ async def test_draft_review_uses_full_revision_hash_not_body_origin_hash() -> No
     assert review[3] != research_revision_hash({"title": "edited title", "body": body})
 
 
-@pytest.mark.asyncio
-async def test_no_source_fails_before_report_writer_at_search_step(monkeypatch: pytest.MonkeyPatch) -> None:
-    adapter, job, _ = configure(monkeypatch)
-    job.sources = []
-    calls: list[str] = []
-
-    class Researcher:
-        def __init__(self, **_: Any) -> None:
-            self.context = ""
-
-        async def conduct_research(self, **_: Any) -> None:
-            pass
-
-        def get_costs(self) -> float:
-            return 0.0
-
-    async def writer(**_: Any) -> str:
-        calls.append("writer")
-        return "Should not be written."
-
-    monkeypatch.setattr(gr, "GPTResearcher", Researcher)
-    monkeypatch.setattr(gr, "_sources_from_researcher", lambda *_: [])
-    monkeypatch.setattr(gr, "_write_report_with_bounded_client", writer)
-    await adapter._run_impl(job)
-    assert calls == []
-    assert job.status == "failed"
-    assert job.error_code == "NO_SOURCES_FOUND"
-    assert job.current_step == "search"
-
-
 def test_comparison_contract_uses_confirmed_dimensions_without_forcing_infrastructure() -> None:
-    prompt = gr._build_grounded_report_prompt(
-        {}, [], topic="比较 Playwright 和 Cypress 的学习曲线", context="确认的决策维度：学习曲线、调试能力"
+    from ai_engine.adapters.research_contracts import _report_output_contract
+
+    prompt = _report_output_contract(
+        "比较 Playwright 和 Cypress 的学习曲线",
+        context="确认的决策维度：学习曲线、调试能力",
     )
     assert "学习曲线" in prompt
+    assert "调试能力" in prompt
     assert "磁盘/运维负担" not in prompt
     assert "回滚与恢复" not in prompt
+
+
+def test_learning_path_contract_keeps_fixed_learning_shape() -> None:
+    from ai_engine.adapters.research_contracts import _report_output_contract
+
+    prompt = _report_output_contract(
+        "学习 PostgreSQL MVCC",
+        context="重点解释快照、长事务风险与一个可运行示例",
+        report_type="learning_path",
+    )
+    assert "90 秒回答" in prompt
+    assert "可运行示例" in prompt
+    assert "自检" in prompt
 
 
 def test_review_uses_only_the_matching_immutable_long_snapshot() -> None:
@@ -261,16 +245,25 @@ async def test_locked_source_selects_multiple_query_relevant_sections(
         source_policy="only_user_sources",
         source_refs=({"type": "url", "value": "https://docs.example.test/tasks", "required": True},),
     )
-    job = gr._Job(request)
-    adapter = object.__new__(gr.GptResearcherAdapter)
-    sources = await adapter._load_locked_user_sources(job)
+    from ai_engine.adapters import direct
+
+    sources = [direct._source("https://docs.example.test/tasks")]
+    async def direct_fetch(url: str) -> FetchedDocument:
+        return await fetch(url)
+    monkeypatch.setattr(direct, "safe_fetch", direct_fetch)
+    job = direct._Job(request)
+    adapter = direct.DirectResearchAdapter()
+    for source in sources:
+        assert source is not None
+        job.sources[source.canonical_key] = source
+    await adapter._capture(job, 1)
+    sources = [source for source in job.sources.values() if source.evidence_status == "fetched"]
     assert sources is not None and len(sources) == 1
     excerpt = sources[0].snippet or ""
     assert len(excerpt) <= 12000
     assert "remaining tasks are cancelled" in excerpt
     assert "return_exceptions=False" in excerpt
     assert "other awaitables continue" in excerpt
-    assert "return_exceptions=False" in str(gr._append_captured_evidence_to_context("", sources))
     assert "return_exceptions=False" in _review_source_text(request.topic, tuple(sources))
     assert sources[0].canonical_key == "https://docs.example.test/tasks"
 

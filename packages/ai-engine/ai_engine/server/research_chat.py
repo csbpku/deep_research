@@ -234,7 +234,7 @@ async def follow_up(
         timeout_seconds=120,
     )
 
-    if adapter.name in {"direct", "gpt_researcher"}:
+    if adapter.name == "direct":
         # Stable report/evidence precedes per-turn history and question. The
         # provider can reuse this prefix across a conversation; changing intent
         # only changes the small variable user message.

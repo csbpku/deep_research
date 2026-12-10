@@ -55,11 +55,11 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | 变量 | 类型 | 说明 | 缺省 |
 |---|---|---|---|
 | `TAVILY_API_KEY` | secret | 外部搜索凭证；仅当 `RETRIEVER=tavily` 时必填，`duckduckgo` 不需要 | 条件必填 |
-| `RESEARCH_LLM` | `provider:model` | 完整 AI 调研主模型；gpt-researcher 兼容槽由它派生 | `minimax:MiniMax-M3.1-Flash` |
+| `RESEARCH_LLM` | `provider:model` | 完整 AI 调研主模型 | `minimax:MiniMax-M3.1-Flash` |
 | `UTILITY_LLM` | `provider:model` | 评分、摘要、审核、聊天等工具型任务主模型 | `minimax:MiniMax-M3.1-Flash` |
 | `TRANSLATION_LLM` | `provider:model` | Reader 文本翻译专用可选快速路由；复用 provider 轻量凭证；空值依次回退 RESEARCH_ASSISTANT_LLM / UTILITY_LLM | 可选 |
 | `FALLBACK_LLM` | `provider:model` | 所有共享调用的独立备用模型 | `deepseek:deepseek-v4-flash` |
-| `SMART_LLM` / `FAST_LLM` / `STRATEGIC_LLM` / `BRIEF_LLM` | `provider:model` | 仅供 gpt-researcher 兼容的 legacy mirror，不作为业务路由真源 | 由 canonical 路由派生 |
+| `SMART_LLM` / `FAST_LLM` / `STRATEGIC_LLM` / `BRIEF_LLM` | `provider:model` | 兼容旧配置，不作为业务路由真源 | 由 canonical 路由派生 |
 | `ANTHROPIC_API_KEY` | secret | Anthropic 兼容 provider 的轻量任务凭证 | 按 provider 必填 |
 | `ANTHROPIC_BASE_URL` | url | DeepSeek / Anthropic / cc-switch 等兼容端点 | 可选 |
 | `ANTHROPIC_API_KEY_HEAVY` | secret | 重量级任务凭证 (Shopee compass gateway);缺省回退 `ANTHROPIC_API_KEY` | 可选 |
@@ -72,7 +72,7 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | `MINIMAX_BASE_URL` | url | MiniMax 模型专用直连 API base | `https://api.minimaxi.com/v1` |
 | `DEEPSEEK_API_KEY` | secret | DeepSeek 模型专用直连凭证；匹配 `deepseek-*` | 可选 |
 | `DEEPSEEK_BASE_URL` | url | DeepSeek 模型专用直连 API base | `https://api.deepseek.com/v1` |
-| `AI_ENGINE_ADAPTER` | str | `gpt_researcher` (默认)、`fake`；`direct` 为黄金门禁前的显式原生候选 | `gpt_researcher` |
+| `AI_ENGINE_ADAPTER` | str | `direct` (默认)、`fake`；未知值失败关闭 | `direct` |
 | `SCORING_PROFILE` | enum: paper/engineering/news | 蒸馏评分受众画像（Distilled v2）；沿用 `tech_blog` 自动映射 `engineering` | `engineering` |
 | `RADAR_DEEPDIVE_ENABLED` | bool | sync 是否抓 originalMarkdown 入摘要（Week 9 feature flag） | `true` |
 | `GH_TOKEN` | secret | GitHub API 配额提升 | 可选 |
@@ -275,14 +275,14 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 ## 9. LLM 分层策略
 
 按调用频率与质量需求拆两层；`_run_brief`、蒸馏评分、AI 追问都属轻量任务,
-gpt-researcher 完整流水线属重量级任务。
+DirectResearchAdapter 完整流水线属重量级任务。
 
 | 任务 | LLM 变量 | 凭证变量 |
 |---|---|---|
 | radar 候选 brief 摘要 (`_run_brief`) | `UTILITY_LLM` | provider 对应 light 凭证 |
 | radar 蒸馏评分 (`anthropic_scorer`) | `UTILITY_LLM` | provider 对应 light 凭证 |
 | AI 追问 (`summary_brief`) | `UTILITY_LLM` | provider 对应 light 凭证 |
-| gpt-researcher 完整流水线 | `RESEARCH_LLM` | provider 对应 heavy 凭证 |
+| DirectResearchAdapter 完整流水线 | `RESEARCH_LLM` | provider 对应 heavy 凭证 |
 
 **向后兼容**：当 `ANTHROPIC_API_KEY_HEAVY` / `ANTHROPIC_BASE_URL_HEAVY` 未设置时,重层
 自动使用 light 凭证,所有任务走同一网关,行为与单 key 部署一致。dev/CI 无需配置

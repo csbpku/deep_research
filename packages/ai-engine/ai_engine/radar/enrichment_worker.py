@@ -310,8 +310,7 @@ async def recover_expired_enrichment_leases(
     return len(rows)
 
 
-# Cap tree nodes to keep payloads bounded; 200 is the gpt-researcher
-# recommendation and matches Phase 2A design.
+# Cap tree nodes to keep payloads bounded and match the enrichment design.
 TREE_NODE_MAX = 200
 # Cap JSONB payload to ~16KB (well under Postgres TOAST).
 ORIGINAL_META_MAX_BYTES = 16_000

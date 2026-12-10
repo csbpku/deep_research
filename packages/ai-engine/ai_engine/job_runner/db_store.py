@@ -2006,7 +2006,7 @@ class DbJobStore(JobStore):
         stale_heartbeat_at = now - timedelta(seconds=self._stale_heartbeat_seconds)
         t = f'"{self._table_name}"'
         # The lease is the authoritative deadline for AI research jobs.
-        # gpt-researcher performs a few synchronous provider/search calls;
+        # Direct research performs a few synchronous provider/search adapters;
         # during one of those calls the asyncio loop can be unable to emit a
         # heartbeat even though the worker is still alive and making progress.
         # Reaping on a stale heartbeat alone therefore turns healthy deep

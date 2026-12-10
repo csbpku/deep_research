@@ -71,11 +71,11 @@ export const CreateAiJobInput = z.object({
   topic: z.string().min(2).max(RESEARCH_INPUT_MAX_CHARS),
   context: z.string().max(RESEARCH_INPUT_MAX_CHARS).optional(),
   reportType: z.enum(['decision_memo', 'comparison_matrix', 'learning_path', 'research_report', 'summary_brief', 'slides', 'web_brief']).default('decision_memo'),
-  // P1.8: reportLength scales gpt-researcher's TOTAL_WORDS / MAX_URLS_TO_SCRAPE.
+  // P1.8: reportLength scales DirectResearchAdapter's report budget/url count.
   // brief  = ~500 words / 5 URLs  (default for summary_brief)
   // standard = 800 words / 10 URLs (legacy default for research_report)
   // deep   = ~3600 words / 48 URLs (deep dive)
-  // The mapping lives in ai_engine.adapters.gpt_researcher; the API just
+  // The mapping lives in the shared adapter contract; the API just
   // echoes the user's pick back so the FE can render progress in real time.
   reportLength: z.enum(['brief', 'standard', 'deep']).default('standard'),
   sourcePolicy: z.enum([SOURCE_POLICY.PREFER_USER_SOURCES, SOURCE_POLICY.ONLY_USER_SOURCES])
