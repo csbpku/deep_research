@@ -415,7 +415,6 @@ export function AiResearchConversation({
   const previousConversationIdRef = useRef<string | null>(conversationId ?? null);
   const loadedConversationIdRef = useRef<string | null>(null);
   const persistenceQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const fromJobAppliedRef = useRef(false);
 
   // Preflight runs once the plan is ready, before the user can start. A slow
   // check downgrades to a warning (never a hard block); a returned failure
@@ -510,8 +509,7 @@ export function AiResearchConversation({
   // submit form from that job so the user edits the previous research
   // instead of retyping it into a blank conversation.
   useEffect(() => {
-    if (!fromJobId || conversationId || fromJobAppliedRef.current) return;
-    fromJobAppliedRef.current = true;
+    if (!fromJobId || conversationId) return;
     let cancelled = false;
     setHydrating(true);
     void fetch(`/api/ai-research/${encodeURIComponent(fromJobId)}`, { cache: 'no-store' })
