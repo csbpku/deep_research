@@ -57,6 +57,8 @@ def read_routing() -> RoutingState:
         return state
     except FileNotFoundError:
         return RoutingState()
+    except RoutingUnavailable:
+        raise
     except (OSError, ValueError) as exc:
         raise RoutingUnavailable("无法读取模型配置，请检查服务端配置文件") from exc
 

@@ -77,6 +77,7 @@ from ai_engine.llm.client import (
     stream_text,
 )
 from ai_engine.llm.config import config_snapshot, resolve_spec
+from ai_engine.llm.routing_store import RoutingUnavailable
 from ai_engine.llm.usage_audit import LlmUsageAttempt, UsageAuditWriter, record_llm_usage
 from ai_engine.llm.db_runtime import LlmDbRuntime, bind_llm_runtime, install_llm_runtime
 from ai_engine.llm.token_budget import (
@@ -1572,7 +1573,10 @@ app.include_router(chat_router)
 app.include_router(research_chat_router)
 app.include_router(personal_knowledge_router)
 
-logger.info("ai-engine.llm.routes", extra={"routes": config_snapshot()})
+try:
+    logger.info("ai-engine.llm.routes", extra={"routes": config_snapshot()})
+except RoutingUnavailable:
+    logger.error("ai-engine.llm.routes_unavailable")
 
 
 # ──────────────────────────────────────────────────────────────────────

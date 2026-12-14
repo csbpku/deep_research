@@ -41,3 +41,6 @@ volumes:
   zread-work:
     external: true
     name: deep-research_zread-work
+  llm-config:
+    external: true
+    name: deep-research_llm-config

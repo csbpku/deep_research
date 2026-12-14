@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { configuredForSlot, incompleteSelection, matchingProviders, splitModelSpec } from './provider-options';
+import { configuredForSlot, incompleteSelection, matchingProviders, providerInfo, splitModelSpec } from './provider-options';
 const providers = [
   { id: 'minimax', lightConfigured: true, heavyConfigured: true, models: [], credentialEnv: 'MINIMAX_API_KEY' },
   { id: 'gemini', lightConfigured: true, heavyConfigured: false, models: [], credentialEnv: 'GEMINI_API_KEY' },
@@ -18,5 +18,13 @@ describe('Reader-style Admin selection', () => {
   it('supports Reader-like Chinese and English provider search', () => {
     expect(matchingProviders(providers, '谷歌')).toEqual([providers[1]]);
     expect(matchingProviders(providers, 'MiniMax 海螺')).toEqual([providers[0]]);
+  });
+  it('marks monochrome provider icons for dark-mode contrast while keeping color icons untouched', () => {
+    for (const id of ['groq', 'openai', 'openrouter']) {
+      expect(providerInfo(id).monochrome).toBe(true);
+    }
+    for (const id of ['minimax', 'deepseek', 'gemini', 'anthropic']) {
+      expect(providerInfo(id).monochrome).toBeUndefined();
+    }
   });
 });

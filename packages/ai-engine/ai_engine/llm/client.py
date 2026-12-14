@@ -1043,10 +1043,16 @@ def _openai_generation_options(
     if disable_thinking and provider == "openai" and model.casefold() in {"gpt-5.1", "gpt-5.2", "gpt-5.4"}:
         return {"max_completion_tokens": max_tokens, "reasoning_effort": "none"}
     if provider == "gemini":
-        gemini_effort = "minimal" if tier == "light" or disable_thinking else "low"
-        if model.startswith("gemini-2.5"):
+        lower = model.casefold()
+        if lower.startswith("gemini-3"):
+            gemini_effort = "minimal" if tier == "light" or disable_thinking else "low"
+            return {"max_tokens": max_tokens, "reasoning_effort": gemini_effort}
+        if lower.startswith("gemini-2.5-flash"):
             gemini_effort = "none" if disable_thinking else "low"
-        return {"max_tokens": max_tokens, "reasoning_effort": gemini_effort}
+            return {"max_tokens": max_tokens, "reasoning_effort": gemini_effort}
+        if lower.startswith("gemini-2.5-pro"):
+            return {"max_tokens": max_tokens, "reasoning_effort": "low"}
+        return {"max_tokens": max_tokens}
     effort = minimax_reasoning_effort(model, tier=tier, disable_thinking=disable_thinking)
     if effort:
         return {"max_completion_tokens": max_tokens, "reasoning_effort": effort}

@@ -173,6 +173,9 @@ def test_gemini_reasoning_is_bounded_for_utility_and_research() -> None:
     assert _openai_generation_options("gemini", "gemini-3.1-flash-lite", 100)["reasoning_effort"] == "minimal"
     assert _openai_generation_options("gemini", "gemini-3.8-flash", 100, tier="heavy")["reasoning_effort"] == "low"
     assert _openai_generation_options("gemini", "gemini-2.5-flash-lite", 100, disable_thinking=True)["reasoning_effort"] == "none"
+    assert _openai_generation_options("gemini", "gemini-2.5-pro", 100, disable_thinking=True)["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in _openai_generation_options("gemini", "gemini-2.0-flash", 100)
+    assert "reasoning_effort" not in _openai_generation_options("gemini", "gemma-3-27b-it", 100, tier="heavy")
 
 
 async def test_directory_only_reads_models_and_never_changes_minimax(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -189,7 +192,7 @@ async def test_directory_only_reads_models_and_never_changes_minimax(monkeypatch
     async with original(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         result = await client.get("/internal/llm-routing/directory?provider=minimax&slot=utility", headers=AUTH)
     assert result.status_code == 200, result.text
-    assert result.json()["models"] == [{"id": "MiniMax-M3.1-Flash", "label": "MiniMax-M3.1-Flash"}]
+    assert result.json()["models"] == [{"id": "MiniMax-M3.1-Flash", "label": "MiniMax M3.1 Flash"}]
     assert [(request.method, request.url.path) for request in requests] == [("GET", "/v1/models")]
     assert requests[0].headers["authorization"] == "Bearer secret-minimax-key"
     assert "secret-" not in result.text and "must-not-leak" not in result.text
@@ -231,3 +234,71 @@ async def test_directory_errors_do_not_expose_provider_body(monkeypatch: pytest.
         response = await client.get("/internal/llm-routing/directory?provider=minimax&slot=utility", headers=AUTH)
     assert response.status_code in {400, 429, 502}
     assert "secret-api-key" not in response.text
+
+
+def test_corrupt_file_does_not_crash_app_import_and_preserves_store_messages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ai_engine.llm.routing_store import config_path
+    path = config_path()
+    assert path is not None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x" * 17000)
+    with pytest.raises(RoutingUnavailable, match="过大"):
+        read_routing()
+    path.write_text('{"revision": 0, "routes": {"utility": null}}')
+    with pytest.raises(RoutingUnavailable, match="无效"):
+        read_routing()
+    path.write_text("{corrupt")
+    env = {**__import__("os").environ, "LLM_ROUTING_CONFIG_PATH": str(path), "INTERNAL_SERVICE_TOKEN": "test-only-ai-engine-token"}
+    proc = subprocess.run(
+        [sys.executable, "-c",
+         "import asyncio, httpx\nfrom ai_engine.server.app import app\n"
+         "async def run():\n"
+         "  async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as c:\n"
+         "    print((await c.get('/healthz')).status_code, (await c.get('/internal/llm-routing', headers={'x-internal-token':'test-only-ai-engine-token'})).status_code)\n"
+         "asyncio.run(run())"],
+        env=env, check=True, capture_output=True, text=True,
+    )
+    assert proc.stdout.strip().splitlines()[-1].endswith("200 503")
+
+
+async def test_openai_proxy_credentials_are_not_borrowed_by_new_vendors(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "secret-openai-proxy")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://proxy.example/v1")
+    providers = {item["id"]: item for item in (await call()).json()["providers"]}
+    for vendor in ("gemini", "groq", "openrouter"):
+        assert not providers[vendor]["lightConfigured"]
+        assert not providers[vendor]["heavyConfigured"]
+        assert (await save({"utility": f"{vendor}:test"})).status_code == 400
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        for vendor in ("gemini", "groq", "openrouter"):
+            res = await client.get(f"/internal/llm-routing/directory?provider={vendor}&slot=utility", headers=AUTH)
+            assert res.status_code == 400
+
+
+async def test_mixed_case_openrouter_free_is_normalized_and_guarded() -> None:
+    assert (await save({"utility": "OpenRouter:openrouter/free"})).status_code == 400
+    res = await save({"utility": "OpenRouter:openrouter/free", "fallback": None})
+    assert res.status_code == 200, res.text
+    assert res.json()["routes"] == {"utility": "openrouter:openrouter/free", "fallback": None}
+    assert resolve_spec("utility") == "openrouter:openrouter/free"
+
+
+async def test_directory_truncates_long_id_fallback_and_uses_anthropic_v1_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ai_engine.server import model_routing as module
+    long_id = "m" * 150
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "secret-anthropic")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://anthropic-proxy.test")
+    requests: list[httpx.Request] = []
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"id": long_id, "display_name": ""}]})
+    original = httpx.AsyncClient
+    monkeypatch.setattr(module, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
+    async with original(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/internal/llm-routing/directory?provider=anthropic&slot=utility", headers=AUTH)
+    assert res.status_code == 200, res.text
+    assert [(r.method, r.url.path) for r in requests] == [("GET", "/v1/models")]
+    assert res.json()["models"] == [{"id": long_id, "label": long_id[:120]}]

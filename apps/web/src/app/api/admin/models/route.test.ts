@@ -51,6 +51,7 @@ describe('Admin model routing boundary', () => {
     mocks.fetch.mockRejectedValueOnce(new Error('connection refused with secret'));
     const response = await GET(new Request('http://localhost/api/admin/models') as never);
     expect(response.status).toBe(503);
+    expect(response.headers.get('cache-control')).toBe('no-store');
     expect(await response.text()).not.toContain('secret');
   });
 });
@@ -70,8 +71,12 @@ describe('model directory BFF', () => {
     expect(await response.json()).toEqual({ provider: 'minimax', slot: 'utility', models: [{ id: 'm', label: 'Model' }] });
   });
   it('rejects arbitrary endpoints and providers before calling engine', async () => {
-    expect((await GET(new Request('http://localhost/api/admin/models?provider=minimax&slot=utility&url=http://localhost') as never)).status).toBe(400);
-    expect((await GET(new Request('http://localhost/api/admin/models?provider=unknown&slot=utility') as never)).status).toBe(400);
+    const badParam = await GET(new Request('http://localhost/api/admin/models?provider=minimax&slot=utility&url=http://localhost') as never);
+    expect(badParam.status).toBe(400);
+    expect(badParam.headers.get('cache-control')).toBe('no-store');
+    const badProvider = await GET(new Request('http://localhost/api/admin/models?provider=unknown&slot=utility') as never);
+    expect(badProvider.status).toBe(400);
+    expect(badProvider.headers.get('cache-control')).toBe('no-store');
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 });

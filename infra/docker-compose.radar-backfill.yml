@@ -17,6 +17,7 @@ services:
       DB_POOL_MAX_SIZE: "2"
       ANYTHINGLLM_ENABLED: "false"
       ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED: "0"
+      LLM_ROUTING_CONFIG_PATH: ""
     volumes:
       - ${RADAR_BACKFILL_DIR:?set maintenance directory}/state:/maintenance
       - ${RADAR_BACKFILL_DIR:?set maintenance directory}/sync_runner.py:/app/ai_engine/radar/sync_runner.py:ro

@@ -39,6 +39,7 @@ import {
   UserPlus,
   Radar as RadarIcon,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Timer,
   X,
@@ -104,7 +105,7 @@ const TABS: { key: Tab; label: string; icon: typeof RadarIcon }[] = [
   { key: 'topics', label: '主题提议', icon: Sparkles },
   { key: 'shares', label: '用户分享', icon: Link2 },
   { key: 'comments', label: '评论提名', icon: Lightbulb },
-  { key: 'models', label: '模型选择', icon: Sparkles },
+  { key: 'models', label: '模型选择', icon: SlidersHorizontal },
   { key: 'llm_usage', label: 'LLM 用量', icon: DollarSign },
   { key: 'users', label: '成员', icon: User },
 ];

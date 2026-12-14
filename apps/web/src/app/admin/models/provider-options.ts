@@ -1,17 +1,17 @@
 import type { RoutingResponse, RoutingSlot } from './contracts';
 
 export type ModelProvider = RoutingResponse['providers'][number];
-const metadata: Record<string, { label: string; subtitle: string; aliases: string; icon: string }> = {
+const metadata: Record<string, { label: string; subtitle: string; aliases: string; icon: string; monochrome?: boolean }> = {
   minimax: { label: 'MiniMax', subtitle: '国内站 / 国际站', aliases: '海螺 minimaxi', icon: 'minimax-color.svg' },
   deepseek: { label: 'DeepSeek', subtitle: '深度求索', aliases: '深度求索', icon: 'deepseek-color.svg' },
   gemini: { label: 'Google Gemini', subtitle: 'Google AI', aliases: '谷歌', icon: 'gemini-color.svg' },
-  groq: { label: 'Groq', subtitle: 'GroqCloud', aliases: '', icon: 'groq.svg' },
-  openrouter: { label: 'OpenRouter', subtitle: '模型聚合服务', aliases: '', icon: 'openrouter.svg' },
-  openai: { label: 'OpenAI', subtitle: 'GPT', aliases: 'ChatGPT', icon: 'openai.svg' },
+  groq: { label: 'Groq', subtitle: 'GroqCloud', aliases: '', icon: 'groq.svg', monochrome: true },
+  openrouter: { label: 'OpenRouter', subtitle: '模型聚合服务', aliases: '', icon: 'openrouter.svg', monochrome: true },
+  openai: { label: 'OpenAI', subtitle: 'GPT', aliases: 'ChatGPT', icon: 'openai.svg', monochrome: true },
   anthropic: { label: 'Anthropic', subtitle: 'Claude', aliases: '克劳德', icon: 'claude-color.svg' },
 };
-export function providerInfo(id: string) {
-  return metadata[id] ?? { label: id || '选择服务商', subtitle: '自定义服务商', aliases: '', icon: 'custom-api.svg' };
+export function providerInfo(id: string): { label: string; subtitle: string; aliases: string; icon: string; monochrome?: boolean } {
+  return metadata[id] ?? { label: id || '选择服务商', subtitle: '自定义服务商', aliases: '', icon: 'custom-api.svg', monochrome: true };
 }
 export function splitModelSpec(spec: string | null | undefined) {
   const index = spec?.indexOf(':') ?? -1;

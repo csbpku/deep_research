@@ -161,10 +161,10 @@ def resolve_route(
             f"unsupported LLM protocol {protocol!r}; expected openai or anthropic"
         )
 
-    native = profile in {"openai", "anthropic"}
+    own_credentials_only = profile in {"openai", "anthropic", "gemini", "groq", "openrouter"}
     api_key, own_url = _tier_pair(profile, tier)
     base_url: str | None = own_url or None
-    if not api_key and not native:
+    if not api_key and not own_credentials_only:
         # Borrowing a wire-protocol key (e.g. OPENAI_API_KEY for a minimax
         # route) is only safe when the protocol's base URL is explicitly
         # configured and is the host this route would talk to anyway. A key is

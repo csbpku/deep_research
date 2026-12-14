@@ -44,13 +44,16 @@ class RoutingUpdate(BaseModel):
 
 
 def _is_free_route(spec: str) -> bool:
-    return spec.startswith("openrouter:") and (spec.endswith(":free") or spec == "openrouter:openrouter/free")
+    lower = spec.strip().lower()
+    return lower.startswith("openrouter:") and (lower.endswith(":free") or lower == "openrouter:openrouter/free")
 
 
-def _validate_routes(routes: dict[RoutingSlot, str | None]) -> None:
+def _validate_routes(routes: dict[RoutingSlot, str | None]) -> dict[RoutingSlot, str | None]:
+    normalized: dict[RoutingSlot, str | None] = {}
     for slot, spec in routes.items():
         if spec is None:
             if slot == "fallback":
+                normalized[slot] = None
                 continue
             raise ValueError("只有备用模型可以设为关闭；其他用途请选择模型或环境默认值")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/@+\-]{0,199}", spec):
@@ -60,16 +63,20 @@ def _validate_routes(routes: dict[RoutingSlot, str | None]) -> None:
         tiers: tuple[LlmTier, ...] = ("light", "heavy") if slot == "fallback" else (
             "heavy" if slot == "research" else "light",
         )
+        canonical_spec = spec
         for tier in tiers:
             route = resolve_route(purpose, spec=spec, tier=tier)
             if not route.api_key:
                 raise ValueError(f"{route.vendor} 尚未配置对应用途的服务端 API Key")
+            canonical_spec = f"{route.vendor}:{route.model}"
+        normalized[slot] = canonical_spec
     # Free OpenRouter selections must not silently spend on a paid fallback.
-    effective = [routes.get(purpose, environment_spec(purpose)) for purpose in PURPOSES]
-    fallback = routes.get("fallback", environment_fallback_spec())
+    effective = [normalized.get(purpose, environment_spec(purpose)) for purpose in PURPOSES]
+    fallback = normalized.get("fallback", environment_fallback_spec())
     if any(spec and _is_free_route(spec) for spec in effective):
         if fallback and not _is_free_route(fallback):
             raise ValueError("使用 OpenRouter 免费模型时，请关闭备用模型或选择另一个免费模型")
+    return normalized
 
 
 def routing_view() -> dict[str, Any]:
@@ -109,8 +116,8 @@ async def get_routing() -> dict[str, Any]:
 @router.put("")
 async def put_routing(body: RoutingUpdate) -> dict[str, Any]:
     try:
-        _validate_routes(body.routes)
-        state = await asyncio.to_thread(write_routing, body.routes, body.revision, body.actorId)
+        normalized = _validate_routes(body.routes)
+        state = await asyncio.to_thread(write_routing, normalized, body.revision, body.actorId)
         logger.info("admin.llm_routing.updated", extra={"actor_id": str(body.actorId), "revision": state.revision})
         return await asyncio.to_thread(routing_view)
     except RoutingConflict as exc:
@@ -138,9 +145,14 @@ async def model_directory(provider: DirectoryProvider, slot: RoutingSlot = "util
         raise HTTPException(status_code=503, detail="模型服务地址配置无效，请检查服务端配置")
     headers = ({"x-api-key": route.api_key, "anthropic-version": "2023-06-01"}
                if route.protocol == "anthropic" else {"authorization": f"Bearer {route.api_key}"})
+    models_url = (
+        f"{base.rstrip('/')}/v1/models"
+        if route.protocol == "anthropic" and parsed.path.rstrip("/") == ""
+        else f"{base.rstrip('/')}/models"
+    )
     try:
         async with asyncio.timeout(7), AsyncClient(timeout=5, follow_redirects=False) as client:
-            async with client.stream("GET", f"{base.rstrip('/')}/models", headers=headers) as response:
+            async with client.stream("GET", models_url, headers=headers) as response:
                 if response.status_code in {401, 403}:
                     raise HTTPException(status_code=400, detail="服务商未接受当前凭据，请检查账号权限")
                 if response.status_code == 429:
@@ -150,7 +162,7 @@ async def model_directory(provider: DirectoryProvider, slot: RoutingSlot = "util
                 chunks = bytearray()
                 async for chunk in response.aiter_bytes():
                     chunks.extend(chunk)
-                    if len(chunks) > 2 * 1024 * 1024:
+                    if len(chunks) > 6 * 1024 * 1024:
                         raise HTTPException(status_code=502, detail="模型目录过大，可使用建议项或手动填写")
         payload = json.loads(chunks)
         rows = payload.get("data", payload.get("models")) if isinstance(payload, dict) else None
@@ -169,7 +181,10 @@ async def model_directory(provider: DirectoryProvider, slot: RoutingSlot = "util
                 continue
             name = row.get("display_name") or row.get("displayName") or row.get("name") or model_id
             label = name.strip()[:120] if isinstance(name, str) else model_id
-            models[model_id] = {"id": model_id, "label": label or model_id}
+            final_label = (label or model_id)[:120]
+            existing = models.get(model_id)
+            if existing is None or (existing["label"] == model_id and final_label != model_id):
+                models[model_id] = {"id": model_id, "label": final_label}
         return {"provider": provider, "slot": slot, "models": sorted(models.values(), key=lambda item: item["id"])}
     except HTTPException:
         raise

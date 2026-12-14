@@ -3,7 +3,7 @@ import type { NextRequest } from 'next/server';
 import { apiHandler, parseBody } from '@/lib/api-handler';
 import { requireAdmin } from '@/lib/auth/session';
 import { getWebEnv } from '@/lib/env';
-import { withRequestId } from '@/lib/log';
+import { log, serializeError, withRequestId } from '@/lib/log';
 import { directoryRequest, directoryResponse, routingRequest, routingResponse } from '@/app/admin/models/contracts';
 
 async function proxy(req: NextRequest, actorId: string, body?: unknown, directory?: string) {
@@ -27,8 +27,12 @@ async function proxy(req: NextRequest, actorId: string, body?: unknown, director
       });
     }
     return NextResponse.json((directory ? directoryResponse : routingResponse).parse(data), { headers: { 'cache-control': 'no-store' } });
-  } catch {
-    return NextResponse.json({ message: '模型配置服务暂不可用，请稍后重试', requestId }, { status: 503 });
+  } catch (err) {
+    log.error('api.admin.models', 'proxy failed', { requestId, err: serializeError(err) });
+    return NextResponse.json(
+      { message: '模型配置服务暂不可用，请稍后重试', requestId },
+      { status: 503, headers: { 'cache-control': 'no-store' } },
+    );
   }
 }
 
@@ -38,7 +42,12 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
   const params = new URL(req.url).searchParams;
   if (params.size) {
     const query = directoryRequest.safeParse(Object.fromEntries(params));
-    if (!query.success) return NextResponse.json({ message: '请选择有效的服务商和用途' }, { status: 400 });
+    if (!query.success) {
+      return NextResponse.json(
+        { message: '请选择有效的服务商和用途' },
+        { status: 400, headers: { 'cache-control': 'no-store' } },
+      );
+    }
     return proxy(req, admin.id, undefined, new URLSearchParams(query.data).toString());
   }
   return proxy(req, admin.id);

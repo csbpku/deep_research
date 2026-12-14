@@ -21,7 +21,10 @@ export function ProviderPicker({ label, value, providers, slot, disabled, onChan
       aria-expanded={Boolean(anchor)} aria-haspopup="dialog" aria-controls={anchor ? id : undefined}
       onClick={event => { setSearch(''); setAnchor(event.currentTarget); }}
       sx={{ justifyContent: 'flex-start', textAlign: 'left', py: 1.25, px: 1.5, gap: 1.5, borderColor: 'divider', color: 'text.primary', textTransform: 'none' }}>
-      <Box component="img" src={`/providers/${selected.icon}`} alt="" sx={{ width: 30, height: 30, flexShrink: 0 }} />
+      <Box component="img" src={`/providers/${selected.icon}`} alt="" sx={{
+        width: 30, height: 30, flexShrink: 0,
+        ...(selected.monochrome ? { '.dark &': { filter: 'invert(1)' } } : {}),
+      }} />
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography component="span" variant="subtitle2" sx={{ display: 'block' }}>{selected.label}</Typography>
         <Typography component="span" variant="caption" color="text.secondary">{selected.subtitle}</Typography>
@@ -45,7 +48,10 @@ export function ProviderPicker({ label, value, providers, slot, disabled, onChan
           return <ListItemButton key={provider.id} component="button" type="button" role="option" aria-selected={value === provider.id}
             selected={value === provider.id} onClick={() => { onChange(provider.id); setAnchor(null); }}
             sx={{ gap: 1, border: 1, borderColor: value === provider.id ? 'primary.main' : 'divider', borderRadius: 1.5, p: 1.25, minWidth: 0, textAlign: 'left' }}>
-            <Box component="img" src={`/providers/${info.icon}`} alt="" sx={{ width: 26, height: 26, flexShrink: 0 }} />
+            <Box component="img" src={`/providers/${info.icon}`} alt="" sx={{
+              width: 26, height: 26, flexShrink: 0,
+              ...(info.monochrome ? { '.dark &': { filter: 'invert(1)' } } : {}),
+            }} />
             <Box sx={{ minWidth: 0, flex: 1 }}>
               <Typography variant="subtitle2">{info.label}</Typography>
               <Typography variant="caption" color="text.secondary">{configured ? info.subtitle : '尚未配置凭据'}</Typography>

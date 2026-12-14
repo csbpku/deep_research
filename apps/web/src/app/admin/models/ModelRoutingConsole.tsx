@@ -10,8 +10,13 @@ import { incompleteSelection, providerInfo, splitModelSpec } from './provider-op
 
 type Routes = RoutingResponse['routes'];
 async function readResponse(response: Response): Promise<RoutingResponse> {
-  const data = await response.json() as RoutingResponse & { message?: string };
-  if (!response.ok) throw new Error(data.message || '模型配置请求失败');
+  let data: (RoutingResponse & { message?: string }) | null = null;
+  try {
+    data = await response.json() as RoutingResponse & { message?: string };
+  } catch {
+    data = null;
+  }
+  if (!response.ok || !data) throw new Error(data?.message || '模型配置请求失败');
   return data;
 }
 
@@ -63,7 +68,7 @@ export default function ModelRoutingConsole() {
           onClick={() => { if (draft) mutation.mutate(draft); }}>{mutation.isPending ? '保存中…' : '保存模型选择'}</Button>
         <Button variant="outlined" startIcon={<RefreshCw size={16} />} disabled={mutation.isPending || query.isFetching}
           onClick={() => { setDraft(null); mutation.reset(); void query.refetch(); }}>刷新当前配置</Button>
-        <Button disabled={!data.editable || mutation.isPending} onClick={() => { setDraft({ revision: draft?.revision ?? data.revision, routes: {} }); mutation.reset(); }}>恢复环境默认值</Button>
+        <Button disabled={!data.editable || mutation.isPending || Object.keys(routes).length === 0} onClick={() => { setDraft({ revision: draft?.revision ?? data.revision, routes: {} }); mutation.reset(); }}>恢复环境默认值</Button>
       </Stack>
       {incomplete && <Typography variant="body2" color="text.secondary" role="status">请补齐模型选择，并确认该用途的服务商凭据已配置。</Typography>}
       <Alert severity="info">免费层额度以服务商账号为准。OpenRouter 免费型号需搭配免费备用或关闭备用；Gemini 是否收费取决于项目计费设置。</Alert>

@@ -31,8 +31,13 @@ export function ModelRouteCard({ slot, override, effective, defaultSpec, provide
     queryKey: ['admin-model-directory', providerId, slot], enabled: false, retry: false,
     queryFn: async () => {
       const response = await fetch(`/api/admin/models?${new URLSearchParams({ provider: providerId, slot })}`, { cache: 'no-store' });
-      const data = await response.json() as DirectoryResponse & { message?: string };
-      if (!response.ok) throw new Error(data.message || '未能读取模型列表');
+      let data: (DirectoryResponse & { message?: string }) | null = null;
+      try {
+        data = await response.json() as DirectoryResponse & { message?: string };
+      } catch {
+        data = null;
+      }
+      if (!response.ok || !data) throw new Error(data?.message || '未能读取模型列表');
       return data;
     },
   });
