@@ -88,15 +88,6 @@ export const USER_ROLE = {
 } as const;
 export type UserRole = (typeof USER_ROLE)[keyof typeof USER_ROLE];
 
-// Week 5 雷达：radar_sync_runs.status
-export const RADAR_SYNC_STATUS = {
-  RUNNING: 'running',
-  COMPLETED: 'completed',
-  PARTIAL: 'partial',
-  FAILED: 'failed',
-} as const;
-export type RadarSyncStatus = (typeof RADAR_SYNC_STATUS)[keyof typeof RADAR_SYNC_STATUS];
-
 // Week 5 雷达：radar_feedback.feedbackType
 export const RADAR_FEEDBACK_TYPE = {
   USEFUL: 'useful',
@@ -118,15 +109,6 @@ export const RADAR_JUDGMENT_FEEDBACK_TYPES = [
   'pilot',
   'inaccurate',
 ] as const satisfies readonly RadarFeedbackType[];
-
-// Week 5 雷达：候选处理状态（同步批次内）
-export const RADAR_CANDIDATE_STATUS = {
-  NEW: 'new',
-  INTERPRETED: 'interpreted',
-  SKIPPED: 'skipped',
-  FAILED: 'failed',
-} as const;
-export type RadarCandidateStatus = (typeof RADAR_CANDIDATE_STATUS)[keyof typeof RADAR_CANDIDATE_STATUS];
 
 // Week 6：AI 多轮追问会话状态（架构 §六点一）
 export const AI_CHAT_SESSION_STATUS = {
@@ -183,14 +165,3 @@ export const RESEARCH_TOPIC_RELATION = {
 } as const;
 export type ResearchTopicRelation =
   (typeof RESEARCH_TOPIC_RELATION)[keyof typeof RESEARCH_TOPIC_RELATION];
-
-// ADR 0010: 专题列表筛选
-export const TOPIC_LIST_FILTER = {
-  ALL: 'all',
-  HOT: 'hot',
-  WARMING: 'warming',
-  EMERGING: 'emerging',
-  FOLLOWED: 'followed',
-} as const;
-export type TopicListFilter =
-  (typeof TOPIC_LIST_FILTER)[keyof typeof TOPIC_LIST_FILTER];

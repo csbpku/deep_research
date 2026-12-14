@@ -120,33 +120,6 @@ export const CreateCommentInput = z.object({
 });
 export type CreateCommentInput = z.infer<typeof CreateCommentInput>;
 
-/** Admin 审批（架构 §十七） */
-const KnowledgeDraft = z.object({
-  title: z.string().min(2).max(200),
-  body: z.string().min(20).max(2000),
-  tags: z.array(z.string().min(1).max(40)).max(10).default([]),
-});
-export type KnowledgeDraft = z.infer<typeof KnowledgeDraft>;
-
-export const AdminApprovalInput = z.object({
-  targetType: z.enum(['share_summary', 'nominated_comment']),
-  targetId: z.string().uuid(),
-  decision: z.enum(['approve', 'reject']),
-  // 仅 nominated_comment + approve 时必填；其余组合可选
-  knowledgeDraft: KnowledgeDraft.optional(),
-}).superRefine((data, ctx) => {
-  if (data.targetType === 'nominated_comment' && data.decision === 'approve') {
-    if (!data.knowledgeDraft) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['knowledgeDraft'],
-        message: 'nominated_comment + approve 必须提供 knowledgeDraft',
-      });
-    }
-  }
-});
-export type AdminApprovalInput = z.infer<typeof AdminApprovalInput>;
-
 /** 详情有效阅读事件；eventName/userId/occurredAt 由服务端填写。 */
 export const DetailReadCompletedInput = z.object({
   entityType: z.enum(['summary', 'research']),
@@ -156,14 +129,6 @@ export const DetailReadCompletedInput = z.object({
   idempotencyKey: z.string().uuid(),
 });
 export type DetailReadCompletedInput = z.infer<typeof DetailReadCompletedInput>;
-
-/** succeeded research job 的节省时间反馈。 */
-export const RecordTimeSavedInput = z.object({
-  jobId: z.string().uuid(),
-  minutes: z.number().int().min(0).max(240),
-  idempotencyKey: z.string().uuid(),
-});
-export type RecordTimeSavedInput = z.infer<typeof RecordTimeSavedInput>;
 
 // ADR 0010: Research Brief + 扩展的 AI 调研入参
 
@@ -453,16 +418,6 @@ export const ReadingSessionSchema = ReadingSessionSyncInputSchema.extend({
   updatedAt: z.string().datetime(),
 }).strict();
 export type ReadingSession = z.infer<typeof ReadingSessionSchema>;
-const SourceRefUrlV2 = z.object({
-  type: z.literal('url'),
-  value: z.string().url().max(2048),
-  required: z.boolean().default(false),
-});
-const SourceRefUuidV2 = (literal: 'favorite' | 'research' | 'summary') => z.object({
-  type: z.literal(literal),
-  value: z.string().uuid(),
-  required: z.boolean().default(false),
-});
 
 export const ResearchObjectiveSchema = z.enum([
   RESEARCH_OBJECTIVE.EXPLORE,
@@ -535,10 +490,10 @@ export const ResearchBriefSchema = z.object({
   sourcePolicy: z.enum(['prefer_user_sources', 'only_user_sources'])
     .default('prefer_user_sources'),
   contextRefs: z.array(z.discriminatedUnion('type', [
-    SourceRefUrlV2,
-    SourceRefUuidV2('favorite'),
-    SourceRefUuidV2('research'),
-    SourceRefUuidV2('summary'),
+    SourceRefUrl,
+    SourceRefUuid('favorite'),
+    SourceRefUuid('research'),
+    SourceRefUuid('summary'),
   ])).max(10).default([]),
   primaryTopicId: z.string().uuid().optional(),
   outputType: ResearchOutputTypeSchema.default('markdown'),
@@ -567,10 +522,10 @@ export const CreateAiJobInputV2 = z.object({
   sourcePolicy: z.enum(['prefer_user_sources', 'only_user_sources']).default('prefer_user_sources'),
   maxUrlsToScrape: z.number().int().min(5).max(48).optional(),
   sourceRefs: z.array(z.discriminatedUnion('type', [
-    SourceRefUrlV2,
-    SourceRefUuidV2('favorite'),
-    SourceRefUuidV2('research'),
-    SourceRefUuidV2('summary'),
+    SourceRefUrl,
+    SourceRefUuid('favorite'),
+    SourceRefUuid('research'),
+    SourceRefUuid('summary'),
   ])).max(10).default([]),
   idempotencyKey: z.string().uuid().optional(),
   primaryTopicId: z.string().uuid().optional(),
