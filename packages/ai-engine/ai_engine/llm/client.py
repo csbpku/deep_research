@@ -154,13 +154,7 @@ def _llm_spec(tier: LlmTier, explicit: str | None) -> str:
 
 
 def _parse_spec(spec: str) -> tuple[str, str]:
-    vendor, model = parse_spec(spec)
-    if vendor not in {"anthropic", "openai", "minimax", "deepseek"}:
-        raise ValueError(
-            f"unsupported LLM provider {vendor!r}; expected "
-            "anthropic, openai, minimax, or deepseek"
-        )
-    return vendor, model
+    return parse_spec(spec)
 
 
 def _credentials(provider: str, tier: LlmTier, model: str = "") -> tuple[str, str | None]:
@@ -1048,6 +1042,17 @@ def _openai_generation_options(
 ) -> dict[str, Any]:
     if disable_thinking and provider == "openai" and model.casefold() in {"gpt-5.1", "gpt-5.2", "gpt-5.4"}:
         return {"max_completion_tokens": max_tokens, "reasoning_effort": "none"}
+    if provider == "gemini":
+        lower = model.casefold()
+        if lower.startswith("gemini-3"):
+            gemini_effort = "minimal" if tier == "light" or disable_thinking else "low"
+            return {"max_tokens": max_tokens, "reasoning_effort": gemini_effort}
+        if lower.startswith("gemini-2.5-flash"):
+            gemini_effort = "none" if disable_thinking else "low"
+            return {"max_tokens": max_tokens, "reasoning_effort": gemini_effort}
+        if lower.startswith("gemini-2.5-pro"):
+            return {"max_tokens": max_tokens, "reasoning_effort": "low"}
+        return {"max_tokens": max_tokens}
     effort = minimax_reasoning_effort(model, tier=tier, disable_thinking=disable_thinking)
     if effort:
         return {"max_completion_tokens": max_tokens, "reasoning_effort": effort}

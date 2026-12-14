@@ -19,6 +19,7 @@ services:
       DB_POOL_MAX_SIZE: "2"
       ANYTHINGLLM_ENABLED: "false"
       ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED: "0"
+      LLM_ROUTING_CONFIG_PATH: ""
     volumes:
       - ${RADAR_RESCORE_DIR:?set maintenance directory}/state:/maintenance
       - ${RADAR_RESCORE_DIR:?set maintenance directory}/rescore_active_radar.py:/app/scripts/rescore_active_radar.py:ro

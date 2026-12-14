@@ -89,6 +89,7 @@ describe('AdminConsole tabs contract', () => {
       'topics',
       'shares',
       'comments',
+      'models',
       'llm_usage',
       'users',
     ]);

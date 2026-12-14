@@ -244,6 +244,19 @@ services:
       RADAR_CONTENT_RECOVERY_COOLDOWN_MINUTES: ${RADAR_CONTENT_RECOVERY_COOLDOWN_MINUTES:-15}
       RADAR_CONTENT_RECOVERY_ITEM_TIMEOUT_SECONDS: ${RADAR_CONTENT_RECOVERY_ITEM_TIMEOUT_SECONDS:-300}
       LLM_USAGE_AUDIT_ENABLED: ${LLM_USAGE_AUDIT_ENABLED:-true}
+      LLM_ROUTING_CONFIG_PATH: /data/llm-config/routes.json
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_API_KEY_HEAVY: ${GEMINI_API_KEY_HEAVY:-}
+      GEMINI_BASE_URL: ${GEMINI_BASE_URL:-}
+      GEMINI_BASE_URL_HEAVY: ${GEMINI_BASE_URL_HEAVY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_API_KEY_HEAVY: ${GROQ_API_KEY_HEAVY:-}
+      GROQ_BASE_URL: ${GROQ_BASE_URL:-}
+      GROQ_BASE_URL_HEAVY: ${GROQ_BASE_URL_HEAVY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_API_KEY_HEAVY: ${OPENROUTER_API_KEY_HEAVY:-}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-}
+      OPENROUTER_BASE_URL_HEAVY: ${OPENROUTER_BASE_URL_HEAVY:-}
       LLM_TOKEN_BUDGET_USER_LIMIT: ${LLM_TOKEN_BUDGET_USER_LIMIT:-0}
       LLM_TOKEN_BUDGET_USER_PERIOD_DAYS: ${LLM_TOKEN_BUDGET_USER_PERIOD_DAYS:-30}
       LLM_TOKEN_BUDGET_PLATFORM_DAILY_LIMIT: ${LLM_TOKEN_BUDGET_PLATFORM_DAILY_LIMIT:-0}
@@ -312,6 +325,7 @@ services:
       - ./logs/ai-engine:/var/log/ai-engine
       - import-tmp:/data/import-tmp
       - zread-work:/data/zread
+      - llm-config:/data/llm-config
       - ./import-tmp-cleanup.sh:/usr/local/bin/import-tmp-cleanup.sh:ro
       - ./import-tmp-cleanup.py:/usr/local/lib/import-tmp-cleanup.py:ro
     # HEALTHCHECK 已写在 Dockerfile 内
@@ -401,6 +415,7 @@ volumes:
   postgres-data:
   import-tmp:
   zread-work:
+  llm-config:
   anythingllm-storage:
   anythingllm-hotdir:
   anythingllm-outputs:

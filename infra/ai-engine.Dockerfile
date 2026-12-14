@@ -29,8 +29,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates git \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 1001 -U aiuser \
-    && mkdir -p /data/import-tmp /data/zread \
-    && chown aiuser:aiuser /app /data /data/import-tmp /data/zread
+    && mkdir -p /data/import-tmp /data/zread /data/llm-config \
+    && chown aiuser:aiuser /app /data /data/import-tmp /data/zread /data/llm-config
 
 # Set ownership while files are copied. A recursive chown after copying the
 # venv would duplicate the entire dependency tree in a separate image layer.
