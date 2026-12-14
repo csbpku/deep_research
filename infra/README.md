@@ -2,6 +2,18 @@
 
 该目录保存当前部署拓扑和运维脚本，是本地 Docker、GHCR 和单 VPS 的操作基线。
 
+## 个人网站生产配置
+
+当前生产目标位于 DigitalOcean 美国 SFO3：1 vCPU、2 GB 内存、50 GB 磁盘。GitHub `production` Environment 的 `VPS_HOST`、`VPS_USER` 和 `VPS_KNOWN_HOSTS` 必须指向同一台已核实的主机；私钥继续使用专用部署凭据。
+
+默认只启动 PostgreSQL、Web、AI engine 和 nginx，应用镜像由 Actions 按已验证的提交发布。AnythingLLM 与浏览器审核保持为可选 profile；未启动 AnythingLLM 时，除关闭对应功能开关外，也应清空 `ANYTHINGLLM_URL`，让助手使用原生路径。后台来源和评分并发可在 VPS 私有 `.env` 降为 `1`；不要直接压缩共享数据库池，以免后台恢复与 API 争用连接。
+
+公网入口使用 Cloudflare 代理和 Full (strict) TLS。DigitalOcean 云防火墙的 HTTP/HTTPS 来源限制为 Cloudflare 官方 IPv4/IPv6 网段；SSH 使用密钥认证。PostgreSQL、Web 和 AI engine 的宿主端口仅绑定 loopback。主机 UFW 与云防火墙应同时核验，保留该主机其他已授权服务的必要规则；更新 Cloudflare 网段时对照其[官方公开 API](https://api.cloudflare.com/client/v4/ips)。
+
+旧 SG 主机已于 2026-12-14 销毁，不再提供在线回滚。不要连接或重新使用其旧 IP；灾难恢复需要从已验证的备份恢复到新建主机，再切换域名和 Actions 目标。Zread 历史 checkout、治理证据和旧镜像不属于新机运行必需内容；需要的历史资料只能依赖销毁前已导出的副本，不能再从旧机读取。
+
+数据库每日备份、证书续期与镜像维护调度由运维安装，迁移时逐项核验并保留其他任务。数据库备份默认只在 VPS 本机保留最近 7 份；当前另有手动导出并校验的机外副本，尚未配置自动机外同步。同机七份备份不能独立应对整台 VPS 丢失，后续应维护机外备份及恢复验证。资源读数与验收证据写入本地忽略的维护记录，不作为长期性能承诺。
+
 ## VPS 镜像定期维护
 
 `image-retention.py` 默认只预览，`--apply` 才删除。仅处理本项目 GHCR Web/AI engine 仓库的 commit SHA 标签；保留每个仓库最新两个不同镜像版本、14 天内镜像、所有容器（含停止容器及后代镜像）的引用。自定义构建、别名、无标签镜像、容器、卷、数据库和备份均不处理；每轮最多检查 20 个旧标签。每次操作重新核对镜像 ID 和引用，使用 `docker image rm --no-prune`，无 force 或全局 prune。通过文件锁防重入，Docker 查询失败即中止，审计结果原子更新为 `latest.json`。
@@ -73,7 +85,7 @@ AI engine 镜像偏大的原因有两层：
 
 当前 `ai-engine.Dockerfile` 已用 `COPY --chown` 在复制时设置属主，只复制运行时需要的 `ai_engine`、`configs` 和 `scripts`；根 `.dockerignore` 也排除了测试、报告和本地缓存。`ai_engine.adapters` 对具体引擎保持懒加载，纯雷达工具和测试不会在导入阶段提前加载研究链路。
 
-生产 registry 覆盖还把连接池和后台并发调到资源受限 VPS 的保守档：DB pool `1/4`、source `2`、candidate `1`、LLM `3`、scoring `2`、enrichment `1`，并将 Node heap 上限设为 `256 MiB`。这会牺牲部分雷达批处理吞吐，但能把并发峰值限制在可控范围；本地开发 Compose 仍使用原来的高吞吐默认值。
+生产 registry 覆盖还把连接池和后台并发调到资源受限 VPS 的保守档：DB pool `1/8`、source `2`、candidate `1`、LLM `6`、scoring `2`、enrichment `1`，并将 Node heap 上限设为 `256 MiB`。这会牺牲部分雷达批处理吞吐，但能把并发峰值限制在可控范围；本地开发 Compose 仍使用原来的高吞吐默认值。
 
 ## 文件
 
@@ -125,7 +137,7 @@ Playwright 浏览器系统依赖（Chromium 运行库与中日韩字体，约 26
 
 | Secret / Variable | 用途 |
 |---|---|
-| `VPS_HOST` | 当前生产 VPS 地址 `159.223.50.187`，或你的部署主机地址 |
+| `VPS_HOST` | 当前 US 生产 VPS 地址（仅保存在 GitHub `production` Environment 与私有运维记录，不写入仓库） |
 | `VPS_USER` | 专用非 root 部署用户 |
 | `VPS_SSH_KEY` | 该用户对应的私钥 |
 | `VPS_KNOWN_HOSTS` | `ssh-keyscan` 得到的固定主机指纹 |
