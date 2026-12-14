@@ -137,7 +137,7 @@ Playwright 浏览器系统依赖（Chromium 运行库与中日韩字体，约 26
 
 | Secret / Variable | 用途 |
 |---|---|
-| `VPS_HOST` | 当前 US 生产 VPS 地址 `164.92.65.47`，或你的部署主机地址 |
+| `VPS_HOST` | 当前 US 生产 VPS 地址（仅保存在 GitHub `production` Environment 与私有运维记录，不写入仓库） |
 | `VPS_USER` | 专用非 root 部署用户 |
 | `VPS_SSH_KEY` | 该用户对应的私钥 |
 | `VPS_KNOWN_HOSTS` | `ssh-keyscan` 得到的固定主机指纹 |

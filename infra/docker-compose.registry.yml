@@ -44,7 +44,7 @@ services:
       # an older host .env still contains RADAR_RENDER_REVIEW_ENABLED=1.
       RADAR_RENDER_REVIEW_ENABLED: "0"
       RADAR_RENDER_REVIEW_SERVICE_URL: ""
-      # The VPS has 2 vCPUs and 1.8 GiB RAM. Keep background work bounded so
+      # The VPS is a small host (currently 1 vCPU / 2 GB RAM). Keep background work bounded so
       # a radar burst cannot starve the API or PostgreSQL. Local development
       # keeps the higher-throughput defaults from docker-compose.yml.
       DB_POOL_MIN_SIZE: "1"
