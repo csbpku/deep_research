@@ -7,6 +7,7 @@ import { GET, PUT } from './route';
 
 const payload = { revision: 1, routes: { fallback: null }, editable: true,
   effective: { utility: 'minimax:old', research: 'minimax:old', translation: 'minimax:old', fallback: null },
+  defaults: { utility: 'minimax:old', research: 'minimax:old', translation: 'minimax:old', fallback: null },
   updatedAt: null, updatedBy: null, providers: [] };
 function request(body: unknown, headers: Record<string, string> = {}) {
   return new Request('http://localhost/api/admin/models', { method: 'PUT', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }) as never;
@@ -51,5 +52,26 @@ describe('Admin model routing boundary', () => {
     const response = await GET(new Request('http://localhost/api/admin/models') as never);
     expect(response.status).toBe(503);
     expect(await response.text()).not.toContain('secret');
+  });
+});
+
+
+describe('model directory BFF', () => {
+  it('requires admin before fetching a provider directory', async () => {
+    mocks.auth.mockResolvedValue(NextResponse.json({}, { status: 403 }));
+    expect((await GET(new Request('http://localhost/api/admin/models?provider=minimax&slot=utility') as never)).status).toBe(403);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+  it('uses fixed internal path and strips unknown fields', async () => {
+    mocks.fetch.mockResolvedValue(Response.json({ provider: 'minimax', slot: 'utility', models: [{ id: 'm', label: 'Model', secret: 'hidden' }], secret: 'hidden' }));
+    const response = await GET(new Request('http://localhost/api/admin/models?provider=minimax&slot=utility') as never);
+    expect(response.status).toBe(200);
+    expect(mocks.fetch.mock.calls[0]?.[0]).toBe('http://engine:4000/internal/llm-routing/directory?provider=minimax&slot=utility');
+    expect(await response.json()).toEqual({ provider: 'minimax', slot: 'utility', models: [{ id: 'm', label: 'Model' }] });
+  });
+  it('rejects arbitrary endpoints and providers before calling engine', async () => {
+    expect((await GET(new Request('http://localhost/api/admin/models?provider=minimax&slot=utility&url=http://localhost') as never)).status).toBe(400);
+    expect((await GET(new Request('http://localhost/api/admin/models?provider=unknown&slot=utility') as never)).status).toBe(400);
+    expect(mocks.fetch).not.toHaveBeenCalled();
   });
 });

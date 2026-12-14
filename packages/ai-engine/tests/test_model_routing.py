@@ -65,6 +65,8 @@ async def test_save_switches_new_calls_and_disabled_fallback_survives_reset() ->
     assert resolve_spec("utility") == "gemini:gemini-3.1-flash-lite"
     assert resolve_spec("research") == "minimax:old-research"
     assert fallback_spec() == ""
+    assert response.json()["defaults"]["utility"] == "minimax:old-utility"
+    assert response.json()["effective"]["utility"] == "gemini:gemini-3.1-flash-lite"
     assert resolve_primary_and_fallback("utility")[1] is None
     # Another interpreter reads the same selection: no process-local env hack.
     result = subprocess.run([sys.executable, "-c", "from ai_engine.llm.config import fallback_spec; print(repr(fallback_spec()))"],
@@ -171,3 +173,61 @@ def test_gemini_reasoning_is_bounded_for_utility_and_research() -> None:
     assert _openai_generation_options("gemini", "gemini-3.1-flash-lite", 100)["reasoning_effort"] == "minimal"
     assert _openai_generation_options("gemini", "gemini-3.8-flash", 100, tier="heavy")["reasoning_effort"] == "low"
     assert _openai_generation_options("gemini", "gemini-2.5-flash-lite", 100, disable_thinking=True)["reasoning_effort"] == "none"
+
+
+async def test_directory_only_reads_models_and_never_changes_minimax(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ai_engine.server import model_routing as module
+    requests: list[httpx.Request] = []
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"data": [
+            {"id": "MiniMax-M3.1-Flash", "display_name": "MiniMax M3.1 Flash", "private_key": "must-not-leak"},
+            {"id": "bad id"}, {"id": "MiniMax-M3.1-Flash"},
+        ]})
+    original = httpx.AsyncClient
+    monkeypatch.setattr(module, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
+    async with original(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        result = await client.get("/internal/llm-routing/directory?provider=minimax&slot=utility", headers=AUTH)
+    assert result.status_code == 200, result.text
+    assert result.json()["models"] == [{"id": "MiniMax-M3.1-Flash", "label": "MiniMax-M3.1-Flash"}]
+    assert [(request.method, request.url.path) for request in requests] == [("GET", "/v1/models")]
+    assert requests[0].headers["authorization"] == "Bearer secret-minimax-key"
+    assert "secret-" not in result.text and "must-not-leak" not in result.text
+    assert resolve_spec("utility") == "minimax:old-utility" and read_routing().revision == 0
+
+
+async def test_directory_uses_heavy_pair_and_never_forwards_secrets_on_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ai_engine.server import model_routing as module
+    monkeypatch.setenv("GEMINI_API_KEY_HEAVY", "secret-heavy-gemini")
+    monkeypatch.setenv("GEMINI_BASE_URL_HEAVY", "https://heavy.test/v1")
+    requests: list[httpx.Request] = []
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(302, headers={"location": "https://untrusted.test/"}, text="secret-heavy-gemini")
+    original = httpx.AsyncClient
+    monkeypatch.setattr(module, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw))
+    async with original(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        result = await client.get("/internal/llm-routing/directory?provider=gemini&slot=research", headers=AUTH)
+    assert result.status_code == 502
+    assert len(requests) == 1 and requests[0].url.host == "heavy.test"
+    assert requests[0].headers["authorization"] == "Bearer secret-heavy-gemini"
+    assert "secret-" not in result.text
+
+
+async def test_directory_requires_auth_and_configured_provider_and_rejects_arbitrary_targets() -> None:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/internal/llm-routing/directory?provider=minimax&slot=utility")).status_code == 403
+        assert (await client.get("/internal/llm-routing/directory?provider=groq&slot=utility", headers=AUTH)).status_code == 400
+        assert (await client.get("/internal/llm-routing/directory?provider=http://localhost&slot=utility", headers=AUTH)).status_code == 422
+
+
+@pytest.mark.parametrize("status", [401, 429, 500])
+async def test_directory_errors_do_not_expose_provider_body(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    from ai_engine.server import model_routing as module
+    original = httpx.AsyncClient
+    monkeypatch.setattr(module, "AsyncClient", lambda **kw: original(
+        transport=httpx.MockTransport(lambda request: httpx.Response(status, text="secret-api-key")), **kw))
+    async with original(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/internal/llm-routing/directory?provider=minimax&slot=utility", headers=AUTH)
+    assert response.status_code in {400, 429, 502}
+    assert "secret-api-key" not in response.text

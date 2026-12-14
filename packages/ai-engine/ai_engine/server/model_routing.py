@@ -3,8 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import json
 import re
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import urlsplit
+
+import httpx
+from httpx import AsyncClient
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
@@ -85,6 +90,10 @@ def routing_view() -> dict[str, Any]:
             **{purpose: state.routes.get(purpose, environment_spec(purpose)) for purpose in PURPOSES},
             "fallback": state.routes.get("fallback", environment_fallback_spec()) or None,
         },
+        "defaults": {
+            **{purpose: environment_spec(purpose) for purpose in PURPOSES},
+            "fallback": environment_fallback_spec() or None,
+        },
         "providers": providers,
     }
 
@@ -110,3 +119,59 @@ async def put_routing(body: RoutingUpdate) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail="无法保存模型配置，请检查服务端配置存储") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+DirectoryProvider = Literal["minimax", "deepseek", "gemini", "groq", "openrouter", "openai", "anthropic"]
+
+
+@router.get("/directory")
+async def model_directory(provider: DirectoryProvider, slot: RoutingSlot = "utility") -> dict[str, Any]:
+    """Read metadata with the selected server-side credential. Never infer."""
+    route = resolve_route("research" if slot == "research" else "utility",
+                          spec=f"{provider}:directory", tier="heavy" if slot == "research" else "light")
+    if not route.api_key:
+        raise HTTPException(status_code=400, detail="此服务商尚未配置对应用途的服务端凭据")
+    base = route.base_url or ("https://api.anthropic.com/v1" if route.protocol == "anthropic"
+                              else "https://api.openai.com/v1")
+    parsed = urlsplit(base)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password:
+        raise HTTPException(status_code=503, detail="模型服务地址配置无效，请检查服务端配置")
+    headers = ({"x-api-key": route.api_key, "anthropic-version": "2023-06-01"}
+               if route.protocol == "anthropic" else {"authorization": f"Bearer {route.api_key}"})
+    try:
+        async with asyncio.timeout(7), AsyncClient(timeout=5, follow_redirects=False) as client:
+            async with client.stream("GET", f"{base.rstrip('/')}/models", headers=headers) as response:
+                if response.status_code in {401, 403}:
+                    raise HTTPException(status_code=400, detail="服务商未接受当前凭据，请检查账号权限")
+                if response.status_code == 429:
+                    raise HTTPException(status_code=429, detail="模型目录暂时限流，请稍后再试")
+                if response.status_code != 200:
+                    raise HTTPException(status_code=502, detail="服务商暂未提供可读取的模型目录，可使用建议项或手动填写")
+                chunks = bytearray()
+                async for chunk in response.aiter_bytes():
+                    chunks.extend(chunk)
+                    if len(chunks) > 2 * 1024 * 1024:
+                        raise HTTPException(status_code=502, detail="模型目录过大，可使用建议项或手动填写")
+        payload = json.loads(chunks)
+        rows = payload.get("data", payload.get("models")) if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            raise ValueError("invalid directory")
+        models: dict[str, dict[str, str]] = {}
+        for row in rows[:5000]:
+            if not isinstance(row, dict):
+                continue
+            model_id = row.get("id") or row.get("name")
+            if not isinstance(model_id, str):
+                continue
+            if provider == "gemini":
+                model_id = model_id.removeprefix("models/")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/@+\-]{0,159}", model_id):
+                continue
+            name = row.get("display_name") or row.get("displayName") or row.get("name") or model_id
+            label = name.strip()[:120] if isinstance(name, str) else model_id
+            models[model_id] = {"id": model_id, "label": label or model_id}
+        return {"provider": provider, "slot": slot, "models": sorted(models.values(), key=lambda item: item["id"])}
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, TimeoutError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="未能读取模型目录，可重试、使用建议项或手动填写") from exc

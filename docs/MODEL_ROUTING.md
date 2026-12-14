@@ -25,3 +25,9 @@ Gemini/Groq 是否免费取决于服务商项目/账号套餐，API key 本身�
 - Web `GET/PUT /api/admin/models`：requireAdmin + 统一同源变更校验；仅接受 revision/routes，不接受 actorId、URL、API Key。由会话填充 actorId。
 - Engine `GET/PUT /internal/llm-routing`：既有 x-internal-token 中间件保护；响应仅含模型、凭据是否配置、revision 和最近编辑信息。
 - 失败返回固定配置诊断，不透传供应商错误正文。此功能不调用付费探针；研究 preflight 继续只读目录检查。
+
+## Reader 风格选择界面
+
+每个用途采用服务商图标与搜索面板、可搜索模型列表，以及折叠的手动 ID。首次载入展示有效模型并标注跟随默认，不会自动产生写入；环境默认继续为 MiniMax。切换服务商会清空该卡片的待选模型，补齐模型及凭据后才能保存。
+
+读取列表通过 `GET /api/admin/models?provider=...&slot=...` 代理到 `GET /internal/llm-routing/directory`，服务端使用该用途的 light/heavy 凭据请求固定端点的 `/models`。不跟随重定向、限制响应大小及超时；只返回清理后的 ID/显示名，不透传凭据或错误正文。不发起推理调用。目录不可用时保留建议项和手动 ID；目录列出模型不表示当前账号具备推理额度。
