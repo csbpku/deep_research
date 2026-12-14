@@ -47,7 +47,7 @@ Personal technical-research platform: radar discovery, topic follow-up, saved re
 
 - Production VPS `164.92.65.47` (US SFO3, 1 vCPU / 2 GB): use `deploy` with `~/.ssh/deep-research-actions` for deployment operations; this key is also the one installed in `/home/deploy/.ssh/authorized_keys` and the account can run Docker.
 - Use `root` with `~/.ssh/digitalocean` only for root-level server administration. Verify authentication at the time of use and report failures; a documented key path does not guarantee access.
-- The previous SG VPS `159.223.50.187` is retained for rollback and is not the current deployment target. Keep its application writers and project cron jobs stopped while US is active; rollback after new writes requires a reverse data sync. Removal still requires user confirmation.
+- The previous SG VPS was destroyed on 2026-12-14. Its former IP `159.223.50.187` is no longer a managed deployment or rollback target; do not connect to it. Disaster recovery requires a verified backup and a newly provisioned host.
 - Do not interchange these key/user pairs. `digitalocean` with `deploy` fails because that public key is not authorized for the `deploy` account.
 
 ## Current State

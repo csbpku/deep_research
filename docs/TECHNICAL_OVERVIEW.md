@@ -33,7 +33,7 @@ Deep Research 是面向个人和小团队的技术调研平台，负责：
 默认生产 Compose 运行 PostgreSQL、Web、AI engine 和 nginx，四服务内存上限合计 1,472 MiB（512/384/512/64 MiB）。原生 DirectResearchAdapter 不再依赖 `gpt-researcher`、`litellm`、`langchain-*`、`unstructured`、`spacy` 或 `numba`。AnythingLLM 通过 `anythingllm` profile 显式启用，功能与数据卷保留，UI/API 只绑定 VPS loopback；Chromium `render-review` 使用 `browser-review` profile。可选服务不属于默认生产资源预算；启用配置与边缘/备份契约见 [infra/README.md](../infra/README.md)。
 个人知识索引使用独立于旧共享讨论 workspace 的 per-user workspace，`ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED` 默认关闭。
 
-个人网站当前部署在 DigitalOcean US SFO3 的 1 vCPU / 2 GB / 50 GB VPS；可选服务保持关闭，后台批处理使用较低并发。Cloudflare 负责公网代理与严格 TLS，云防火墙和主机防火墙共同限制入口。私密配置、调度与回滚边界见 [infra/README.md](../infra/README.md#个人网站生产配置)。
+个人网站当前部署在 DigitalOcean US SFO3 的 1 vCPU / 2 GB / 50 GB VPS；可选服务保持关闭，后台批处理使用较低并发。Cloudflare 负责公网代理与严格 TLS，云防火墙和主机防火墙共同限制入口。旧 SG 主机已销毁，灾难恢复依赖有效备份和新建主机。私密配置、调度与恢复边界见 [infra/README.md](../infra/README.md#个人网站生产配置)。
 
 ## 3. 核心数据流
 
