@@ -80,6 +80,7 @@ import { TopicProposalsTab } from '@/components/admin/TopicProposalsTab';
 import { RadarSourcePresets } from '@/components/admin/RadarSourcePresets';
 import { AdminTopicActions } from '@/components/topics/AdminTopicActions';
 import LlmUsageConsole from './llm-usage/LlmUsageConsole';
+import ModelRoutingConsole from './models/ModelRoutingConsole';
 import { summarizeAdminBulkResults } from './admin-bulk-results';
 import { consecutiveEmptyRuns } from './radar-run-health';
 
@@ -90,6 +91,7 @@ export const ADMIN_TAB_KEYS = [
   'topics',
   'shares',
   'comments',
+  'models',
   'llm_usage',
   'users',
 ] as const;
@@ -102,6 +104,7 @@ const TABS: { key: Tab; label: string; icon: typeof RadarIcon }[] = [
   { key: 'topics', label: '主题提议', icon: Sparkles },
   { key: 'shares', label: '用户分享', icon: Link2 },
   { key: 'comments', label: '评论提名', icon: Lightbulb },
+  { key: 'models', label: '模型选择', icon: Sparkles },
   { key: 'llm_usage', label: 'LLM 用量', icon: DollarSign },
   { key: 'users', label: '成员', icon: User },
 ];
@@ -389,6 +392,7 @@ export default function AdminConsole() {
         )}
         {tab === 'shares' && <SharesTab />}
         {tab === 'comments' && <CommentsTab />}
+        {tab === 'models' && <ModelRoutingConsole />}
         {tab === 'llm_usage' && <LlmUsageConsole />}
         {tab === 'users' && <UsersTab />}
       </Box>

@@ -326,3 +326,7 @@ curl -fsS https://<host>/ai-healthz
 - [`infra/README.md`](../infra/README.md)：部署与运维操作。
 
 P2-1 审核 delta 的自由文本 URL 同样纳入 `url_references` 写触发器与迁移回填：原 20 张引用表继续保持等价保护，新增 `research_review_checkpoints` 为第 21 个引用来源，避免将大 JSON 移出兼容镜像后丢失噪声清理保护。
+
+### Admin 模型选择
+
+Admin 的「模型选择」按日常任务、深度研究、正文翻译和备用模型设置持久覆盖；支持 Gemini、Groq、OpenRouter 的 OpenAI 兼容端点，既有服务商保持可选。密钥只从服务端环境读取；免费 OpenRouter 路由不能搭配收费备用。默认不改变现有环境选择。持久卷、显式模型覆盖、独立 Reader/AnythingLLM 边界见 [模型路由契约](MODEL_ROUTING.md)。

@@ -1562,6 +1562,9 @@ from ai_engine.server.personal_knowledge import router as personal_knowledge_rou
 
 from ai_engine.radar.governance_endpoint import router as governance_router  # noqa: E402
 
+from ai_engine.server.model_routing import router as model_routing_router  # noqa: E402
+
+app.include_router(model_routing_router)
 app.include_router(governance_router)
 app.include_router(radar_router)
 app.include_router(topic_router)

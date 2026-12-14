@@ -11,6 +11,8 @@ import os
 from dataclasses import dataclass, field
 from typing import Literal
 
+from ai_engine.llm.routing_store import read_routing
+
 LlmPurpose = Literal["research", "utility", "translation"]
 LlmTier = Literal["light", "heavy"]
 
@@ -23,6 +25,9 @@ _DEFAULT_FALLBACK = "deepseek:deepseek-v4-flash"
 _DEFAULT_BASE_URLS = {
     "minimax": "https://api.minimaxi.com/v1",
     "deepseek": "https://api.deepseek.com/v1",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "groq": "https://api.groq.com/openai/v1",
+    "openrouter": "https://openrouter.ai/api/v1",
 }
 
 
@@ -59,15 +64,23 @@ def parse_spec(spec: str) -> tuple[str, str]:
     model = model.strip()
     if not separator or not vendor or not model:
         raise ValueError(f"invalid LLM spec {spec!r}; expected vendor:model")
-    if vendor not in {"minimax", "deepseek", "openai", "anthropic"}:
+    if vendor not in {"minimax", "deepseek", "openai", "anthropic", "gemini", "groq", "openrouter"}:
         raise ValueError(
             f"unsupported LLM provider {vendor!r}; expected "
-            "minimax, deepseek, openai, or anthropic"
+            "minimax, deepseek, openai, anthropic, gemini, groq, or openrouter"
         )
     return vendor, model
 
 
 def _purpose_spec(purpose: LlmPurpose) -> str:
+    override = read_routing().routes.get(purpose)
+    if override:
+        return override
+    return environment_spec(purpose)
+
+
+def environment_spec(purpose: LlmPurpose) -> str:
+    """Environment baseline, independent of saved admin overrides."""
     special = {
         "research": ("RESEARCH_LLM", "PRIMARY_LLM", "SMART_LLM"),
         "utility": ("UTILITY_LLM", "SMART_LLM", "BRIEF_LLM"),
@@ -77,6 +90,13 @@ def _purpose_spec(purpose: LlmPurpose) -> str:
 
 
 def fallback_spec() -> str:
+    overrides = read_routing().routes
+    if "fallback" in overrides:
+        return overrides["fallback"] or ""
+    return environment_fallback_spec()
+
+
+def environment_fallback_spec() -> str:
     return _env("FALLBACK_LLM", "LLM_FALLBACK_LLM") or _DEFAULT_FALLBACK
 
 
@@ -176,7 +196,7 @@ def resolve_primary_and_fallback(
     fallback_raw = fallback_spec()
     fallback = (
         resolve_route(purpose, spec=fallback_raw, tier=tier)
-        if fallback_raw != primary.spec
+        if fallback_raw and fallback_raw != primary.spec
         else None
     )
     return primary, fallback

@@ -1,0 +1,27 @@
+# Admin 模型选择
+
+Admin 的「模型选择」分别配置 utility（日常雷达/问答）、research（研究分析写作）、translation（正文翻译）与 fallback。建议模型不是可用性或免费资格承诺；可填写已开通的精确 provider:model。服务商支持 MiniMax、DeepSeek、OpenAI、Anthropic、Gemini、Groq、OpenRouter。
+
+## 生效与持久化
+
+保存只写模型 ID，不写密钥、端点或任意环境变量；密钥仍由服务端环境配置。保存前校验该用途的凭据；备用需同时具备 light/heavy 凭据。重型凭据沿用 `*_API_KEY_HEAVY` 及成对 URL 解析规则。建议项不执行模型权限验证，不发起推理调用。
+
+环境配置为基线，已保存的用途覆盖对应 canonical 槽位；显式的调用级模型配置（如 READING_VISION_LLM、RESEARCH_ASSISTANT_LLM、独立审核配置）仍具有优先级。恢复默认会移除全部覆盖；不是清空环境密钥。关闭 fallback 记录 null，明确阻止代码默认 DeepSeek 回退。
+
+新的模型请求读取当前配置；已发出的请求不取消。在途多步骤任务可能在后续阶段采用新配置；需要同一模型跑完整任务时，应等任务结束再切换。独立 Reader 与 AnythingLLM 不受这里控制。图片接口未设置 READING_VISION_LLM 时跟随 utility；选择无视觉能力的模型前应配置独立视觉模型。不会重评历史雷达或自动重跑失败任务。
+
+`LLM_ROUTING_CONFIG_PATH` 指向可写的绝对文件路径；未配置时页面只读。Compose 固定使用 `/data/llm-config/routes.json` 与专用 `llm-config` 持久卷，镜像预置目录所有权，不修改数据库 schema。备份/恢复需同时保留该卷；数据库备份不包含此配置。独立 worker/维护容器如需跟随配置，必须挂载相同卷并使用相同路径；未挂载的维护脚本沿用自己的环境。当前部署为单实例；未来多机需替换为共享配置存储。
+
+文件写入采用固定锁文件、乐观 revision、临时文件 fsync 和原子替换；记录最近修改人及时间。版本冲突返回 409，不覆盖别人的选择。读取失败时关闭调用，不静默退回其他可能收费的模型。删除配置文件会恢复环境基线，应作为显式恢复操作。
+
+## 免费层边界
+
+OpenRouter 的 `openrouter/free` 或模型目录中实际存在的 `:free` 型号可供试用。选择它们时必须关闭 fallback 或选择另一个免费 OpenRouter 模型，避免回退到收费型号。不得把任意模型加上 :free 当作有效型号。路由名称不会保证第三方自定义代理的计费；端点和账号权限由运维负责核实。
+
+Gemini/Groq 是否免费取决于服务商项目/账号套餐，API key 本身不暴露计费层级。不要把免费的试用额度当作全天后台容量保证；RPM/TPM/每日额度均需核对。此页面不提供自动购买、切换计费层级或超额转付费。
+
+## API 边界
+
+- Web `GET/PUT /api/admin/models`：requireAdmin + 统一同源变更校验；仅接受 revision/routes，不接受 actorId、URL、API Key。由会话填充 actorId。
+- Engine `GET/PUT /internal/llm-routing`：既有 x-internal-token 中间件保护；响应仅含模型、凭据是否配置、revision 和最近编辑信息。
+- 失败返回固定配置诊断，不透传供应商错误正文。此功能不调用付费探针；研究 preflight 继续只读目录检查。
