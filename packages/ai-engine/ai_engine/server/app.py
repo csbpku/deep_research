@@ -1811,14 +1811,6 @@ class SubmitAiJobResponse(BaseModel):
     research_progress: dict[str, object] | None = None
 
 
-class ReviewResearchBody(BaseModel):
-    """Synchronous re-review input for an already edited private draft."""
-
-    topic: str = Field(min_length=2, max_length=300)
-    report: str = Field(min_length=1, max_length=100_000)
-    sources: list[dict[str, object]] = Field(default_factory=list, max_length=100)
-
-
 class AssistantSelection(BaseModel):
     quote: str = Field(min_length=1, max_length=12000)
     start_offset: int = Field(ge=0)
@@ -3437,48 +3429,6 @@ async def research_assistant_stream(body: ResearchAssistantBody, request: Reques
     )
 
 
-@app.post("/api/ai/review")
-async def review_research(body: ReviewResearchBody, request: Request) -> dict[str, object]:
-    """Re-review an edited report without invoking the Generator Agent."""
-    from ai_engine.reviewer import DefaultResearchReviewer
-
-    sources: list[AdapterSource] = []
-    for raw in body.sources:
-        canonical = raw.get("canonicalKey") or raw.get("canonical_key")
-        if not isinstance(canonical, str) or not canonical.strip():
-            continue
-        raw_ref = raw.get("sourceRef") or raw.get("source_ref")
-        source_ref: dict[str, str | bool] = {"type": "url", "value": canonical}
-        if isinstance(raw_ref, dict):
-            candidate = {
-                str(key): value
-                for key, value in raw_ref.items()
-                if isinstance(value, (str, bool))
-            }
-            if candidate:
-                source_ref = candidate
-        sources.append(
-            AdapterSource(
-                source_ref=source_ref,
-                canonical_key=canonical,
-                title=_json_str(raw.get("title")),
-                snippet=_json_str(raw.get("description")),
-                score=None,
-                step_captured=cast("Any", AI_JOB_STEP["SEARCH"]),
-                is_accessible=True,
-            )
-        )
-    result = await DefaultResearchReviewer(
-        llm_spec=resolve_spec(
-            "utility", explicit=os.environ.get("FACT_REVIEWER_LLM")
-        ),
-    ).review(body.report, tuple(sources), body.topic)
-    return {
-        "review": result.to_dict(),
-        "request_id": getattr(request.state, "request_id", None),
-    }
-
-
 @app.get("/health/preflight")
 async def preflight(force: bool = False) -> dict[str, object]:
     # The normal internal-service middleware protects this endpoint. Unlike
@@ -4148,9 +4098,6 @@ async def cancel_ai_job(
 class ShareUrlRequest(BaseModel):
     """Mirrors `packages/shared/src/schemas.ts ShareUrlInput`.
 
-    Defence-in-depth validation in `validate_share_input` (server/share.py)
-    runs after this Pydantic check.
-
     The BFF sends `userNote` (camelCase) per the shared Zod schema; we
     accept both `userNote` and `user_note` here. Same for `requesterId`.
     """
@@ -4184,8 +4131,7 @@ async def submit_share(
     """Compatibility ingress that queues the frozen share_submissions model.
 
     The Web BFF normally inserts this row itself. If it forwards here instead,
-    this endpoint follows the same queue and never invokes the retired
-    ``server.share`` summary path.
+    this endpoint follows the same queue path.
     """
     from ai_engine.ingestion.pipeline import canonicalize_url
     from ai_engine.job_runner.db_store import DbJobStore as _Db

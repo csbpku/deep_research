@@ -22,12 +22,8 @@ from pydantic import BaseModel, Field
 
 from ai_engine.adapters.base import ResearchEngineAdapter
 from ai_engine.radar.enrichment_access import (
-    _generate_web_highlights as _gen_highlights,
     request_enrichment_run,
     run_enrichment_for_pending,
-)
-from ai_engine.radar.sync_runner import (
-    _is_low_quality_content as _is_lq_highlight,
 )
 from ai_engine.radar.sync_runner import retry_radar_run, run_radar_pipeline
 from ai_engine.radar.distilled_scorer import ScoringMonitor, score_with_llm
@@ -173,59 +169,6 @@ async def _has_active_run(pool: Any) -> bool:
             )
         ).fetchone()
     return row is not None
-
-
-@router.post("/enrich/highlights", status_code=status.HTTP_202_ACCEPTED)
-async def enqueue_highlights(
-    pool: Any = Depends(_pool),
-    _token: None = Depends(_require_internal_token),
-) -> dict[str, Any]:
-    """Batch re-generate highlights for web/rss candidates."""
-    if not _enrichment_allowed():
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "RADAR_ENRICHMENT_PAUSED",
-                "message": "雷达 enrichment 当前已暂停，原文保留在数据库中。",
-            },
-        )
-    import json as _json
-    import structlog
-
-    async def _run() -> None:
-        async with pool.connection() as conn:
-            rows = await (await conn.execute(
-                "SELECT \"id\", \"title\", \"originalMarkdown\" FROM \"summaries\" "
-                "WHERE \"originalMarkdown\" IS NOT NULL "
-                "AND \"originalMarkdown\" <> \'\' "
-                "AND \"originalKind\" IN (\'rss\', \'web_share\') "
-                "AND (\"highlights\" IS NULL OR \"highlights\" = \'{}\'::jsonb) "
-                "ORDER BY \"createdAt\" DESC LIMIT 50"
-            )).fetchall()
-        if not rows:
-            return
-        succeeded = 0
-        for r in rows:
-            sid = str(r["id"])
-            title = str(r["title"] or "")
-            md = str(r["originalMarkdown"] or "")
-            if not md or _is_lq_highlight(md):
-                continue
-            hl = await _gen_highlights(md, title)
-            if hl:
-                async with pool.connection() as conn2:
-                    await conn2.execute(
-                        "UPDATE \"summaries\" SET \"highlights\" = %s::jsonb, \"updatedAt\" = now() WHERE \"id\" = %s",
-                        (_json.dumps(hl, ensure_ascii=False), sid),
-                    )
-                succeeded += 1
-        structlog.get_logger("ai_engine.radar").info(
-            "ai-engine.radar.highlights_done", enriched=succeeded,
-        )
-
-    import asyncio as _asyncio
-    _asyncio.create_task(_run())
-    return {"status": "queued"}
 
 
 @router.post("/enrich", status_code=status.HTTP_202_ACCEPTED)

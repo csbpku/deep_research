@@ -478,7 +478,17 @@ class DirectResearchAdapter:
                       f'研究问题：{topic}\n已写正文末尾：\n{job.body[-4096:]}')
         if not job.body.strip():
             raise ValueError('Empty research report')
-        body = _materialize_evidence_citations(job.body, captured)
+        compact_citations = (
+            req.objective in {'learn', 'investigate', 'explore'}
+            or req.report_type in {'learning_path', 'comparison_matrix'}
+        )
+        plain_matrix = req.report_type in {'comparison_matrix', 'learning_path'}
+        body = _materialize_evidence_citations(
+            job.body,
+            captured,
+            compact=compact_citations,
+            plain_matrix=plain_matrix,
+        )
         if req.report_type == 'decision_memo':
             from ai_engine.decision_memo import MEMO_MAX_CHARS, is_valid_decision_memo, memo_readable_chars
             # A bibliography would be an extra sixth section and violate the
@@ -492,6 +502,23 @@ class DirectResearchAdapter:
             limit = {'brief': 1000, 'standard': 1800, 'deep': 3600}.get(req.report_length, 1800)
             if not is_valid_web_brief(body) or memo_readable_chars(body) > limit:
                 raise ValueError('Web brief did not satisfy the existing artifact contract')
+            job.body = _append_references(body, captured, report_type=req.report_type)
+        elif req.report_type == 'comparison_matrix':
+            from ai_engine.comparison_matrix import dedupe_option_rows
+            body = dedupe_option_rows(body)
+            job.body = _append_references(body, captured, report_type=req.report_type)
+        elif req.report_type == 'learning_path':
+            from ai_engine.learning_path import (
+                enforce_learning_budget,
+                fill_answer_boundary_from_sources,
+            )
+            evidence = [
+                (index, source.snippet or '')
+                for index, source in enumerate(captured, start=1)
+            ]
+            body = fill_answer_boundary_from_sources(body, evidence)
+            body = enforce_learning_budget(body)
+            body = fill_answer_boundary_from_sources(body, evidence)
             job.body = _append_references(body, captured, report_type=req.report_type)
         else:
             job.body = _append_references(body, captured, report_type=req.report_type)

@@ -41,11 +41,6 @@ class LlmRoute:
     spec: str
 
     @property
-    def wire_spec(self) -> str:
-        """The provider:model form expected by GPT Researcher."""
-        return f"{self.protocol}:{self.model}"
-
-    @property
     def endpoint_key(self) -> str:
         return f"{self.protocol}:{self.base_url or 'default'}"
 
@@ -209,15 +204,6 @@ def resolve_spec(
     tier: LlmTier = "light",
 ) -> str:
     return resolve_route(purpose, spec=explicit, tier=tier).spec
-
-
-def resolve_wire_spec(
-    purpose: LlmPurpose,
-    *,
-    explicit: str | None = None,
-    tier: LlmTier = "light",
-) -> str:
-    return resolve_route(purpose, spec=explicit, tier=tier).wire_spec
 
 
 def config_snapshot() -> dict[str, object]:

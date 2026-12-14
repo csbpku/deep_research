@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from ai_engine.markdown_pipeline import inspect_markdown, markdown_sha256, normalize_markdown
-from ai_engine.server.share import html_to_markdown
+from ai_engine.fetcher.html_markdown import html_to_markdown
 
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "extraction"

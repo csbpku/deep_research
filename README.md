@@ -265,7 +265,7 @@ curl -fsS https://research.example.com/ai-healthz
 | `packages/design-system/` | Web 与 Reader 共用的设计 token、主题和样式生成器 |
 | `infra/` | `docker-compose.yml`、nginx、Dockerfile、`pg-backup.sh`、`pg-restore.sh` |
 | `docs/` | 本地开发知识层；从 [`docs/README.md`](./docs/README.md) 进入，当前规范与历史归档分层维护 |
-| `scripts/` | 仓库根 helper：`setup.sh`、`cost_extrapolation.py`、`test-local-env.sh` |
+| `scripts/` | 仓库根 helper：`setup.sh`、`test-local-env.sh`、CI/Release 辅助脚本 |
 
 ## 当前状态
 

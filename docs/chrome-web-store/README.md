@@ -12,7 +12,6 @@
 - `assets/`：128px图标、440×280宣传图及1280×800截图。
 - `brand-spec.md`：素材所用的现有 Reader 标识、颜色和真实 UI 来源。
 - `capture-assets.mjs`：在独立 Chromium 中捕获现有扩展 UI，并生成商店截图；不接触用户 Chrome 配置或私人网页。
-- `capture-real-articles.mjs`：直接加载真实文章并生成中英文截图、宣传图和可切换预览页。
 
 公开页面：
 
@@ -28,7 +27,7 @@
 pnpm --dir apps/extension package:store
 ```
 
-命令构建普通生产包并检查：Manifest V3、版本一致、无固定 host 权限、权限集合、图标尺寸、隐私副本和资源文件。输出到 `.output/store/reader-<version>-<随机后缀>/`，每次生成独立目录，不覆盖历史 ZIP。
+命令构建普通生产包并检查：Manifest V3、版本一致、仅声明已授权平台 `host_permissions`（`https://techradar.top/*`、`https://www.techradar.top/*`）、权限集合、图标尺寸、隐私副本和资源文件。输出到 `.output/store/reader-<version>-<随机后缀>/`，每次生成独立目录，不覆盖历史 ZIP。
 
 `package-report.json`记录本地打包检查结果；它不读取开发者账号、商店草稿或平台白名单。上传前请在 Developer Dashboard 核对目标条目和平台接入配置。
 

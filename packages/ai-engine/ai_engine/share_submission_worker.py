@@ -19,7 +19,7 @@ from ai_engine.adapters.base import ResearchEngineAdapter, build_adapter
 from ai_engine.contracts.states import AI_JOB_STATUS
 from ai_engine.fetcher.safe_fetch import FetchedDocument, SafeFetchError, safe_fetch
 from ai_engine.ingestion.pipeline import _generate_brief, canonicalize_url
-from ai_engine.server.share import _infer_title, html_to_markdown
+from ai_engine.fetcher.html_markdown import _infer_title, html_to_markdown
 
 logger = logging.getLogger("ai_engine.share_submission_worker")
 SafeFetcher = Callable[..., Awaitable[FetchedDocument]]
