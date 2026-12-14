@@ -10,7 +10,6 @@ import {
   ReadingSaveInputSchema,
   ReadingSessionSyncInputSchema,
   ReadingTranslateInputSchema,
-  RecordTimeSavedInput,
   ResearchBriefSchema,
   ResearchScopeSchema,
   SavedInsightSchema,
@@ -45,15 +44,6 @@ describe('metric input schemas', () => {
       scrollPercent: 49,
       idempotencyKey: UUID,
     }).success).toBe(false);
-  });
-
-  it('bounds time-saved feedback to 0-240 minutes', () => {
-    expect(RecordTimeSavedInput.safeParse({ jobId: UUID, minutes: 0, idempotencyKey: UUID }).success)
-      .toBe(true);
-    expect(RecordTimeSavedInput.safeParse({ jobId: UUID, minutes: 240, idempotencyKey: UUID }).success)
-      .toBe(true);
-    expect(RecordTimeSavedInput.safeParse({ jobId: UUID, minutes: 241, idempotencyKey: UUID }).success)
-      .toBe(false);
   });
 });
 

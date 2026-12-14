@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 ArtifactType = Literal["markdown", "slides", "table", "chart"]
 ArtifactMimeType = Literal["text/markdown", "application/json"]
@@ -25,6 +25,7 @@ class ResearchArtifact(TypedDict):
     version: int
     mimeType: ArtifactMimeType
     content: str | None
+    rawContent: NotRequired[str | None]
     payload: object | None
     sourceRefs: list[ArtifactSourceRef]
     sourceHash: str | None
