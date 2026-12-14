@@ -21,7 +21,6 @@ W2 review 修正:
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
@@ -395,8 +394,6 @@ class DbJobStore(JobStore):
         self._pool: AsyncConnectionPool | None = pool
         self._owns_pool = pool is None
         self._pool_open: bool = False
-        self._reaper_task: asyncio.Task[None] | None = None
-        self._reaper_stop = asyncio.Event()
         self._progress_state: dict[str, _ProgressCheckpoint] = {}
 
     @property
@@ -448,14 +445,6 @@ class DbJobStore(JobStore):
             self._pool_open = True
 
     async def close(self) -> None:
-        if self._reaper_stop.is_set() is False:
-            self._reaper_stop.set()
-        if self._reaper_task is not None and not self._reaper_task.done():
-            self._reaper_task.cancel()
-            try:
-                await self._reaper_task
-            except (asyncio.CancelledError, Exception):
-                pass
         if self._owns_pool and self._pool is not None and not self._pool.closed:
             await self._pool.close()
         self._pool_open = False
@@ -2122,33 +2111,6 @@ class DbJobStore(JobStore):
                 },
             )
         return total
-
-    async def start_reaper(
-        self, *, interval_seconds: int | None = None
-    ) -> asyncio.Task[None]:
-        if self._reaper_task is not None and not self._reaper_task.done():
-            return self._reaper_task
-        interval = interval_seconds or int(
-            os.environ.get("WORKER_REAPER_INTERVAL_SECONDS", "30")
-        )
-        self._reaper_stop.clear()
-
-        async def _loop() -> None:
-            while not self._reaper_stop.is_set():
-                try:
-                    await self.reap_expired_leases()
-                except psycopg.Error:
-                    logger.warning("ai-engine.reaper.error", exc_info=True)
-                except Exception:
-                    logger.warning("ai-engine.reaper.unhandled", exc_info=True)
-                try:
-                    await asyncio.wait_for(self._reaper_stop.wait(), timeout=interval)
-                except TimeoutError:
-                    continue
-
-        loop = asyncio.get_event_loop()
-        self._reaper_task = loop.create_task(_loop(), name=f"reaper-{self._table_name}")
-        return self._reaper_task
 
     # ─────────────── product_events helper ────────────────
 
