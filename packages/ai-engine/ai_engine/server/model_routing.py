@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 PURPOSES: tuple[LlmPurpose, ...] = ("utility", "research", "translation")
 # Suggestions, not claims of account access or guaranteed free capacity.
 PRESETS = {
-    "minimax": ["MiniMax-M3.1-Flash"],
+    "minimax": ["MiniMax-M4", "MiniMax-M3.1-Flash"],
     "deepseek": ["deepseek-v4-flash"],
     "gemini": ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"],
     "groq": ["llama-3.3-70b-versatile", "openai/gpt-oss-120b"],

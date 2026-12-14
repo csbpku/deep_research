@@ -26,7 +26,7 @@ export function ModelRouteCard({ slot, override, effective, defaultSpec, provide
   const provider = providers.find(item => item.id === providerId);
   const configured = configuredForSlot(provider, slot);
   const info = providerInfo(providerId);
-  const fallbackChoice = defaultSpec ?? providers.find(item => item.id === 'minimax')?.models[0] ?? 'minimax:MiniMax-M3.1-Flash';
+  const fallbackChoice = defaultSpec ?? providers.find(item => item.id === 'minimax')?.models[0] ?? 'minimax:MiniMax-M4';
   const directory = useQuery<DirectoryResponse>({
     queryKey: ['admin-model-directory', providerId, slot], enabled: false, retry: false,
     queryFn: async () => {
