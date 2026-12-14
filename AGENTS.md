@@ -45,8 +45,9 @@ Personal technical-research platform: radar discovery, topic follow-up, saved re
 
 ## Production VPS Access
 
-- Production VPS `159.223.50.187`: use `deploy` with `~/.ssh/deep-research-actions` for deployment operations; this key is also the one installed in `/home/deploy/.ssh/authorized_keys` and the account can run Docker.
+- Production VPS (US SFO3, 1 vCPU / 2 GB; host IP stored only in GitHub `production` Environment `VPS_HOST` and private operator inventory, not tracked in Git): use `deploy` with `~/.ssh/deep-research-actions` for deployment operations; this key is also the one installed in `/home/deploy/.ssh/authorized_keys` and the account can run Docker.
 - Use `root` with `~/.ssh/digitalocean` only for root-level server administration. Verify authentication at the time of use and report failures; a documented key path does not guarantee access.
+- The previous SG VPS was destroyed on 2026-12-14. Its former IP is no longer a managed deployment or rollback target; do not connect to it. Disaster recovery requires a verified backup and a newly provisioned host.
 - Do not interchange these key/user pairs. `digitalocean` with `deploy` fails because that public key is not authorized for the `deploy` account.
 
 ## Current State
@@ -58,7 +59,7 @@ Personal technical-research platform: radar discovery, topic follow-up, saved re
 - 现有能力包括研究文章三栏工作台、雷达评论/反馈与治理、Confluence 导入框架（OAuth 仍需外部凭据验收）、AI 事实核验与结论审查、知识卡片显式提炼、研究库状态/类型筛选、AI 调研四种产物（研究稿、快速判断、Slides 提纲、网页简报）和独立审核边界；日报生成链路已删除。雷达 AI 聊天面板当前工作区未挂载；旧 API 和历史会话仍存在，不能当作现役 UI，内部核验记录留在本地维护文件。
 - 雷达默认站外阅读，摘要/判断先行；等级统一为精读/速读/噪声，个人收藏独立。已有有效评分及版本保留，阅读迁移默认不调用模型，仅显式选定的旧噪声可按当前标准复核。旧站内正文及审核保留作历史证据，现役门槛与治理入口见 `docs/contracts/radar-governance.md`、`docs/contracts/radar-quality-checklist.md`。
 - 部署脚手架 `infra/` 已就绪，Docker Compose 镜像构建及备份恢复演练已完成。
-- 默认生产 Compose 包含 PostgreSQL、Web、AI engine、内网 AnythingLLM 和 nginx；真实 Chromium 页面审核属于可选 `browser-review` profile，不进入默认 GHCR 发布。个人 AnythingLLM 索引独立于共享讨论 workspace，默认关闭；生产配置与凭据只留在 VPS `.env`。
+- 默认生产 Compose 只运行 PostgreSQL、Web、AI engine 和 nginx。AnythingLLM 与 Chromium 审核分别通过 `anythingllm` / `browser-review` profile 显式启用；个人小机保持关闭，未启用 AnythingLLM 时也清空其 URL，避免可选助手路由访问不存在的服务。个人知识索引默认关闭；生产配置与凭据只留在 VPS `.env`。
 - 本地运行：`launchd` 模板（`infra/launchd/`）支持常驻 AI engine（uvicorn 直接运行，无 `--reload`）和 Next.js 服务。
 - **收口门禁**：以本次实际验证为准；内部证据写入本地忽略的 `docs/PROJECT_STATUS.md`，不要把历史记录或未重跑的数量写成新基线。
 - **CI 与部署分档**：`scripts/ci-changed-paths.sh` 把改动分为 `documentation`（跳过重量 CI 与发布）、`ci-only`（跑完整 CI，但跳过镜像构建、Reader Beta 发布与 VPS 部署）和 `deployable`（全跑）。CI 脚手架改动属于 `ci-only`；镜像实际 COPY 的文件（`scripts/docker-entrypoint-web.sh`、`infra/*.Dockerfile`）属于 `deployable`。`main` 的 required checks 已包含 `CI gate`，它是防"skipped 被当成绿灯"的硬门槛。Playwright 系统依赖走 `scripts/install-playwright-deps.sh`，`.deb` 缓存在 `/var/cache/apt/playwright` 并由 CI 持久化，避免 Ubuntu 镜像源限流拖垮 E2E。
