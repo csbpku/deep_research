@@ -80,7 +80,7 @@ flowchart LR
 - Auth：NextAuth.js JWT + scrypt 邮箱密码登录，Google OAuth 可选；`AUTH_BETA_MODE=1`（默认）仅允许 Admin 预创建账号及 bootstrap Admin，显式设为 `0` 才开放公开邮箱注册；`AUTH_EMAIL_VERIFICATION=1` 时验证码只用于密码注册，后续登录使用密码；已存在但无密码的账号只有通过验证码才能设置密码，验证关闭时注册接口拒绝。
 - ORM/数据库：Prisma + PostgreSQL 16 + `tsvector/GIN`；检索使用内置 `simple` 配置，中文分词升级为可选增强。
 - AI：主引擎为原生 DirectResearchAdapter；FakeAdapter 为测试/CI fallback。共享调用走 `RESEARCH_LLM` / `UTILITY_LLM` / `FALLBACK_LLM` 三层路由（旧四槽位名仅作兼容镜像），附主模型重试、endpoint 熔断冷却与临时故障恢复 worker；`llm_usage_events` 记录用量审计，`llm_token_budget_events` 记录预留与结算。用户滚动周期和平台 UTC 日 token 上限由环境变量配置，默认关闭；长篇多步请求在首个模型调用前按全部分块预留，其他调用按单次预留，详见技术方案。
-- 数据源：Tavily、arxiv、GitHub、Zread（远程优先，本地 CLI 回退）、WeWe RSS 微信公众号；AnythingLLM sidecar 承担可选讨论与个人向量索引，GBrain MCP 为可选知识检索集成。
+- 数据源：Tavily/DuckDuckGo、arxiv、GitHub、Zread（仅远程读取或已有缓存；本地 Zread CLI 已按 `GHSA-3429-mj25-c5wf` 永久安全隔离）；AnythingLLM sidecar 为可选 `anythingllm` profile，承担可选讨论与个人向量索引，GBrain MCP 为可选知识检索集成。
 - 部署：Docker Compose + nginx + TLS + 日志卷 + 每日 pg_dump。
 
 ### 部署拓扑
@@ -90,7 +90,7 @@ flowchart LR
 | nginx | 80/443 | TLS 终止，转发 Web 和 AI API |
 | web | 3000 | Next.js、BFF、状态 API、导入上传入口 |
 | ai-engine | 4000 | AI worker、adapter、成本与来源记录 |
-| anythingllm | 3001 | 内网服务；宿主端口仅绑定 loopback，个人知识索引默认关闭 |
+| anythingllm | 3001 | 可选内网服务（`COMPOSE_PROFILES=anythingllm`）；宿主端口仅绑定 loopback，个人知识索引默认关闭 |
 | arxiv-mcp | 8001 | 可选论文读取服务 |
 | postgres | 5432 | 业务表、全文索引和两个任务队列 |
 

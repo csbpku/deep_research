@@ -167,8 +167,6 @@ services:
       FALLBACK_LLM: ${FALLBACK_LLM:-}
       LLM_FALLBACK_LLM: ${LLM_FALLBACK_LLM:-}
       SMART_LLM: ${SMART_LLM:-anthropic:deepseek-v4-pro}
-      FAST_LLM: ${FAST_LLM:-anthropic:deepseek-v4-flash}
-      STRATEGIC_LLM: ${STRATEGIC_LLM:-anthropic:deepseek-v4-pro}
       BRIEF_LLM: ${BRIEF_LLM:-anthropic:deepseek-v4-flash}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}

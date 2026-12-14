@@ -221,7 +221,7 @@ def _pdf_to_text(buf: bytes) -> str:
 
 def _html_to_safe_markdown(html: str) -> str:
     """Convert HTML to Markdown/text; raw HTML (script/iframe/on*) is never stored."""
-    from ai_engine.server.share import html_to_markdown
+    from ai_engine.fetcher.html_markdown import html_to_markdown
 
     return _strip_nul(html_to_markdown(html))
 

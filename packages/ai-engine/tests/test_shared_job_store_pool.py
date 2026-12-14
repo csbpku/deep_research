@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from typing import cast
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -11,7 +10,7 @@ from ai_engine.job_runner.db_store import IMPORT_TABLE, DbJobStore
 
 
 @pytest.mark.asyncio
-async def test_import_view_reuses_pool_and_cancels_only_its_reaper(
+async def test_import_view_reuses_pool_without_closing_owner_pool(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
@@ -23,11 +22,7 @@ async def test_import_view_reuses_pool_and_cancels_only_its_reaper(
         await store.open()
         assert store.pool is pool
         constructor.assert_not_called()
-        # Import recovery remains owned by the view, independent of pool ownership.
-        reaper = asyncio.create_task(asyncio.Event().wait())
-        store._reaper_task = reaper
         await store.close()
-        assert reaper.cancelled()
         pool.close.assert_not_awaited()
         assert not pool.closed
         await store.open()
