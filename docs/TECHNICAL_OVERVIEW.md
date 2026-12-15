@@ -88,7 +88,7 @@ Web 先创建可追踪任务，AI engine 通过 durable job store 异步执行�
 
 报告写作的可重试服务异常可进入基于已抓取资料的有界恢复；恢复仍无可读正文时只保留资料快照，不创建研究稿。备用模型与主模型相同时不进行虚假的切换，原始超时不会被覆盖成“没有报告”的内部错误；调用审计按真实异常类型记录，不把所有可重试异常都标成配额失败。
 
-主写稿在 `DEEP_REPORT_WRITE_TIMEOUT_SECONDS` 总预算内给不同主备模型分配单次等待时间（预留 5 秒收尾），不再对同一长稿发起两次 75 秒短请求。MiniMax M3.1 写稿使用独立的 `REPORT_WRITER_REASONING_EFFORT`（默认 `low`），不改变 heavy 凭据或正文输出预算；检索/规划仍保留原思考档位。主稿和恢复稿都检查长度截断，恢复输出在发布前同样完成引用回链；恢复不完整时不能创建完整研究稿。
+主写稿在 `DEEP_REPORT_WRITE_TIMEOUT_SECONDS` 总预算内给不同主备模型分配单次等待时间（预留 5 秒收尾），不再对同一长稿发起两次 75 秒短请求。MiniMax M4/M3.1 写稿使用独立的 `REPORT_WRITER_REASONING_EFFORT`（默认 `low`），不改变 heavy 凭据或正文输出预算；检索/规划仍保留原思考档位。主稿和恢复稿都检查长度截断，恢复输出在发布前同样完成引用回链；恢复不完整时不能创建完整研究稿。
 
 小团队默认不启用每日任务/追问次数配额（`BUDGET_USER_DAILY` / `BUDGET_TEAM_DAILY=0`），正数仍可启用。普通/深度任务总预算分别为 1200/2700 秒，主稿 360 秒，基于已有证据的恢复写稿共享 420 秒；保留取消、租约、并发和网络安全保护。输出预算随 brief/standard/deep 为 4096/8192/16384 token，可显式覆盖；恢复遇截断时增加输出额度，不再强制降成千字摘要。模型或供应商上限不能被本地配置取消。已有部署的显式环境变量优先，不会因升级默认值自动放开。
 
@@ -132,7 +132,7 @@ Reader 聊天提供默认关闭、记忆选择的“联网补充”。只有显�
 
 平台连接是可选层：连接后才调用 `/api/reading/answer`、`/api/reading/answer/stream`、`/api/reading/translate`、`/api/reading/translate-image`、`/api/reading/answer-image` 和 `/api/reading/save`，将用户确认的成果同步到研究库；平台不可用时，独立翻译、图片处理、讨论和本地收藏仍可用。研究库同步继续保留数据库幂等键和安全锚点校验。雷达的新外部原文入口不依赖 enrichment；`RADAR_READING_MODE=browser` 只停止全文持久化和后续 enrichment，不停止同步期间的临时全文抓取与评分。
 
-平台翻译执行器最多四个并发批次；独立供应商调度仍保持每端点总并发四、后台翻译三。AI engine 的全局上限继续由 `RADAR_LLM_CONCURRENCY` 控制，并区分 Reader/Chat 交互通道与 Radar/Research 后台通道：后台保留一个交互空位，交互优先且对后台作有界公平让行，不抢占已发送的请求。槽位覆盖完整响应，最后一次失败不再等待无下一次调用的退避。专用 `TRANSLATION_LLM` 为空时兼容回退工具型模型；支持的非思考型号使用明确参数，MiniMax M3.1 保持 low 而不强行关闭推理。
+平台翻译执行器最多四个并发批次；独立供应商调度仍保持每端点总并发四、后台翻译三。AI engine 的全局上限继续由 `RADAR_LLM_CONCURRENCY` 控制，并区分 Reader/Chat 交互通道与 Radar/Research 后台通道：后台保留一个交互空位，交互优先且对后台作有界公平让行，不抢占已发送的请求。槽位覆盖完整响应，最后一次失败不再等待无下一次调用的退避。专用 `TRANSLATION_LLM` 为空时兼容回退工具型模型；支持的非思考型号使用明确参数，MiniMax M4/M3.1 保持 low 而不强行关闭推理。
 
 图像请求在 BFF 中只做鉴权、Origin、MIME 和流式字节上限检查，通过 `duplex: 'half'` 原样流转；AI engine 校验完整字段、6MiB 图像上限、规范 base64 与 PNG/JPEG/WebP 签名。请求流总上限 10MiB 为合法正文/历史的 JSON 编码留足空间。Web 不解码或重新编码图像，也不转发浏览器 Cookie/Authorization 给内部服务；响应、取消和超时覆盖完整流生命周期。`answer-image` 支持 SSE，浏览器仍可接收旧 JSON 响应。显式无文字且置信度 ≥0.9 时跳过第二次视觉调用；其余高清串行 OCR 与原图保留契约不变。应用层流式透传仍有网络缓冲，不代表内核零拷贝或零外部内存。
 
@@ -188,7 +188,7 @@ Web 的主题模式由 next-themes 和 `dr-theme` 统一管理；旧 CSS 变量�
 | Reader 文本翻译 | `TRANSLATION_LLM` | 可选快速模型；为空兼容 RESEARCH_ASSISTANT_LLM / UTILITY_LLM |
 | Reader 图像翻译 | `READING_VISION_LLM` | 默认跟随 `UTILITY_LLM`；可单独指定可接收图片的模型 |
 
-格式统一为 `<provider>:<model>`。当前默认模型路由为 MiniMax M3.1 Flash（`minimax:MiniMax-M3.1-Flash`）主模型、DeepSeek fallback；凭据只通过运行时环境注入。旧的 `SMART_LLM`、`FAST_LLM`、`STRATEGIC_LLM`、`BRIEF_LLM` 只作为兼容镜像，不是业务真相源。M3.1 不支持关闭思考：共享客户端的工具型调用使用 `low`，重量级研究默认使用 `high`。
+格式统一为 `<provider>:<model>`。当前默认模型路由为 MiniMax M4（`minimax:MiniMax-M4`）主模型、DeepSeek fallback；凭据只通过运行时环境注入。旧的 `SMART_LLM`、`FAST_LLM`、`STRATEGIC_LLM`、`BRIEF_LLM` 只作为兼容镜像，不是业务真相源。M4/M3.1 不支持关闭思考：共享客户端的工具型调用使用 `low`，重量级研究默认使用 `high`。
 
 有效 fallback 与主路由相同时会被归一化为 `None`；清空变量仍可能使用代码默认值。AnythingLLM 的对话供应商独立配置，切换模型时需分别核对 AI Engine 有效路由与 AnythingLLM 设置。生产 registry Compose 可从 VPS 私有文件 `infra/anythingllm/.env` 加载设置快照，避免容器重建丢失供应商选择；通过 AnythingLLM API/UI 修改供应商后需同步更新该文件，不得提交凭据。嵌入模型与生成模型分别管理。
 

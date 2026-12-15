@@ -17,9 +17,9 @@ LlmPurpose = Literal["research", "utility", "translation"]
 LlmTier = Literal["light", "heavy"]
 
 _DEFAULT_MODELS = {
-    "research": "minimax:MiniMax-M3.1-Flash",
-    "utility": "minimax:MiniMax-M3.1-Flash",
-    "translation": "minimax:MiniMax-M3.1-Flash",
+    "research": "minimax:MiniMax-M4",
+    "utility": "minimax:MiniMax-M4",
+    "translation": "minimax:MiniMax-M4",
 }
 _DEFAULT_FALLBACK = "deepseek:deepseek-v4-flash"
 _DEFAULT_BASE_URLS = {
@@ -98,8 +98,8 @@ def environment_fallback_spec() -> str:
 def minimax_reasoning_effort(
     model: str, *, tier: LlmTier = "light", disable_thinking: bool = False,
 ) -> str | None:
-    """M3.1 requires thinking; bound its default-max effort by task purpose."""
-    if not model.casefold().startswith("minimax-m3.1"):
+    """M4/M3.1 require thinking; bound their default-max effort by task purpose."""
+    if not model.casefold().startswith(("minimax-m3.1", "minimax-m4")):
         return None
     return "low" if disable_thinking or tier == "light" else "high"
 

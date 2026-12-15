@@ -302,3 +302,21 @@ async def test_directory_truncates_long_id_fallback_and_uses_anthropic_v1_path(m
     assert res.status_code == 200, res.text
     assert [(r.method, r.url.path) for r in requests] == [("GET", "/v1/models")]
     assert res.json()["models"] == [{"id": long_id, "label": long_id[:120]}]
+
+
+async def test_admin_defaults_offer_m4_without_replacing_explicit_m31(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("RESEARCH_LLM", "UTILITY_LLM", "TRANSLATION_LLM", "RESEARCH_ASSISTANT_LLM",
+                "PRIMARY_LLM", "SMART_LLM", "BRIEF_LLM"):
+        monkeypatch.delenv(key, raising=False)
+    response = await call()
+    assert response.status_code == 200
+    data = response.json()
+    assert data["defaults"]["research"] == "minimax:MiniMax-M4"
+    assert data["defaults"]["utility"] == "minimax:MiniMax-M4"
+    assert data["defaults"]["translation"] == "minimax:MiniMax-M4"
+    minimax = next(provider for provider in data["providers"] if provider["id"] == "minimax")
+    assert minimax["models"] == ["minimax:MiniMax-M4", "minimax:MiniMax-M3.1-Flash"]
+    assert read_routing().revision == 0
+    assert (await save({"utility": "minimax:MiniMax-M3.1-Flash"})).status_code == 200
+    assert resolve_spec("utility") == "minimax:MiniMax-M3.1-Flash"
+    assert resolve_spec("research") == "minimax:MiniMax-M4"

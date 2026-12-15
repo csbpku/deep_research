@@ -1,4 +1,4 @@
-"""Protect M3.1's mandatory-thinking contract across all reading transports."""
+"""Protect M4/M3.1's mandatory-thinking contract across all reading transports."""
 
 from types import SimpleNamespace
 
@@ -12,8 +12,9 @@ from ai_engine.llm.client import (
 from ai_engine.llm.config import minimax_reasoning_effort, resolve_route
 
 
+@pytest.mark.parametrize("model", ["MiniMax-M4", "MiniMax-M4-Highspeed", "MiniMax-M3.1-Flash"])
 @pytest.mark.parametrize("path", ["text", "stream", "vision"])
-async def test_m31_openai_requests_bound_effort_and_hide_reasoning(monkeypatch, path):
+async def test_minimax_openai_requests_bound_effort_and_hide_reasoning(monkeypatch, path, model):
     captured = {}
 
     class Completions:
@@ -33,7 +34,7 @@ async def test_m31_openai_requests_bound_effort_and_hide_reasoning(monkeypatch, 
                 choices=[SimpleNamespace(message=SimpleNamespace(
                     content="visible", reasoning_content="private",
                 ), finish_reason="stop")],
-                usage=None, model="MiniMax-M3.1-Flash",
+                usage=None, model=model,
             )
 
     class Client:
@@ -44,7 +45,7 @@ async def test_m31_openai_requests_bound_effort_and_hide_reasoning(monkeypatch, 
     monkeypatch.setenv("MINIMAX_PROTOCOL", "openai")
     monkeypatch.setenv("MINIMAX_API_KEY", "fixture-key")
     monkeypatch.setenv("MINIMAX_BASE_URL", "https://models.example/v1")
-    args = dict(llm_spec="minimax:MiniMax-M3.1-Flash", user_prompt="hello",
+    args = dict(llm_spec=f"minimax:{model}", user_prompt="hello",
                 system_prompt=None, max_tokens=128, timeout=10)
     emitted = []
 
@@ -59,21 +60,22 @@ async def test_m31_openai_requests_bound_effort_and_hide_reasoning(monkeypatch, 
     else:
         result = await _generate_vision_once(**args, image_media_type="image/png", image_base64="AQID")
     assert result.text == "visible"
-    assert captured["model"] == "MiniMax-M3.1-Flash"
+    assert captured["model"] == model
     assert captured["reasoning_effort"] == "low"
     assert captured["max_completion_tokens"] == 128
     assert "max_tokens" not in captured
     assert "extra_body" not in captured
 
 
-async def test_m31_anthropic_uses_effort_instead_of_disabling_thinking(monkeypatch):
+@pytest.mark.parametrize("model", ["MiniMax-M4", "MiniMax-M4-Highspeed", "MiniMax-M3.1-Flash"])
+async def test_minimax_anthropic_uses_effort_instead_of_disabling_thinking(monkeypatch, model):
     captured = {}
 
     class Messages:
         async def create(self, **kwargs):
             captured.update(kwargs)
             return SimpleNamespace(content=[SimpleNamespace(type="text", text="visible")],
-                                   usage=None, stop_reason="end_turn", model="MiniMax-M3.1-Flash")
+                                   usage=None, stop_reason="end_turn", model=model)
 
     class Client:
         def __init__(self, **kwargs):
@@ -83,7 +85,7 @@ async def test_m31_anthropic_uses_effort_instead_of_disabling_thinking(monkeypat
     monkeypatch.setenv("MINIMAX_PROTOCOL", "anthropic")
     monkeypatch.setenv("MINIMAX_API_KEY", "fixture-key")
     result = await _generate_text_once(
-        llm_spec="minimax:MiniMax-M3.1-Flash", user_prompt="hello", system_prompt=None,
+        llm_spec=f"minimax:{model}", user_prompt="hello", system_prompt=None,
         tier="light", max_tokens=128, timeout=10, disable_thinking=True,
     )
     assert result.text == "visible"
@@ -91,14 +93,18 @@ async def test_m31_anthropic_uses_effort_instead_of_disabling_thinking(monkeypat
     assert captured["extra_body"] == {"output_config": {"effort": "low"}}
 
 
-def test_m31_effort_follows_task_purpose():
-    assert minimax_reasoning_effort("MiniMax-M3.1-Flash", tier="heavy") == "high"
-    assert minimax_reasoning_effort("MiniMax-M3.1-Flash", tier="heavy", disable_thinking=True) == "low"
+@pytest.mark.parametrize("model", ["MiniMax-M4", "MiniMax-M4-Highspeed", "MiniMax-M3.1-Flash"])
+def test_minimax_effort_follows_task_purpose(model):
+    assert minimax_reasoning_effort(model, tier="heavy") == "high"
+    assert minimax_reasoning_effort(model, tier="heavy", disable_thinking=True) == "low"
     assert minimax_reasoning_effort("MiniMax-M3") is None
 
 
-def test_default_primary_models_are_m31(monkeypatch):
-    for key in ("RESEARCH_LLM", "UTILITY_LLM", "PRIMARY_LLM", "SMART_LLM", "BRIEF_LLM"):
+def test_default_primary_models_are_m4(monkeypatch):
+    for key in ("RESEARCH_LLM", "UTILITY_LLM", "TRANSLATION_LLM", "RESEARCH_ASSISTANT_LLM",
+                "PRIMARY_LLM", "SMART_LLM", "BRIEF_LLM", "LLM_ROUTING_CONFIG_PATH"):
         monkeypatch.delenv(key, raising=False)
-    assert resolve_route("research").model == "MiniMax-M3.1-Flash"
+    for purpose in ("research", "utility", "translation"):
+        assert resolve_route(purpose).model == "MiniMax-M4"
+    monkeypatch.setenv("UTILITY_LLM", "minimax:MiniMax-M3.1-Flash")
     assert resolve_route("utility").model == "MiniMax-M3.1-Flash"
