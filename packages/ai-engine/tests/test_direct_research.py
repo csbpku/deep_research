@@ -321,3 +321,87 @@ async def test_single_pass_web_brief_rejects_oversized_artifact_without_trimming
     status = await finished(direct.DirectResearchAdapter(), request(report_type='web_brief', report_length='brief'))
     assert status.status == 'partial'
     assert status.output_text == body  # Failed validation never silently deletes paragraphs.
+
+
+async def test_comparison_matrix_dedupes_rows_and_keeps_plain_citations(monkeypatch: pytest.MonkeyPatch) -> None:
+    matrix = (
+        '# 对比矩阵\n\n'
+        '## 对比矩阵\n'
+        '| 维度 | 方案 A | 方案 B |\n'
+        '| --- | --- | --- |\n'
+        '| 延迟 | 低 [S1] | 高 [S1] |\n'
+        '| 延迟 | 低 [S1] | 高 [S1] |\n'
+    )
+
+    async def fetch(url: str) -> FetchedDocument:
+        return FetchedDocument(
+            url=url, final_ip='93.184.216.34', headers={}, status=200,
+            content_type='text/html',
+            content=b'<article><p>PostgreSQL vacuum reclaims dead tuples for reuse in the same table.</p></article>',
+            elapsed_ms=1,
+        )
+
+    async def stream(**kwargs: Any) -> TextGenerationResult:
+        await kwargs['on_delta'](matrix)
+        return result(matrix)
+
+    monkeypatch.setattr(direct, 'safe_fetch', fetch)
+    monkeypatch.setattr(direct, 'stream_text', stream)
+    web_refs = tuple(
+        {'type': 'url', 'value': f'https://postgresql.org/docs/{i}', 'resolvedTitle': f'Captured {i}'}
+        for i in range(3)
+    )
+    status = await finished(
+        direct.DirectResearchAdapter(),
+        request(report_type='comparison_matrix', objective='compare', source_refs=web_refs),
+    )
+    assert status.status == 'succeeded'
+    assert status.output_text is not None
+    assert status.output_text.count('| 延迟 |') == 1
+    assert '[S1]' in status.output_text
+
+
+async def test_learning_path_fills_answer_boundary_and_enforces_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ai_engine.learning_path import MAX_CHARS, is_valid_learning_path
+
+    filler = '这是扩展解释。' * 400
+    path = (
+        '# 学习路径\n\n'
+        '## 90 秒回答\n用 30 分钟掌握核心机制 [S1]。\n\n'
+        '## 概念图\n| 概念 | 作用 | 常见误区 |\n| --- | --- | --- |\n| MVCC | 多版本并发控制 [S1] | 误以为不产生死元组 |\n\n'
+        f'## 分层解释\n1. 先理解快照隔离 [S1]。\n\n{filler}\n\n'
+        '## 可运行示例\n```sql\nBEGIN; SELECT 1;\n```\n预期输出：返回 1 [S1]。\n\n'
+        '## 常见误区\n长事务会阻塞死元组回收 [S1]。\n\n'
+        '## 自检\n'
+        '1. 为什么旧版本不能立即回收？\n答案要点：旧快照仍可能读取旧版本 [S1]。\n'
+        '2. 长事务为什么会阻塞清理？\n答案要点：本轮未确认。\n'
+    )
+
+    async def fetch(url: str) -> FetchedDocument:
+        return FetchedDocument(
+            url=url, final_ip='93.184.216.34', headers={}, status=200,
+            content_type='text/html',
+            content=b'<article><p>Long transactions hold back the vacuum horizon and block dead tuple cleanup.</p></article>',
+            elapsed_ms=1,
+        )
+
+    async def stream(**kwargs: Any) -> TextGenerationResult:
+        await kwargs['on_delta'](path)
+        return result(path)
+
+    monkeypatch.setattr(direct, 'safe_fetch', fetch)
+    monkeypatch.setattr(direct, 'stream_text', stream)
+    web_refs = tuple(
+        {'type': 'url', 'value': f'https://postgresql.org/docs/{i}', 'resolvedTitle': f'Captured {i}'}
+        for i in range(3)
+    )
+    status = await finished(
+        direct.DirectResearchAdapter(),
+        request(report_type='learning_path', objective='learn', source_refs=web_refs),
+    )
+    assert status.status == 'succeeded'
+    assert status.output_text is not None
+    assert is_valid_learning_path(status.output_text)
+    assert len(status.output_text) <= MAX_CHARS + 500
+    assert '[S1]' in status.output_text
+

@@ -67,7 +67,7 @@ from ai_engine.radar.runtime_flags import (
     radar_enrichment_enabled,
 )
 from ai_engine.radar.source_manager import SourceFetcher, fetch_source, load_enabled_sources
-from ai_engine.server.share import _infer_title, html_to_markdown
+from ai_engine.fetcher.html_markdown import _infer_title, html_to_markdown
 
 logger = logging.getLogger("ai_engine.radar.sync_runner")
 BriefGenerator = Callable[..., Awaitable[Any]]

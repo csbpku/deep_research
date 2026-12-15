@@ -214,7 +214,7 @@ Web 的主题模式由 next-themes 和 `dr-theme` 统一管理；旧 CSS 变量�
 
 评分脚本遇额度/429错误会取消同批未完成任务并保存断点；`--quota-wait-seconds` 默认18000秒，但当前循环最多等待900秒即清空等待截止时间并再次探测，因此不能保证实际退避5小时。判断脚本按15分钟暂停重试。两者均非已知供应商账户重置时间。评分日志记录各阶段耗时、调用和分块数量，模型审计 `requestId` 可与 `llm_usage_events` 对照，不记录正文。
 
-`infra/docker-compose.radar-rescore.yml` 仅供独立 `compose run --no-deps` 维护容器使用，不能用于生产 API 的 `compose up`。`RADAR_RESCORE_DIR` 指向包含所挂载脚本及 `state/` 的目录，UID/GID 1000需有断点写权限；主 Compose 提供网络、数据库和凭据。`compose run` 的重启策略不能仅凭配置推定生效，实际运行后应核对容器策略。此配置不会自动运行补救或部署。
+持久雷达补救通过 `infra/docker-compose.radar-repair.yml` 运行 `python -m scripts.repair_radar`；一次性的补评与摘要回填脚本应在主 Compose 网络与凭据环境中显式执行，不自动运行部署。
 
 Reader 平台模式图片翻译与图示问答仅接收扩展从当前页面读取的 PNG/JPEG/WebP 图片字节，不接收远程 URL 供服务端抓取。默认复用 `UTILITY_LLM`，因此该路由必须支持图片输入；若部署提供独立视觉模型，可设置 `READING_VISION_LLM` 覆盖。定位不足时保留原图并以关联说明呈现译文，避免错误覆盖原图内容。
 

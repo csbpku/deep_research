@@ -1,10 +1,10 @@
 import { validRadarScore } from '../../../lib/radar/test-score';
 import scoreCases from '../../../../../../packages/shared/fixtures/radar-public-scores.json';
 // Unit tests: W5 BFF routes —— /api/radar / /api/radar/[id] / /api/radar-feedback
-// / /api/admin/radar / /api/admin/radar/[id]/dismiss|retry-interpretation
+// / /api/admin/radar / /api/admin/radar/[id]/dismiss
 //
 // 测试策略：mock prisma + mock session/auth helpers，覆盖：
-//   - 正常路径（list/detail 候选、POST 反馈、dismiss/retry）
+//   - 正常路径（list/detail 候选、POST 反馈、dismiss）
 //   - 无权限路径（admin 端点对 member 返回 403）
 //   - 失败路径（zod 校验、404 来源、409 唯一约束、422 sortOrder 冲突）
 
@@ -110,7 +110,6 @@ import { GET as adminRadarList } from '../admin/radar/route';
 import { POST as adminDismiss } from '../admin/radar/[id]/dismiss/route';
 import { POST as adminRestore } from '../admin/radar/[id]/restore/route';
 import { POST as adminCreateResearch } from '../admin/radar/[id]/create-research/route';
-import { POST as adminRetry } from '../admin/radar/[id]/retry-interpretation/route';
 import { POST as adminRadarSync } from '../admin/radar/sync/route';
 import { GET as adminRadarRuns } from '../admin/radar/runs/route';
 import { POST as adminShareReview } from '../admin/shares/[id]/review/route';
@@ -1591,47 +1590,6 @@ describe('POST /api/admin/radar/[id]/create-research', () => {
     }));
     expect(mocks.adminActionCreate).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ action: 'radar_create_research', targetId: SUM_ID }),
-    }));
-  });
-});
-
-// ──────────────────────────────────────────────────────────────────────
-// /api/admin/radar/[id]/retry-interpretation
-// ──────────────────────────────────────────────────────────────────────
-
-describe('POST /api/admin/radar/[id]/retry-interpretation', () => {
-  it('returns 404 when summary not radar', async () => {
-    mocks.summaryFindUnique.mockResolvedValue({ id: SUM_ID, source: 'user', syncRunId: null, status: 'candidate' });
-    const r = await adminRetry(
-      new Request('http://localhost/x', { method: 'POST' }) as never,
-      { params: Promise.resolve({ id: SUM_ID }) },
-    );
-    expect(r.status).toBe(404);
-  });
-
-  it('resets interpretation and writes admin_action', async () => {
-    mocks.summaryFindUnique.mockResolvedValue({
-      id: SUM_ID, source: 'daily', syncRunId: 'r', status: 'interpreted',
-      syncRun: { id: 'r' },
-    });
-    mocks.summaryUpdate.mockResolvedValue({
-      id: SUM_ID, status: 'candidate', interpretation: null, updatedAt: new Date(),
-    });
-    const r = await adminRetry(
-      new Request('http://localhost/x', { method: 'POST' }) as never,
-      { params: Promise.resolve({ id: SUM_ID }) },
-    );
-    const body = await r.json();
-    expect(r.status).toBe(200);
-    expect(body.summary.interpretation).toBeNull();
-    expect(mocks.summaryUpdate).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({
-        status: 'candidate', interpretation: null,
-        relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
-      }),
-    }));
-    expect(mocks.adminActionCreate).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ action: 'radar_retry_interpretation' }),
     }));
   });
 });

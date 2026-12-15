@@ -95,7 +95,7 @@ Reader 的基础字体、间距、颜色与 MUI theme 来自 [`packages/design-s
 
 Reader 是 Chrome Manifest V3 扩展，使用 WXT、React 和 TypeScript。独立模式的长时间翻译任务由 MV3 service worker 执行，侧栏关闭后仍会继续；重新打开侧栏时可从本地任务状态和翻译缓存接管。平台模式按批保存已完成正文译文；暂停或取消后继续时复用缓存。进行中的任务输入保存在独立的临时 IndexedDB store，任务结束或取消后清除，不进入导出包。正文识别包含通用规则以及 GitHub/Zread 的容器适配。
 
-隐私、兼容性和安装说明见 [PRIVACY.md](./PRIVACY.md)、[COMPATIBILITY.md](./COMPATIBILITY.md)、[BETA_CHECKLIST.md](./BETA_CHECKLIST.md) 和 [BETA_TRIAL_REPORT.md](./BETA_TRIAL_REPORT.md)。
+隐私、兼容性和安装说明见 [PRIVACY.md](./PRIVACY.md)、[COMPATIBILITY.md](./COMPATIBILITY.md) 和 [BETA_CHECKLIST.md](./BETA_CHECKLIST.md)。
 
 ## 构建与发布产物
 
