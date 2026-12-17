@@ -728,3 +728,383 @@ test('SettingsView exportAllData omits provider apiKey and updates preferences c
     cleanup();
   }
 });
+
+test('remoteKnowledgeSync === false prevents reloadLibrary and knowledge save from calling remote platform endpoints', async () => {
+  const { dom, cleanup } = setupDom();
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  const remoteCalls: string[] = [];
+  const store = makeMemoryStore([
+    {
+      id: 'local-1',
+      url: 'https://example.com/local',
+      title: 'Local Only Note',
+      quote: 'Kept locally.',
+      note: 'Local note',
+      tags: ['local'],
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    },
+  ]);
+
+  const connector = createDeepResearchConnector({
+    origin: 'https://research.example',
+    token: 'tok-123',
+    tokenOrigin: 'https://research.example',
+    store,
+    fetchImpl: (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      remoteCalls.push(url);
+      return new Response(JSON.stringify({ items: [], sessions: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch,
+  });
+
+  let ctxRef: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    ctxRef = useReader();
+    return null;
+  }
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={connector}
+          initialState={{
+            flavor: 'full',
+            readingMode: 'platform',
+            onboardingOpen: false,
+            syncPrefs: { remoteKnowledgeSync: false },
+            account: {
+              connected: true,
+              origin: 'https://research.example',
+              user: { id: 'u1', name: 'Alice', email: 'alice@example.com', avatarUrl: null },
+            },
+            pageContext: {
+              url: 'https://example.com/local',
+              title: 'Local Only Note',
+            },
+            turns: [
+              { id: 'u1', role: 'user', content: 'Summarize' },
+              {
+                id: 'a1',
+                role: 'assistant',
+                content: 'Local answer.',
+                structured: { answer: 'Local answer.', evidence: [{ quote: 'Kept locally.' }] },
+              },
+            ],
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    await act(async () => {
+      await ctxRef!.reloadLibrary();
+      await ctxRef!.saveTurnKnowledge('a1', { note: 'Saved locally' });
+    });
+
+    assert.equal(
+      remoteCalls.some((url) => url.includes('/api/reading/knowledge') || url.includes('/api/reading/save')),
+      false,
+    );
+    assert.ok(ctxRef!.notes.some((item) => item.note === 'Saved locally' && item.source === 'local'));
+
+    const savedId = ctxRef!.notes.find((item) => item.note === 'Saved locally')!.id;
+    await act(async () => {
+      await ctxRef!.updateKnowledgeNote(savedId, 'Updated locally', ['offline']);
+    });
+    assert.equal(
+      remoteCalls.some((url) => url.includes('/api/reading/save')),
+      false,
+    );
+    assert.ok(ctxRef!.notes.some((item) => item.id === savedId && item.note === 'Updated locally'));
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    cleanup();
+  }
+});
+
+test('clearLocalData() clears SettingsView provider inputs, removes readerTokenOrigin, and resets translationModel/pricing/syncPrefs', async () => {
+  const { dom, cleanup } = setupDom();
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  const removedKeys: string[] = [];
+  const prevChrome = (globalThis as any).chrome;
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async () => ({ ok: true }),
+      onMessage: { addListener() {}, removeListener() {} },
+    },
+    storage: {
+      local: {
+        get: async () => ({}),
+        set: async () => {},
+        remove: async (keys: string | string[]) => {
+          removedKeys.push(...(Array.isArray(keys) ? keys : [keys]));
+        },
+      },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    tabs: {
+      onActivated: { addListener() {}, removeListener() {} },
+      onUpdated: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  let ctxRef: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    ctxRef = useReader();
+    return null;
+  }
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={makeMemoryBackend('full')}
+          initialState={{
+            flavor: 'full',
+            onboardingOpen: false,
+            activeTab: 'settings',
+            provider: {
+              providerKind: 'deepseek',
+              baseUrl: 'https://api.deepseek.com/v1',
+              apiKey: 'sk-clear-me',
+              model: 'deepseek-chat',
+            },
+            account: {
+              connected: true,
+              origin: 'https://research.example',
+              user: { id: 'u1', name: 'Alice', email: 'alice@example.com', avatarUrl: null },
+            },
+            syncPrefs: {
+              radarBrief: false,
+              crossDeviceSession: false,
+              remoteKnowledgeSync: false,
+            },
+            translationModel: 'gpt-4o-mini',
+            pricing: { inputPerMillion: 1.5, outputPerMillion: 6.0 },
+          }}
+        >
+          <SettingsView />
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    const apiKeyInput = container.querySelector('[data-testid="settings-provider-key"]') as HTMLInputElement;
+    const modelInput = container.querySelector('[data-testid="settings-model-input"]') as HTMLInputElement;
+    const transModelInput = container.querySelector('#settings-translation-model') as HTMLInputElement;
+    const priceInInput = container.querySelector('#settings-price-input') as HTMLInputElement;
+    assert.equal(apiKeyInput.value, 'sk-clear-me');
+    assert.equal(modelInput.value, 'deepseek-chat');
+    assert.equal(transModelInput.value, 'gpt-4o-mini');
+    assert.equal(priceInInput.value, '1.5');
+
+    const clearBtn = container.querySelector('[data-testid="settings-clear-data-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      clearBtn.click();
+    });
+    const confirmClearBtn = container.querySelector(
+      '[data-testid="settings-confirm-clear-data-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      confirmClearBtn.click();
+    });
+
+    assert.ok(removedKeys.includes('readerToken'));
+    assert.ok(removedKeys.includes('readerTokenOrigin'));
+    assert.equal(apiKeyInput.value, '');
+    assert.equal(modelInput.value, '');
+    assert.equal(transModelInput.value, '');
+    assert.equal(priceInInput.value, '');
+    assert.equal(ctxRef!.translationModel, '');
+    assert.deepEqual(ctxRef!.pricing, { inputPerMillion: 0, outputPerMillion: 0 });
+    assert.deepEqual(ctxRef!.syncPrefs, {
+      radarBrief: true,
+      crossDeviceSession: true,
+      remoteKnowledgeSync: true,
+    });
+  } finally {
+    (globalThis as any).chrome = prevChrome;
+    await act(async () => {
+      root.unmount();
+    });
+    cleanup();
+  }
+});
+
+test('importAllData() restores syncPrefs, translationModel, and pricing into React state', async () => {
+  const { dom, cleanup } = setupDom();
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  let ctxRef: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    ctxRef = useReader();
+    return null;
+  }
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={makeMemoryBackend('full')}
+          initialState={{
+            flavor: 'full',
+            onboardingOpen: false,
+            activeTab: 'settings',
+          }}
+        >
+          <SettingsView />
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    await act(async () => {
+      await ctxRef!.importAllData({
+        version: 2,
+        settings: [
+          {
+            id: 'syncPrefs',
+            value: { radarBrief: false, crossDeviceSession: true, remoteKnowledgeSync: false },
+          },
+          { id: 'translationModel', value: 'claude-3-5-haiku' },
+          { id: 'pricing', value: { inputPerMillion: 0.8, outputPerMillion: 4.0 } },
+        ],
+        sessions: [],
+        insights: [],
+        annotations: [],
+      });
+    });
+
+    assert.deepEqual(ctxRef!.syncPrefs, {
+      radarBrief: false,
+      crossDeviceSession: true,
+      remoteKnowledgeSync: false,
+    });
+    assert.equal(ctxRef!.translationModel, 'claude-3-5-haiku');
+    assert.deepEqual(ctxRef!.pricing, { inputPerMillion: 0.8, outputPerMillion: 4.0 });
+
+    const transModelInput = container.querySelector('#settings-translation-model') as HTMLInputElement;
+    const priceInInput = container.querySelector('#settings-price-input') as HTMLInputElement;
+    const priceOutInput = container.querySelector('#settings-price-output') as HTMLInputElement;
+    assert.equal(transModelInput.value, 'claude-3-5-haiku');
+    assert.equal(priceInInput.value, '0.8');
+    assert.equal(priceOutInput.value, '4');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    cleanup();
+  }
+});
+
+test('LibraryView badge and askLibrary agree on local mode when readingMode === "local" while account.connected === true', async () => {
+  const { dom, cleanup } = setupDom();
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  const fetchUrls: string[] = [];
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    fetchUrls.push(url);
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                answer: 'Answered locally [1].',
+                citations: [1],
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  const sampleNotes: KnowledgeRecord[] = [
+    {
+      id: 'n-local-fallback',
+      source: 'local',
+      title: 'Token Bucket',
+      url: 'https://example.com/bucket',
+      quote: 'Token bucket allows bounded bursts.',
+      note: 'Rate limiter notes',
+      tags: ['rate-limit'],
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-02T10:00:00.000Z',
+    },
+  ];
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={createDeepResearchConnector({
+            origin: 'https://research.example',
+            token: 'tok-123',
+            tokenOrigin: 'https://research.example',
+          })}
+          initialState={{
+            flavor: 'full',
+            readingMode: 'local',
+            onboardingOpen: false,
+            activeTab: 'library',
+            account: {
+              connected: true,
+              origin: 'https://research.example',
+              user: { id: 'u1', name: 'Alice', email: 'alice@example.com', avatarUrl: null },
+            },
+            provider: {
+              providerKind: 'openai',
+              baseUrl: 'https://api.openai.com/v1',
+              apiKey: 'sk-local-fallback',
+              model: 'gpt-4o-mini',
+            },
+            notes: sampleNotes,
+          }}
+        >
+          <LibraryView />
+        </ReaderProvider>,
+      );
+    });
+
+    assert.ok(container.textContent?.includes(t('本地关键词检索')));
+    assert.ok(!container.textContent?.includes(t('平台语义知识库')));
+
+    const askInput = container.querySelector('[data-testid="library-ask-input"]') as HTMLInputElement;
+    await act(async () => {
+      setControlValue(dom, askInput, 'bucket');
+    });
+    const askBtn = container.querySelector('[data-testid="library-ask-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      askBtn.click();
+    });
+
+    assert.ok(container.textContent?.includes('Answered locally'));
+    assert.ok(fetchUrls.some((u) => u.startsWith('https://api.openai.com/v1')));
+    assert.equal(fetchUrls.some((u) => u.includes('/api/reading/answer/stream')), false);
+  } finally {
+    globalThis.fetch = prevFetch;
+    await act(async () => {
+      root.unmount();
+    });
+    cleanup();
+  }
+});

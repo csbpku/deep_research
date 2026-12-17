@@ -57,6 +57,7 @@ export function LibraryView() {
     sessions,
     capabilities,
     account,
+    readingMode,
     pageContext,
     deletedUndoCount,
     deleteKnowledge,
@@ -88,7 +89,9 @@ export function LibraryView() {
 
   const [exportingFormat, setExportingFormat] = useState<LibraryExportFormat | null>(null);
 
-  const isConnectedMode = Boolean(capabilities.canConnectPlatform && account.connected);
+  const isConnectedMode = Boolean(
+    capabilities.canConnectPlatform && account.connected && readingMode === 'platform',
+  );
   const currentPageKey = pageContext?.url ? readerStore.knowledgePageKey(pageContext.url) : '';
 
   const topTags = useMemo(() => {

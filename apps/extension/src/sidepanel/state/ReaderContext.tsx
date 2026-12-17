@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  createLocalBackend,
   resolveReaderBackend,
   type BackendMode,
 } from '../../backend/registry.ts';
@@ -393,6 +394,7 @@ export interface ReaderContextValue {
   importAllData: (payload: unknown) => Promise<void>;
   clearTranslationCache: () => Promise<void>;
   clearLocalData: () => Promise<void>;
+  localResetCounter: number;
 }
 
 const ReaderContext = createContext<ReaderContextValue | null>(null);
@@ -554,6 +556,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     outputPerMillion: Math.max(0, Number(initialState?.pricing?.outputPerMillion) || 0),
   }));
   const [deletedUndoCount, setDeletedUndoCount] = useState(0);
+  const [localResetCounter, setLocalResetCounter] = useState(0);
 
   const deletedStackRef = useRef<KnowledgeRecord[]>([]);
   const syncPrefsRef = useRef<SyncPrefs>(syncPrefs);
@@ -635,6 +638,16 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
   const capabilities = useMemo<ConnectorCapabilities>(() => backend.getCapabilities(), [backend]);
 
+  const localOnlyBackend = useMemo<ReaderBackend>(
+    () => backend.localBackend ?? createLocalBackend({ flavor }),
+    [backend, flavor],
+  );
+
+  const getKnowledgeBackend = useCallback(
+    () => (syncPrefsRef.current.remoteKnowledgeSync ? backend : localOnlyBackend),
+    [backend, localOnlyBackend],
+  );
+
   const modelReady = useMemo(() => {
     if (readingMode === 'platform' && capabilities.canConnectPlatform) {
       return account.connected;
@@ -678,8 +691,9 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
   const reloadLibrary = useCallback(async () => {
     try {
+      const knowledgeBackend = getKnowledgeBackend();
       const [nextNotes, nextSessions] = await Promise.all([
-        backend.listKnowledge().catch(() => []),
+        knowledgeBackend.listKnowledge().catch(() => []),
         backend.listSessions().catch(() => []),
       ]);
       setNotes(nextNotes);
@@ -687,7 +701,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     } catch {
       // Keep existing library snapshot when storage is temporarily unavailable.
     }
-  }, [backend]);
+  }, [backend, getKnowledgeBackend]);
 
   const hydrateTurnsAndBrief = useCallback(
     async (ctx: PageContextData) => {
@@ -910,11 +924,13 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         setTargetLanguageState(normalizeTranslationLanguage(storedLang));
         setReasoningModeState(normalizeReasoningMode(storedReasoningMode));
         if (storedSyncPrefs && typeof storedSyncPrefs === 'object') {
-          setSyncPrefs({
+          const nextSyncPrefs: SyncPrefs = {
             radarBrief: storedSyncPrefs.radarBrief ?? true,
             crossDeviceSession: storedSyncPrefs.crossDeviceSession ?? true,
             remoteKnowledgeSync: storedSyncPrefs.remoteKnowledgeSync ?? true,
-          });
+          };
+          syncPrefsRef.current = nextSyncPrefs;
+          setSyncPrefs(nextSyncPrefs);
         }
         if (typeof storedGlossary === 'string' && storedGlossary) {
           setGlossaryTextState(serializeGlossary(parseGlossary(storedGlossary)));
@@ -1682,7 +1698,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       const sel = message.context.selection;
       const url = message.context.url || pageContextRef.current?.url || '';
       if (url) {
-        await backend
+        await getKnowledgeBackend()
           .saveKnowledge({
             url,
             title: message.context.title || pageContextRef.current?.title || url,
@@ -1901,7 +1917,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       if (!url) return null;
 
       try {
-        const saved = await backend.saveKnowledge({
+        const saved = await getKnowledgeBackend().saveKnowledge({
           id: resolvedId,
           url,
           title: existing?.title || ctx?.title || url,
@@ -1927,7 +1943,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         return null;
       }
     },
-    [backend, showToast],
+    [getKnowledgeBackend, showToast],
   );
 
   const saveTurnKnowledge = useCallback(
@@ -1987,7 +2003,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
       const savePromise = (async (): Promise<KnowledgeRecord | null> => {
         try {
-          const saved = await backend.saveKnowledge({
+          const saved = await getKnowledgeBackend().saveKnowledge({
             ...(prevSavedId && !prevSavedId.startsWith('pending-') ? { id: prevSavedId } : {}),
             url: ctx.url,
             title: (questionTitle || ctx.title || ctx.url).slice(0, 120),
@@ -2034,7 +2050,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       pendingSavePromisesRef.current.set(turnId, savePromise);
       return savePromise;
     },
-    [backend, showToast, updateKnowledgeNote],
+    [getKnowledgeBackend, showToast, updateKnowledgeNote],
   );
 
   const submitCurrentPageToRadar = useCallback(async () => {
@@ -2089,15 +2105,22 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     [capabilities.launchDeepResearch, account.origin, platformOrigin, openPlatformUrl],
   );
 
-  const updateSyncPrefs = useCallback(async (patch: Partial<SyncPrefs>) => {
-    const next: SyncPrefs = {
-      ...syncPrefsRef.current,
-      ...patch,
-    };
-    syncPrefsRef.current = next;
-    setSyncPrefs(next);
-    await readerStore.setSetting('syncPrefs', next).catch(() => {});
-  }, []);
+  const updateSyncPrefs = useCallback(
+    async (patch: Partial<SyncPrefs>) => {
+      const prevRemoteSync = syncPrefsRef.current.remoteKnowledgeSync;
+      const next: SyncPrefs = {
+        ...syncPrefsRef.current,
+        ...patch,
+      };
+      syncPrefsRef.current = next;
+      setSyncPrefs(next);
+      await readerStore.setSetting('syncPrefs', next).catch(() => {});
+      if (prevRemoteSync !== next.remoteKnowledgeSync) {
+        await reloadLibrary();
+      }
+    },
+    [reloadLibrary],
+  );
 
   const setTranslationLayout = useCallback(async (layout: 'stacked' | 'replace') => {
     const normalized = normalizeTranslationLayout(layout);
@@ -2182,7 +2205,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     setDeletedUndoCount(deletedStackRef.current.length);
     if (!snapshot) return null;
     try {
-      const restored = await backend.saveKnowledge({
+      const restored = await getKnowledgeBackend().saveKnowledge({
         id: snapshot.id,
         url: snapshot.url,
         title: snapshot.title,
@@ -2202,7 +2225,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       showToast(t('恢复失败，请重试。'), 'error');
       return null;
     }
-  }, [backend, showToast]);
+  }, [getKnowledgeBackend, showToast]);
 
   const updateLibraryTags = useCallback(
     async (op: { renameFrom?: string; renameTo?: string; remove?: string }): Promise<number> => {
@@ -2623,11 +2646,22 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   const importAllData = useCallback(
     async (payload: unknown): Promise<void> => {
       await readerStore.importData(payload);
-      const [storedProvider, storedLang, storedReasoning, storedGlossary] = await Promise.all([
+      const [
+        storedProvider,
+        storedLang,
+        storedReasoning,
+        storedGlossary,
+        storedSyncPrefs,
+        storedTranslationModel,
+        storedPricing,
+      ] = await Promise.all([
         loadProvider().catch(() => null),
         getStoreSetting<string>('translationLanguage', 'interface').catch(() => 'interface'),
         getStoreSetting<string>('answerReasoningMode', 'auto').catch(() => 'auto'),
         getStoreSetting<string>('glossary', '').catch(() => ''),
+        getStoreSetting<Partial<SyncPrefs> | null>('syncPrefs', null).catch(() => null),
+        getStoreSetting<string>('translationModel', '').catch(() => ''),
+        getStoreSetting<Partial<UsagePricing> | null>('pricing', null).catch(() => null),
       ]);
       if (storedProvider) setProvider(storedProvider as ProviderConfig);
       setTargetLanguageState(normalizeTranslationLanguage(storedLang));
@@ -2637,6 +2671,18 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           ? serializeGlossary(parseGlossary(storedGlossary))
           : '',
       );
+      const nextSyncPrefs: SyncPrefs = {
+        radarBrief: storedSyncPrefs?.radarBrief ?? true,
+        crossDeviceSession: storedSyncPrefs?.crossDeviceSession ?? true,
+        remoteKnowledgeSync: storedSyncPrefs?.remoteKnowledgeSync ?? true,
+      };
+      syncPrefsRef.current = nextSyncPrefs;
+      setSyncPrefs(nextSyncPrefs);
+      setTranslationModelState(typeof storedTranslationModel === 'string' ? storedTranslationModel.trim() : '');
+      setPricingState({
+        inputPerMillion: Math.max(0, Number(storedPricing?.inputPerMillion) || 0),
+        outputPerMillion: Math.max(0, Number(storedPricing?.outputPerMillion) || 0),
+      });
       await reloadLibrary();
       showToast(t('阅读数据已导入。'), 'success');
     },
@@ -2652,7 +2698,13 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     const chrome = getChrome();
     await readerStore.clearAll();
     await chrome?.storage?.local
-      ?.remove?.(['readerToken', 'readerPlatformUrl', SITE_RULES_KEY, USAGE_KEY])
+      ?.remove?.([
+        'readerToken',
+        'readerTokenOrigin',
+        'readerPlatformUrl',
+        SITE_RULES_KEY,
+        USAGE_KEY,
+      ])
       .catch(() => {});
     deletedStackRef.current = [];
     setDeletedUndoCount(0);
@@ -2663,7 +2715,17 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     setSiteRulesState({});
     setGlossaryTextState('');
     setUsageData({ days: {}, totals: {} });
+    const defaultSyncPrefs: SyncPrefs = {
+      radarBrief: true,
+      crossDeviceSession: true,
+      remoteKnowledgeSync: true,
+    };
+    syncPrefsRef.current = defaultSyncPrefs;
+    setSyncPrefs(defaultSyncPrefs);
+    setTranslationModelState('');
+    setPricingState({ inputPerMillion: 0, outputPerMillion: 0 });
     setAccount({ connected: false, origin: platformOrigin });
+    setLocalResetCounter((prev) => prev + 1);
     await setReadingMode('local');
     showToast(t('本地阅读数据已清除。'), 'success');
   }, [platformOrigin, setReadingMode, showToast]);
@@ -2764,6 +2826,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       importAllData,
       clearTranslationCache,
       clearLocalData,
+      localResetCounter,
     }),
     [
       hydrated,
@@ -2859,6 +2922,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       importAllData,
       clearTranslationCache,
       clearLocalData,
+      localResetCounter,
     ],
   );
 

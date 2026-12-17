@@ -132,6 +132,7 @@ export interface SessionSummary {
 
 export interface ReaderBackend {
   readonly flavor: ProductFlavor;
+  readonly localBackend?: ReaderBackend;
   getCapabilities(): ConnectorCapabilities;
   getAccount(): Promise<ConnectorAccount>;
   getPageBrief(url: string, radarSummaryId?: string | null): Promise<PageBrief | null>;

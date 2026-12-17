@@ -260,6 +260,7 @@ export function createDeepResearchConnector(options: DeepResearchConnectorOption
 
   return {
     flavor: 'full',
+    localBackend,
 
     getCapabilities(): ConnectorCapabilities {
       return {

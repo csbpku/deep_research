@@ -57,11 +57,12 @@ export function SettingsView() {
     importAllData,
     clearTranslationCache,
     clearLocalData,
+    localResetCounter,
     setActiveTab,
     showToast,
   } = useReader();
 
-  const initialKind = provider?.providerKind || 'deepseek';
+  const initialKind = provider?.providerKind || 'openai';
   const [providerKind, setProviderKind] = useState<string>(initialKind);
   const [baseUrl, setBaseUrl] = useState<string>(
     () => provider?.baseUrl || findProvider(initialKind)?.baseUrl || '',
@@ -93,12 +94,20 @@ export function SettingsView() {
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!provider) return;
-    setProviderKind(provider.providerKind || 'deepseek');
-    setBaseUrl(provider.baseUrl || findProvider(provider.providerKind || 'deepseek')?.baseUrl || '');
+    if (!provider) {
+      setProviderKind('openai');
+      setBaseUrl(findProvider('openai')?.baseUrl || '');
+      setApiKey('');
+      setModel('');
+      setDiscoveredModels([]);
+      setProviderStatus({ tone: 'idle', text: '' });
+      return;
+    }
+    setProviderKind(provider.providerKind || 'openai');
+    setBaseUrl(provider.baseUrl || findProvider(provider.providerKind || 'openai')?.baseUrl || '');
     setApiKey(provider.apiKey || '');
     setModel(provider.model || '');
-  }, [provider]);
+  }, [provider, localResetCounter]);
 
   useEffect(() => {
     setGlossaryDraft(glossaryText);
