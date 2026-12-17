@@ -3,49 +3,21 @@ import { t } from '../../i18n.js';
 import { useReader } from './state/ReaderContext.tsx';
 import { TopChrome } from './components/TopChrome.tsx';
 import { OnboardingView } from './components/OnboardingView.tsx';
+import { ContextRibbon } from './components/ContextRibbon.tsx';
+import { ChatStream } from './components/ChatStream.tsx';
+import { Composer } from './components/Composer.tsx';
 
-function StudyPlaceholder() {
-  const { pageContext, activationNeeded, activateCurrentPage, openDemoArticle } = useReader();
-
+function StudyWorkspace() {
   return (
     <section
       id="tab-study"
       data-testid="study-view"
-      className="r-placeholder-view r-scroll"
+      className="r-study-view"
       aria-label={t('研读工作台')}
     >
-      <div className="r-card" style={{ marginTop: 0 }}>
-        <div className="r-card-head">
-          <span className="r-card-title">
-            {pageContext?.title || t('打开一个网页后开始阅读')}
-          </span>
-        </div>
-        <p className="r-card-desc">
-          {pageContext?.url
-            ? pageContext.url
-            : activationNeeded?.reason === 'unsupported'
-              ? t('当前页面不支持阅读，请切换到公开文章、文档或 GitHub 页面。')
-              : t('点击上方“翻译”或“总结”，或在文章中划词提问。')}
-        </p>
-        {!pageContext?.url && (
-          <div className="r-row" style={{ marginTop: 12 }}>
-            <button
-              type="button"
-              className="r-btn r-btn-primary"
-              onClick={() => void activateCurrentPage()}
-            >
-              {activationNeeded?.reason === 'permission' ? t('启用此站点') : t('读取当前页面')}
-            </button>
-            <button
-              type="button"
-              className="r-btn r-btn-ghost"
-              onClick={() => void openDemoArticle()}
-            >
-              {t('打开示例文章')}
-            </button>
-          </div>
-        )}
-      </div>
+      <ContextRibbon />
+      <ChatStream />
+      <Composer />
     </section>
   );
 }
@@ -128,7 +100,7 @@ export function App() {
       ) : (
         <div className="r-workspace-body" data-testid="workspace-shell">
           <TopChrome />
-          {activeTab === 'study' && <StudyPlaceholder />}
+          {activeTab === 'study' && <StudyWorkspace />}
           {activeTab === 'library' && <LibraryPlaceholder />}
           {activeTab === 'settings' && <SettingsPlaceholder />}
         </div>

@@ -22,8 +22,10 @@ import {
   discoverModels,
   loadProvider,
   providerReady,
+  readingAnswerText,
   saveProvider,
 } from '../../../reader-core.js';
+import { normalizeReasoningMode } from '../../../model-policy.js';
 import { normalizeModelBaseUrl } from '../../../model-connection.js';
 import { detectLocalModels } from '../../../local-models.js';
 import {
@@ -55,6 +57,7 @@ export type ReaderColorScheme = 'light' | 'dark';
 export type ReaderColorSchemePreference = 'light' | 'dark' | 'system';
 export type ReaderTypeScale = 'compact' | 'comfortable' | 'large';
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
+export type ReasoningMode = 'auto' | 'low' | 'medium' | 'high' | 'provider';
 
 export interface ProviderConfig {
   providerKind: string;
@@ -155,6 +158,15 @@ export interface SendQuestionOptions {
   scope?: 'page' | 'selection' | 'image';
   intent?: string;
   webSearch?: boolean;
+  useKb?: boolean;
+  reasoningMode?: ReasoningMode;
+  scopeLabel?: string;
+}
+
+export interface OpenDeepResearchOptions {
+  prompt?: string;
+  quote?: string;
+  radarSummaryId?: string;
 }
 
 export interface ReaderInitialState {
@@ -182,6 +194,10 @@ export interface ReaderInitialState {
   localModelFindings?: LocalModelFinding[] | null;
   localModelDetection?: 'idle' | 'loading' | 'ready' | 'empty' | 'error';
   localModelError?: string;
+  webSearch?: boolean;
+  useKb?: boolean;
+  reasoningMode?: ReasoningMode;
+  sessionStale?: boolean;
 }
 
 export interface ReaderContextValue {
@@ -227,12 +243,32 @@ export interface ReaderContextValue {
   localModelFindings: LocalModelFinding[] | null;
   localModelDetection: 'idle' | 'loading' | 'ready' | 'empty' | 'error';
   localModelError: string;
+  webSearch: boolean;
+  setWebSearch: (value: boolean) => void;
+  useKb: boolean;
+  setUseKb: (value: boolean) => void;
+  reasoningMode: ReasoningMode;
+  setReasoningMode: (mode: ReasoningMode | string) => Promise<void>;
+  sessionStale: boolean;
+  setProviderModel: (model: string) => Promise<void>;
   detectLocalServices: () => Promise<LocalModelFinding[]>;
   saveProviderConfig: (input: Partial<ProviderConfig>) => Promise<ProviderConfig>;
   sendQuestion: (question: string, options?: SendQuestionOptions) => Promise<void>;
   stopAnswer: () => void;
   requestSummary: () => Promise<void>;
   locateEvidence: (anchor?: SourceAnchor) => Promise<void>;
+  saveTurnKnowledge: (
+    turnId: string,
+    overrides?: { note?: string; tags?: string[] },
+  ) => Promise<KnowledgeRecord | null>;
+  updateKnowledgeNote: (
+    insightId: string,
+    note: string,
+    tags?: string[],
+  ) => Promise<KnowledgeRecord | null>;
+  submitCurrentPageToRadar: () => Promise<{ id: string; status: string } | null>;
+  openDeepResearch: (options?: OpenDeepResearchOptions) => Promise<void>;
+  openPlatformUrl: (pathOrUrl: string) => Promise<void>;
   openDemoArticle: () => Promise<void>;
   activateCurrentPage: () => Promise<void>;
   connectPlatform: (origin?: string) => Promise<void>;
@@ -370,6 +406,12 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     'idle' | 'loading' | 'ready' | 'empty' | 'error'
   >(() => initialState?.localModelDetection ?? 'idle');
   const [localModelError, setLocalModelError] = useState<string>(() => initialState?.localModelError ?? '');
+  const [webSearch, setWebSearchState] = useState<boolean>(() => Boolean(initialState?.webSearch));
+  const [useKb, setUseKbState] = useState<boolean>(() => initialState?.useKb ?? true);
+  const [reasoningMode, setReasoningModeState] = useState<ReasoningMode>(() =>
+    normalizeReasoningMode(initialState?.reasoningMode ?? 'auto'),
+  );
+  const [sessionStale, setSessionStale] = useState<boolean>(() => Boolean(initialState?.sessionStale));
 
   const activeTabIdRef = useRef<number | null>(null);
   const boundWindowIdRef = useRef<number | null>(null);
@@ -399,6 +441,16 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   translationProgressRef.current = translationProgress;
   const turnsRef = useRef<ReadingTurn[]>(turns);
   turnsRef.current = turns;
+  const notesRef = useRef<KnowledgeRecord[]>(notes);
+  notesRef.current = notes;
+  const pageBriefRef = useRef<PageBrief | null>(pageBrief);
+  pageBriefRef.current = pageBrief;
+  const webSearchRef = useRef<boolean>(webSearch);
+  webSearchRef.current = webSearch;
+  const useKbRef = useRef<boolean>(useKb);
+  useKbRef.current = useKb;
+  const reasoningModeRef = useRef<ReasoningMode>(reasoningMode);
+  reasoningModeRef.current = reasoningMode;
 
   const scheme: ReaderColorScheme = useMemo(
     () => resolveColorScheme(schemePreference, systemDark),
@@ -429,9 +481,10 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       },
       onAuthExpired: () => {
         setAccount((prev) => ({ ...prev, connected: false }));
+        showToast(t('平台登录已失效，当前数据仅保存在本地'), 'warning');
       },
     });
-  }, [backendProp, flavor, readingMode, platformOrigin]);
+  }, [backendProp, flavor, readingMode, platformOrigin, showToast]);
 
   const capabilities = useMemo<ConnectorCapabilities>(() => backend.getCapabilities(), [backend]);
 
@@ -492,9 +545,15 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   const hydrateTurnsAndBrief = useCallback(
     async (ctx: PageContextData) => {
       if (!ctx?.url) return;
+      let stale = false;
       try {
         const localSession = await getStoreReadingSession(ctx.url, ctx.contentHash || null);
         if (pageContextRef.current?.url !== ctx.url) return;
+        stale = Boolean(
+          localSession?.stale ||
+            (localSession?.version && ctx.contentHash && localSession.version !== ctx.contentHash),
+        );
+        setSessionStale(stale);
         setTurns(normalizeReadingTurns(localSession?.discussion));
       } catch {
         // Ignore IndexedDB unavailability in tests
@@ -507,17 +566,25 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         if (brief?.latestRemoteSession && typeof readerStore.mergeRemoteSession === 'function') {
           const merged = await mergeStoreRemoteSession(brief.latestRemoteSession, ctx.contentHash || null);
           if (pageContextRef.current?.url !== ctx.url) return;
+          if (typeof merged?.stale === 'boolean') {
+            setSessionStale(merged.stale);
+          }
           if (merged?.discussion && Array.isArray(merged.discussion)) {
             setTurns(normalizeReadingTurns(merged.discussion));
           }
         }
-      } catch {
+      } catch (error) {
         if (pageContextRef.current?.url === ctx.url) {
           setPageBrief(null);
+          const msg = error instanceof Error ? error.message : '';
+          if (/401|unauthorized|认证|令牌|失效/iu.test(msg)) {
+            setAccount((prev) => ({ ...prev, connected: false }));
+            showToast(t('平台登录已失效，当前数据仅保存在本地'), 'warning');
+          }
         }
       }
     },
-    [backend],
+    [backend, showToast],
   );
 
   const resumeBackgroundAnswer = useCallback(
@@ -646,12 +713,14 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           storedMode,
           storedDismissed,
           storedLang,
+          storedReasoningMode,
           localStorageData,
         ] = await Promise.all([
           loadProvider().catch(() => null),
           getStoreSetting<string>('readingMode', 'local').catch(() => 'local'),
           getStoreSetting<boolean>('onboardingDismissed', false).catch(() => false),
           getStoreSetting<string>('translationLanguage', 'interface').catch(() => 'interface'),
+          getStoreSetting<string>('answerReasoningMode', 'auto').catch(() => 'auto'),
           chrome?.storage?.local?.get?.([
             READER_COLOR_SCHEME_KEY,
             READER_TYPE_SCALE_KEY,
@@ -666,6 +735,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         }
         setOnboardingDismissed(Boolean(storedDismissed));
         setTargetLanguageState(normalizeTranslationLanguage(storedLang));
+        setReasoningModeState(normalizeReasoningMode(storedReasoningMode));
 
         if (localStorageData?.[READER_COLOR_SCHEME_KEY]) {
           setSchemePreferenceState(normalizeColorSchemePreference(localStorageData[READER_COLOR_SCHEME_KEY]));
@@ -876,6 +946,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         setActivationNeeded(null);
         setTurns([]);
         setPageBrief(null);
+        setSessionStale(false);
         setActiveAnswerTask(null);
         setTranslationProgress(null);
         setTranslationModeState('off');
@@ -891,6 +962,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         pageContextRef.current = nextCtx;
         setPageContext(nextCtx);
         if (urlChanged) {
+          setSessionStale(false);
           answerDetachRef.current?.abort();
           answerDetachRef.current = null;
           activeAnswerTaskRef.current = null;
@@ -1061,8 +1133,34 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
   const handlePageActionRef = useRef<((action: string) => Promise<void>) | null>(null);
   const handleSelectionActionRef = useRef<((message: any) => Promise<void>) | null>(null);
-  const valueRef = useRef<number>(0);
-  void valueRef;
+
+  const setWebSearch = useCallback((next: boolean) => {
+    webSearchRef.current = next;
+    setWebSearchState(next);
+  }, []);
+
+  const setUseKb = useCallback((next: boolean) => {
+    useKbRef.current = next;
+    setUseKbState(next);
+  }, []);
+
+  const setReasoningMode = useCallback(async (mode: ReasoningMode | string) => {
+    const normalized = normalizeReasoningMode(mode) as ReasoningMode;
+    reasoningModeRef.current = normalized;
+    setReasoningModeState(normalized);
+    await readerStore.setSetting('answerReasoningMode', normalized).catch(() => {});
+  }, []);
+
+  const setProviderModel = useCallback(async (model: string) => {
+    const trimmed = model.trim();
+    if (!trimmed) return;
+    setProvider((prev) => {
+      if (!prev) return prev;
+      const updated = { ...prev, model: trimmed };
+      void saveProvider(updated).catch(() => {});
+      return updated;
+    });
+  }, []);
 
   const setSchemePreference = useCallback(async (pref: ReaderColorSchemePreference) => {
     const normalized = normalizeColorSchemePreference(pref);
@@ -1247,6 +1345,20 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       setActiveAnswerTask(taskSnapshot);
 
       const resolvedReplyLanguage = getUiLanguage();
+      const effectiveWebSearch = Boolean(options.webSearch ?? webSearchRef.current);
+      const effectiveUseKb = capabilities.knowledgeAugmentedAsk
+        ? Boolean(options.useKb ?? useKbRef.current)
+        : false;
+      const effectiveReasoning = normalizeReasoningMode(
+        options.reasoningMode ?? reasoningModeRef.current,
+      ) as ReasoningMode;
+      const effectiveScopeLabel =
+        options.scopeLabel ??
+        (scope === 'selection' && activeSel
+          ? `选段 · ${activeSel.selection.quote.slice(0, 18)}`
+          : scope === 'image' && activeImg
+            ? '图示'
+            : undefined);
       try {
         await requestAnswerTask(
           {
@@ -1256,8 +1368,11 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
             history: turnsRef.current,
             userMessage,
             scope,
+            ...(effectiveScopeLabel ? { scopeLabel: effectiveScopeLabel } : {}),
             intent,
-            webSearch: Boolean(options.webSearch),
+            webSearch: effectiveWebSearch,
+            useKb: effectiveUseKb,
+            reasoningMode: effectiveReasoning,
             mode: readingMode === 'platform' && capabilities.canConnectPlatform ? 'platform' : 'standalone',
             platformUrl: platformOrigin,
             language: resolvedReplyLanguage,
@@ -1453,6 +1568,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       showToast(t('没有找到当前页面，请重新点击扩展按钮。'), 'warning');
       return;
     }
+    activeTabIdRef.current = tabId;
     const result = await chrome.runtime
       .sendMessage({ type: 'deep-research:activate-current-page', tabId })
       .catch(() => null);
@@ -1547,13 +1663,191 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   );
 
   const clearSelectionContext = useCallback(() => {
+    selectionContextRef.current = null;
     setSelectionContext(null);
     void sendToPage({ type: 'deep-research:clear-native-selection' });
   }, [sendToPage]);
 
   const clearImageContext = useCallback(() => {
+    imageContextRef.current = null;
     setImageContext(null);
   }, []);
+
+  const saveTurnKnowledge = useCallback(
+    async (
+      turnId: string,
+      overrides?: { note?: string; tags?: string[] },
+    ): Promise<KnowledgeRecord | null> => {
+      const currentTurns = turnsRef.current;
+      const turnIdx = currentTurns.findIndex((item) => item.id === turnId);
+      const turn = turnIdx >= 0 ? currentTurns[turnIdx] : null;
+      const ctx = pageContextRef.current;
+      if (!turn || !ctx?.url) {
+        showToast(t('当前没有可保存的回答。'), 'warning');
+        return null;
+      }
+
+      let questionTitle = '';
+      for (let i = turnIdx - 1; i >= 0; i -= 1) {
+        const candidate = currentTurns[i];
+        if (candidate?.role === 'user' && candidate.content.trim()) {
+          questionTitle = candidate.content.trim();
+          break;
+        }
+      }
+
+      const answerText = readingAnswerText(turn.structured?.answer || turn.content);
+      const firstEvidence = turn.structured?.evidence?.[0];
+      const quote =
+        firstEvidence?.quote ||
+        selectionContextRef.current?.selection?.quote ||
+        answerText.slice(0, 240) ||
+        ctx.title ||
+        ctx.url;
+      const anchor = firstEvidence?.anchor || selectionContextRef.current?.selection;
+      const prevSavedId = turn.savedInsightId ?? null;
+      const optimisticId = prevSavedId || `pending-${turn.id}`;
+
+      const nextOptimisticTurns = currentTurns.map((item) =>
+        item.id === turnId ? { ...item, savedInsightId: optimisticId } : item,
+      );
+      turnsRef.current = nextOptimisticTurns;
+      setTurns(nextOptimisticTurns);
+
+      try {
+        const saved = await backend.saveKnowledge({
+          ...(prevSavedId && !prevSavedId.startsWith('pending-') ? { id: prevSavedId } : {}),
+          url: ctx.url,
+          title: (questionTitle || ctx.title || ctx.url).slice(0, 120),
+          quote,
+          note: overrides?.note ?? '',
+          aiAnswer: answerText,
+          tags: overrides?.tags ?? [],
+          ...(anchor ? { anchor } : {}),
+          documentVersion: ctx.contentHash ?? null,
+          ...(pageBriefRef.current?.radar?.summaryId
+            ? { radarSummaryId: pageBriefRef.current.radar.summaryId }
+            : ctx.radarSummaryId
+              ? { radarSummaryId: ctx.radarSummaryId }
+              : {}),
+        });
+
+        const finalizedTurns = turnsRef.current.map((item) =>
+          item.id === turnId ? { ...item, savedInsightId: saved.id } : item,
+        );
+        turnsRef.current = finalizedTurns;
+        setTurns(finalizedTurns);
+        setNotes((prev) => {
+          const rest = prev.filter((item) => item.id !== saved.id);
+          return [saved, ...rest];
+        });
+        showToast(
+          saved.source === 'synced' ? t('已存为知识卡并同步至研究库') : t('已保存到本地知识库'),
+          'success',
+        );
+        return saved;
+      } catch (error) {
+        const reverted = turnsRef.current.map((item) =>
+          item.id === turnId ? { ...item, savedInsightId: prevSavedId } : item,
+        );
+        turnsRef.current = reverted;
+        setTurns(reverted);
+        showToast(error instanceof Error ? error.message : t('保存失败，请重试。'), 'error');
+        return null;
+      }
+    },
+    [backend, showToast],
+  );
+
+  const updateKnowledgeNote = useCallback(
+    async (insightId: string, note: string, tags?: string[]): Promise<KnowledgeRecord | null> => {
+      const existing = notesRef.current.find((item) => item.id === insightId);
+      const matchingTurn = turnsRef.current.find((item) => item.savedInsightId === insightId);
+      const ctx = pageContextRef.current;
+      const url = existing?.url || ctx?.url || '';
+      if (!url) return null;
+
+      try {
+        const saved = await backend.saveKnowledge({
+          id: insightId,
+          url,
+          title: existing?.title || ctx?.title || url,
+          quote:
+            existing?.quote ||
+            matchingTurn?.structured?.evidence?.[0]?.quote ||
+            ctx?.title ||
+            url,
+          note: note.trim(),
+          tags: tags ?? existing?.tags ?? [],
+          ...(existing?.aiAnswer ? { aiAnswer: existing.aiAnswer } : {}),
+          ...(existing?.anchor ? { anchor: existing.anchor } : {}),
+          documentVersion: existing?.documentVersion ?? ctx?.contentHash ?? null,
+        });
+        setNotes((prev) => {
+          const rest = prev.filter((item) => item.id !== saved.id);
+          return [saved, ...rest];
+        });
+        showToast(t('笔记已更新'), 'success');
+        return saved;
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : t('更新失败，请重试。'), 'error');
+        return null;
+      }
+    },
+    [backend, showToast],
+  );
+
+  const submitCurrentPageToRadar = useCallback(async () => {
+    const ctx = pageContextRef.current;
+    if (!ctx?.url || typeof backend.submitToRadar !== 'function') return null;
+    try {
+      const result = await backend.submitToRadar(ctx.url);
+      showToast(t('已提交到技术雷达'), 'success');
+      const brief = await backend.getPageBrief(ctx.url, ctx.radarSummaryId ?? null).catch(() => null);
+      if (brief && pageContextRef.current?.url === ctx.url) {
+        setPageBrief(brief);
+      }
+      return result;
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : t('提交雷达失败'), 'warning');
+      return null;
+    }
+  }, [backend, showToast]);
+
+  const openPlatformUrl = useCallback(
+    async (pathOrUrl: string) => {
+      try {
+        const base = resolvePlatformOrigin(account.origin || platformOrigin);
+        const resolved = new URL(pathOrUrl, base);
+        if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return;
+        const chrome = getChrome();
+        if (chrome?.tabs?.create) {
+          await chrome.tabs.create({ url: resolved.toString(), active: true });
+        } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
+          window.open(resolved.toString(), '_blank', 'noopener,noreferrer');
+        }
+      } catch {
+        showToast(t('无法打开平台页面'), 'warning');
+      }
+    },
+    [account.origin, platformOrigin, showToast],
+  );
+
+  const openDeepResearch = useCallback(
+    async (options: OpenDeepResearchOptions = {}) => {
+      if (!capabilities.launchDeepResearch) return;
+      const base = resolvePlatformOrigin(account.origin || platformOrigin);
+      const target = new URL('/ai-research', base);
+      const ctx = pageContextRef.current;
+      if (ctx?.url) target.searchParams.set('url', ctx.url);
+      if (ctx?.title) target.searchParams.set('title', ctx.title);
+      if (options.quote) target.searchParams.set('quote', options.quote.slice(0, 500));
+      if (options.radarSummaryId) target.searchParams.set('radarSummaryId', options.radarSummaryId);
+      if (options.prompt) target.searchParams.set('prompt', options.prompt.slice(0, 500));
+      await openPlatformUrl(target.toString());
+    },
+    [capabilities.launchDeepResearch, account.origin, platformOrigin, openPlatformUrl],
+  );
 
   const value = useMemo<ReaderContextValue>(
     () => ({
@@ -1599,12 +1893,25 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       localModelFindings,
       localModelDetection,
       localModelError,
+      webSearch,
+      setWebSearch,
+      useKb,
+      setUseKb,
+      reasoningMode,
+      setReasoningMode,
+      sessionStale,
+      setProviderModel,
       detectLocalServices,
       saveProviderConfig,
       sendQuestion,
       stopAnswer,
       requestSummary,
       locateEvidence,
+      saveTurnKnowledge,
+      updateKnowledgeNote,
+      submitCurrentPageToRadar,
+      openDeepResearch,
+      openPlatformUrl,
       openDemoArticle,
       activateCurrentPage,
       connectPlatform,
@@ -1655,12 +1962,25 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       localModelFindings,
       localModelDetection,
       localModelError,
+      webSearch,
+      setWebSearch,
+      useKb,
+      setUseKb,
+      reasoningMode,
+      setReasoningMode,
+      sessionStale,
+      setProviderModel,
       detectLocalServices,
       saveProviderConfig,
       sendQuestion,
       stopAnswer,
       requestSummary,
       locateEvidence,
+      saveTurnKnowledge,
+      updateKnowledgeNote,
+      submitCurrentPageToRadar,
+      openDeepResearch,
+      openPlatformUrl,
       openDemoArticle,
       activateCurrentPage,
       connectPlatform,
