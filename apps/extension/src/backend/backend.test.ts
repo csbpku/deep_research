@@ -25,6 +25,12 @@ function createMemoryStore() {
     knowledgePageKey(value: string) {
       return readerStore.knowledgePageKey(value);
     },
+    normalizeRadarSummaryId(value: string) {
+      return readerStore.normalizeRadarSummaryId(value);
+    },
+    async getInsight(id: string) {
+      return insights.find((item) => item.id === id) || null;
+    },
     async getClientId() {
       return '11111111-1111-4111-8111-111111111111';
     },
@@ -444,4 +450,176 @@ test('LocalBackend integrates with real readerStore without network calls', asyn
   } finally {
     await readerStore.clearAll();
   }
+});
+
+test('updating an already-synced insight preserves platformResearchId, platformOrigin, and createdAt and routes through PUT', async () => {
+  const store = createMemoryStore();
+  const draftId = '88888888-8888-4888-8888-888888888888';
+  const originalCreatedAt = '2026-12-10T05:00:00.000Z';
+  await store.saveInsight({
+    id: 'insight-synced-1',
+    url: 'https://example.com/synced',
+    title: 'Synced Title',
+    quote: 'Initial quote',
+    note: 'Initial note',
+    tags: ['v1'],
+    platformResearchId: draftId,
+    platformOrigin: 'https://techradar.top',
+    createdAt: originalCreatedAt,
+  });
+
+  const methods: string[] = [];
+  const connector = createDeepResearchConnector({
+    origin: 'https://techradar.top',
+    token: 'dr_reader.sync',
+    tokenOrigin: 'https://techradar.top',
+    store,
+    fetchImpl: async (_input, init) => {
+      methods.push(init?.method || 'GET');
+      return new Response(JSON.stringify({ ok: true, updated: true, draft: { id: draftId, status: 'draft' } }), { status: 200 });
+    },
+  });
+
+  const updated = await connector.saveKnowledge({
+    id: 'insight-synced-1',
+    url: 'https://example.com/synced',
+    title: 'Synced Title',
+    quote: 'Initial quote',
+    note: 'Updated note',
+    tags: ['v1', 'v2'],
+  });
+  assert.equal(updated.createdAt, originalCreatedAt);
+  assert.equal(updated.platformResearchId, draftId);
+  assert.equal(updated.platformOrigin, 'https://techradar.top');
+  assert.deepEqual(methods, ['PUT']);
+});
+
+test('syncSession strips evidence[].url and invalid radarSummaryId, bounds arrays, and rejects 400 validation errors', async () => {
+  const store = createMemoryStore();
+  let capturedBody: any = null;
+  let statusToReturn = 200;
+
+  const connector = createDeepResearchConnector({
+    origin: 'https://techradar.top',
+    token: 'dr_reader.sync',
+    tokenOrigin: 'https://techradar.top',
+    store,
+    fetchImpl: async (_input, init) => {
+      capturedBody = init?.body ? JSON.parse(String(init.body)) : null;
+      if (statusToReturn === 400) {
+        return new Response(JSON.stringify({ code: 'VALIDATION_FAILED', message: '无效会话状态' }), { status: 400 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  });
+
+  const manyEvidence = Array.from({ length: 10 }, (_, idx) => ({
+    quote: `Quote ${idx}`,
+    claim: `Claim ${idx}`,
+    url: `https://example.com/ref/${idx}`,
+    anchor: { quote: `Quote ${idx}`, prefix: 'p', suffix: 's', startOffset: idx, endOffset: idx + 5, contentHash: 'a'.repeat(64) },
+  }));
+
+  await connector.syncSession({
+    id: 'sess-sanitize',
+    url: 'https://example.com/sanitize',
+    title: 'Sanitize Test',
+    version: 'a'.repeat(64),
+    stale: false,
+    discussionScope: 'page',
+    radarSummaryId: 'not-a-valid-uuid',
+    turns: [
+      {
+        id: 't1',
+        role: 'assistant',
+        content: undefined as unknown as string,
+        structured: {
+          answer: 'Answer',
+          evidence: manyEvidence,
+          limitations: Array.from({ length: 10 }, (_, i) => `L${i}`),
+          warnings: Array.from({ length: 25 }, (_, i) => `W${i}`),
+        },
+      },
+    ],
+    updatedAt: '2026-12-17T09:10:00.000Z',
+  });
+
+  assert.equal(capturedBody.state.radarSummaryId, null);
+  assert.equal(capturedBody.state.discussion[0].content, '');
+  assert.equal(capturedBody.state.answerStructured.evidence.length, 8);
+  assert.equal('url' in capturedBody.state.answerStructured.evidence[0], false);
+  assert.equal(capturedBody.state.discussion[0].structured.evidence.length, 8);
+  assert.equal('url' in capturedBody.state.discussion[0].structured.evidence[0], false);
+  assert.equal(capturedBody.state.answerStructured.limitations.length, 8);
+  assert.equal(capturedBody.state.answerStructured.warnings.length, 20);
+
+  statusToReturn = 400;
+  await assert.rejects(
+    () => connector.syncSession({
+      id: 'sess-400',
+      url: 'https://example.com/sanitize',
+      title: 'Sanitize Test',
+      version: 'a'.repeat(64),
+      stale: false,
+      discussionScope: 'page',
+      turns: [],
+      updatedAt: '2026-12-17T09:15:00.000Z',
+    }),
+    /无效会话状态/,
+  );
+});
+
+test('DeepResearchConnector.listSessions deduplicates local session without clientId and same-device remote session', async () => {
+  const store = createMemoryStore();
+  const myClientId = await store.getClientId();
+  await store.saveSession({
+    id: 'https://example.com/dedupe::latest',
+    url: 'https://example.com/dedupe',
+    title: 'Local Draft Session',
+    version: null,
+    discussion: [{ id: 't1', role: 'user', content: 'Local question' }],
+    discussionScope: 'page',
+    updatedAt: '2026-12-17T08:00:00.000Z',
+  });
+
+  const connector = createDeepResearchConnector({
+    origin: 'https://techradar.top',
+    token: 'dr_reader.sync',
+    tokenOrigin: 'https://techradar.top',
+    store,
+    fetchImpl: async () => new Response(JSON.stringify({
+      ok: true,
+      sessions: [
+        {
+          clientId: myClientId,
+          deviceLabel: 'This MacBook',
+          document: { url: 'https://example.com/dedupe', title: 'Local Draft Session', version: null },
+          state: {
+            discussion: [
+              { id: 't1', role: 'user', content: 'Local question' },
+              { id: 't2', role: 'assistant', content: 'Remote answer' },
+            ],
+            discussionScope: 'page',
+          },
+          updatedAt: '2026-12-17T09:00:00.000Z',
+        },
+        {
+          clientId: '99999999-9999-4999-8999-999999999999',
+          deviceLabel: 'Other iPad',
+          document: { url: 'https://example.com/dedupe', title: 'Local Draft Session', version: null },
+          state: {
+            discussion: [{ id: 'r1', role: 'user', content: 'Other device question' }],
+            discussionScope: 'page',
+          },
+          updatedAt: '2026-12-17T07:00:00.000Z',
+        },
+      ],
+    }), { status: 200 }),
+  });
+
+  const list = await connector.listSessions({ url: 'https://example.com/dedupe' });
+  assert.equal(list.length, 2);
+  assert.equal(list[0]?.clientId, myClientId);
+  assert.equal(list[0]?.turns.length, 2);
+  assert.equal(list[1]?.clientId, '99999999-9999-4999-8999-999999999999');
 });

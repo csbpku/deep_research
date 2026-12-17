@@ -179,6 +179,15 @@ export function createLocalBackend(options: LocalBackendOptions = {}): ReaderBac
 
     async saveKnowledge(input: SaveKnowledgeInput): Promise<KnowledgeRecord> {
       const version = input.documentVersion ?? input.anchor?.contentHash ?? null;
+      let existing: any = null;
+      if (input.id) {
+        existing = store.getInsight
+          ? await store.getInsight(input.id)
+          : (await store.listInsights()).find((item: any) => String(item?.id) === input.id) ?? null;
+      }
+      const radarSummaryId = input.radarSummaryId !== undefined
+        ? input.radarSummaryId || undefined
+        : existing?.radarSummaryId || undefined;
       const saved = await store.saveInsight(
         {
           ...(input.id ? { id: input.id } : {}),
@@ -195,7 +204,11 @@ export function createLocalBackend(options: LocalBackendOptions = {}): ReaderBac
             version,
           },
           highlight: input.highlight ?? Boolean(input.anchor && version),
-          ...(input.radarSummaryId ? { radarSummaryId: input.radarSummaryId } : {}),
+          ...(radarSummaryId ? { radarSummaryId } : {}),
+          ...(existing?.createdAt ? { createdAt: existing.createdAt } : {}),
+          ...(existing?.platformResearchId ? { platformResearchId: existing.platformResearchId } : {}),
+          ...(existing?.platformOrigin ? { platformOrigin: existing.platformOrigin } : {}),
+          ...(existing?.status ? { status: existing.status } : {}),
         },
         input.legacyAnnotationId ? { legacyAnnotationId: input.legacyAnnotationId } : undefined,
       );

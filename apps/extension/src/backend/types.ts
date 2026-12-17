@@ -145,9 +145,11 @@ export interface ReaderBackend {
 export interface ReaderStoreLike {
   pageKey(url: string): string;
   knowledgePageKey(url: string): string;
+  normalizeRadarSummaryId?(value: string): string;
   getClientId(): Promise<string>;
   getSessionSyncKey(url: string, version?: string | null): Promise<string>;
   listInsights(): Promise<any[]>;
+  getInsight?(id: string): Promise<any>;
   saveInsight(insight: any, options?: { legacyAnnotationId?: string }): Promise<any>;
   listAnnotations(): Promise<any[]>;
   listPageKnowledge(url: string, options?: Record<string, unknown>): Promise<any[]>;

@@ -62,23 +62,145 @@ function mapRemoteSessionPayload(remote: any, store: ReaderStoreLike): SessionSu
   };
 }
 
-function buildRemoteSyncState(session: SessionSummary, deviceLabel?: string) {
-  const lastAssistant = [...session.turns].reverse().find((turn) => turn.role === 'assistant');
+const VALID_SEARCH_STATUSES = new Set(['off', 'skipped', 'searched', 'unavailable']);
+
+function normalizeUuid(value: unknown, store: ReaderStoreLike): string | null {
+  if (typeof value !== 'string') return null;
+  if (store.normalizeRadarSummaryId) {
+    return store.normalizeRadarSummaryId(value) || null;
+  }
+  const trimmed = value.trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(trimmed)
+    ? trimmed.toLowerCase()
+    : null;
+}
+
+function isHttpUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || !value || value.length > 2048) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeSourceAnchor(raw: any) {
+  if (!raw || typeof raw !== 'object' || typeof raw.quote !== 'string' || !raw.quote.trim()) {
+    return undefined;
+  }
+  const anchor: Record<string, unknown> = {
+    quote: raw.quote.slice(0, 12_000),
+    prefix: typeof raw.prefix === 'string' ? raw.prefix.slice(0, 500) : '',
+    suffix: typeof raw.suffix === 'string' ? raw.suffix.slice(0, 500) : '',
+  };
+  if (Number.isInteger(raw.startOffset) && raw.startOffset >= 0) {
+    anchor.startOffset = raw.startOffset;
+  }
+  if (
+    Number.isInteger(raw.endOffset)
+    && raw.endOffset >= 0
+    && (anchor.startOffset === undefined || raw.endOffset >= (anchor.startOffset as number))
+  ) {
+    anchor.endOffset = raw.endOffset;
+  }
+  if (typeof raw.contentHash === 'string' && /^[a-f0-9]{64}$/u.test(raw.contentHash)) {
+    anchor.contentHash = raw.contentHash;
+  }
+  if (typeof raw.selectorPath === 'string' && raw.selectorPath.length <= 1_000) {
+    anchor.selectorPath = raw.selectorPath;
+  }
+  return anchor;
+}
+
+function sanitizeWebSources(raw: unknown) {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .filter((item: any) => item && isHttpUrl(item.url))
+    .slice(0, 4)
+    .map((item: any) => ({
+      title: String(item.title ?? '').slice(0, 180),
+      url: item.url,
+      snippet: typeof item.snippet === 'string' ? item.snippet.slice(0, 600) : '',
+    }));
+}
+
+function sanitizeStringList(raw: unknown, maxItems: number, maxLen: number): string[] {
+  if (!Array.isArray(raw)) return [];
+  const items: unknown[] = raw;
+  return items
+    .filter((item): item is string => typeof item === 'string')
+    .slice(0, maxItems)
+    .map((item) => item.slice(0, maxLen));
+}
+
+function sanitizeTurnStructured(raw: any) {
+  if (!raw || typeof raw !== 'object') return null;
+  const webSources = sanitizeWebSources(raw.webSources);
+  const evidence = (Array.isArray(raw.evidence) ? raw.evidence : [])
+    .filter((item: any) => item && typeof item.quote === 'string' && item.quote.trim())
+    .slice(0, 8)
+    .map((item: any) => {
+      const anchor = sanitizeSourceAnchor(item.anchor);
+      return {
+        quote: item.quote.slice(0, 12_000),
+        claim: typeof item.claim === 'string' ? item.claim.slice(0, 4_000) : '',
+        ...(anchor ? { anchor } : {}),
+      };
+    });
+  const citations = (Array.isArray(raw.citations) ? raw.citations : [])
+    .filter((item: any) => item && typeof item.quote === 'string' && item.quote.trim() && isHttpUrl(item.url))
+    .slice(0, 24)
+    .map((item: any) => ({
+      quote: item.quote.slice(0, 12_000),
+      url: item.url,
+      anchor: item.anchor ? (sanitizeSourceAnchor(item.anchor) ?? null) : null,
+    }));
+  const limitations = sanitizeStringList(raw.limitations, 8, 2_000);
+  const warnings = sanitizeStringList(raw.warnings, 20, 2_000);
+
   return {
-    ...(session.deviceLabel || deviceLabel ? { deviceLabel: (session.deviceLabel || deviceLabel || '').slice(0, 80) } : {}),
-    radarSummaryId: session.radarSummaryId ?? null,
-    selection: session.selection ?? null,
-    answer: (lastAssistant?.content ?? '').slice(0, 20_000),
-    answerStructured: lastAssistant?.structured ?? null,
-    discussion: session.turns.slice(-20).map((turn) => ({
-      ...(turn.id ? { id: turn.id.slice(0, 160) } : {}),
-      role: turn.role,
-      content: turn.content.slice(0, 8_000),
-      ...(turn.scopeLabel ? { scopeLabel: turn.scopeLabel.slice(0, 120) } : {}),
-      ...(turn.structured !== undefined ? { structured: turn.structured } : {}),
-      ...(Array.isArray(turn.webSources) ? { webSources: turn.webSources.slice(0, 4) } : {}),
-      ...(turn.searchStatus ? { searchStatus: turn.searchStatus } : {}),
-    })),
+    ...(webSources ? { webSources } : {}),
+    ...(typeof raw.searchStatus === 'string' && VALID_SEARCH_STATUSES.has(raw.searchStatus)
+      ? { searchStatus: raw.searchStatus }
+      : {}),
+    answer: String(raw.answer ?? '').slice(0, 20_000),
+    background: typeof raw.background === 'string' ? raw.background.slice(0, 12_000) : '',
+    inference: typeof raw.inference === 'string' ? raw.inference.slice(0, 12_000) : '',
+    limitations,
+    evidence,
+    citations,
+    warnings,
+    structured: typeof raw.structured === 'boolean' ? raw.structured : true,
+  };
+}
+
+function buildRemoteSyncState(session: SessionSummary, store: ReaderStoreLike, deviceLabel?: string) {
+  const lastAssistant = [...session.turns].reverse().find((turn) => turn.role === 'assistant');
+  const label = (session.deviceLabel || deviceLabel || '').trim().slice(0, 80);
+  const sanitizedSelection = session.selection ? (sanitizeSourceAnchor(session.selection) ?? null) : null;
+  return {
+    ...(label ? { deviceLabel: label } : {}),
+    radarSummaryId: normalizeUuid(session.radarSummaryId, store),
+    selection: sanitizedSelection,
+    answer: String(lastAssistant?.content ?? '').slice(0, 20_000),
+    answerStructured: lastAssistant?.structured ? sanitizeTurnStructured(lastAssistant.structured) : null,
+    discussion: session.turns.slice(-20).map((turn) => {
+      const webSources = sanitizeWebSources(turn.webSources);
+      return {
+        ...(typeof turn.id === 'string' && turn.id ? { id: turn.id.slice(0, 160) } : {}),
+        role: turn.role === 'assistant' ? 'assistant' : 'user',
+        content: String(turn.content ?? '').slice(0, 8_000),
+        ...(typeof turn.scopeLabel === 'string' && turn.scopeLabel ? { scopeLabel: turn.scopeLabel.slice(0, 120) } : {}),
+        ...(turn.structured !== undefined
+          ? { structured: turn.structured ? sanitizeTurnStructured(turn.structured) : null }
+          : {}),
+        ...(webSources ? { webSources } : {}),
+        ...(typeof turn.searchStatus === 'string' && VALID_SEARCH_STATUSES.has(turn.searchStatus)
+          ? { searchStatus: turn.searchStatus }
+          : {}),
+      };
+    }),
     discussionScope: session.discussionScope,
     scrollY: Math.max(0, Number(session.scrollY) || 0),
     scrollHeight: Math.max(0, Number(session.scrollHeight) || 0),
@@ -304,22 +426,28 @@ export function createDeepResearchConnector(options: DeepResearchConnectorOption
     },
 
     async syncSession(session: SessionSummary): Promise<void> {
-      await localBackend.syncSession(session);
       const clientId = session.clientId || await store.getClientId();
+      await localBackend.syncSession({ ...session, clientId });
       const idempotencyKey = await store.getSessionSyncKey(session.url, session.version);
-      await requestJson('/api/reading/session', {
+      const res = await requestJson('/api/reading/session', {
         method: 'POST',
         body: JSON.stringify({
           clientId,
           idempotencyKey,
           document: {
             url: session.url,
-            title: session.title.slice(0, 300),
+            title: String(session.title ?? '').slice(0, 300),
             version: session.version,
           },
-          state: buildRemoteSyncState(session, options.deviceLabel),
+          state: buildRemoteSyncState(session, store, options.deviceLabel),
         }),
       });
+      if (!res || res.authExpired) {
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(String(res.payload?.message || '阅读会话同步失败'));
+      }
     },
 
     async listSessions(query?: { url?: string }): Promise<SessionSummary[]> {
@@ -331,9 +459,10 @@ export function createDeepResearchConnector(options: DeepResearchConnectorOption
         return localSessions;
       }
 
+      const myClientId = await store.getClientId().catch(() => '');
       const byKey = new Map<string, SessionSummary>();
       const sessionIdentity = (item: SessionSummary) =>
-        `${store.pageKey(item.url)}::${item.version || 'latest'}::${item.clientId || 'local'}`;
+        `${store.pageKey(item.url)}::${item.version || 'latest'}::${item.clientId || myClientId || 'local'}`;
 
       for (const local of localSessions) {
         byKey.set(sessionIdentity(local), local);
@@ -342,7 +471,7 @@ export function createDeepResearchConnector(options: DeepResearchConnectorOption
         const remote = mapRemoteSessionPayload(rawRemote, store);
         const key = sessionIdentity(remote);
         const existing = byKey.get(key);
-        if (!existing || String(remote.updatedAt).localeCompare(String(existing.updatedAt)) > 0) {
+        if (!existing || String(remote.updatedAt).localeCompare(String(existing.updatedAt)) >= 0) {
           byKey.set(key, remote);
         }
       }
