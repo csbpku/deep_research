@@ -83,6 +83,85 @@ describe('browser reading session sync', () => {
     expect((await response.json()).sessions).toHaveLength(1);
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: USER.id, clientId: INPUT.clientId } }));
   });
+
+  it('returns sessions across all devices when allDevices=1 and filters by canonical url', async () => {
+    const otherClientId = '44444444-4444-4444-8444-444444444444';
+    mocks.findMany.mockResolvedValue([
+      {
+        clientId: INPUT.clientId,
+        documentUrl: 'https://example.com/docs?utm_source=radar#section-1',
+        title: 'Docs',
+        documentVersion: 'sha256:page-1',
+        state: { ...INPUT.state, deviceLabel: 'MacBook Pro' },
+        updatedAt: new Date('2026-09-20T02:00:00.000Z'),
+      },
+      {
+        clientId: otherClientId,
+        documentUrl: 'https://example.com/docs',
+        title: 'Docs',
+        documentVersion: null,
+        state: INPUT.state,
+        updatedAt: new Date('2026-09-20T01:00:00.000Z'),
+      },
+      {
+        clientId: otherClientId,
+        documentUrl: 'https://example.com/other',
+        title: 'Other',
+        documentVersion: null,
+        state: { ...INPUT.state, deviceLabel: 'iPad' },
+        updatedAt: new Date('2026-09-20T03:00:00.000Z'),
+      },
+    ]);
+
+    const response = await GET(new Request(
+      `http://localhost/api/reading/session?allDevices=1&clientId=${INPUT.clientId}&url=${encodeURIComponent('https://example.com/docs?deep-research-summary=abc#top')}`,
+    ) as never);
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: USER.id },
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+    }));
+    expect(payload.sessions).toHaveLength(2);
+    expect(payload.sessions[0].deviceLabel).toBe('MacBook Pro');
+    expect(payload.sessions[1].deviceLabel).toBe('其他设备');
+
+    const invalidUrlResponse = await GET(new Request(
+      `http://localhost/api/reading/session?allDevices=1&url=${encodeURIComponent('javascript:alert(1)')}`,
+    ) as never);
+    expect(invalidUrlResponse.status).toBe(400);
+    expect((await invalidUrlResponse.json()).code).toBe('VALIDATION_FAILED');
+  });
+
+  it('keeps legacy ?clientId= filtering unchanged', async () => {
+    mocks.findMany.mockResolvedValue([{
+      clientId: INPUT.clientId,
+      documentUrl: INPUT.document.url,
+      title: INPUT.document.title,
+      documentVersion: INPUT.document.version,
+      state: INPUT.state,
+      updatedAt: new Date('2026-09-20T00:00:00.000Z'),
+    }]);
+    const response = await GET(new Request(`http://localhost/api/reading/session?clientId=${INPUT.clientId}`) as never);
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload.sessions).toHaveLength(1);
+    expect(payload.sessions[0].deviceLabel).toBe('其他设备');
+    expect(mocks.findMany).toHaveBeenCalledWith({
+      where: { userId: USER.id, clientId: INPUT.clientId },
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+      select: {
+        clientId: true,
+        documentUrl: true,
+        title: true,
+        documentVersion: true,
+        state: true,
+        updatedAt: true,
+      },
+    });
+  });
 });
 
 

@@ -378,13 +378,17 @@ export type Annotation = z.infer<typeof AnnotationSchema>;
  * deliberately excluded from this contract.
  */
 export const ReadingSessionStateSchema = z.object({
+  deviceLabel: z.string().trim().max(80).optional(),
   radarSummaryId: z.string().uuid().nullable().optional(),
   selection: SourceAnchorSchema.nullable().optional(),
   answer: z.string().max(20_000).default(''),
   answerStructured: ReadingAnswerSchema.nullable().optional(),
   discussion: z.array(z.object({
+    id: z.string().max(160).optional(),
     role: z.enum(['user', 'assistant']),
     content: z.string().max(8_000),
+    scopeLabel: z.string().max(120).optional(),
+    structured: ReadingAnswerSchema.nullable().optional(),
     webSources: z.array(ReadingWebSourceSchema).max(4).optional(),
     searchStatus: ReadingSearchStatusSchema.optional(),
   }).strict()).max(20).default([]),

@@ -2,9 +2,12 @@ import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
+import { ERROR_CODES } from '@deep-research/shared/errors';
 import { ReadingSessionStateSchema, ReadingSessionSyncInputSchema, ReadingSessionProgressInputSchema } from '@deep-research/shared/schemas';
 import { apiHandler, parseBody } from '../../../../lib/api-handler';
 import { prisma } from '../../../../lib/db';
+import { toApiErrorResponse } from '../../../../lib/errors';
+import { knowledgePageUrl } from '../../../../lib/knowledge-provenance';
 import { withRequestId } from '../../../../lib/log';
 import { requireReadingUser } from '../../../../lib/reading-auth';
 
@@ -25,10 +28,12 @@ function shapeSession(row: {
   updatedAt: Date;
 }) {
   const parsedState = ReadingSessionStateSchema.safeParse(row.state);
+  const state = parsedState.success ? parsedState.data : ReadingSessionStateSchema.parse({});
   return {
     clientId: row.clientId,
+    deviceLabel: typeof state.deviceLabel === 'string' && state.deviceLabel ? state.deviceLabel : '其他设备',
     document: { url: row.documentUrl, title: row.title, version: row.documentVersion },
-    state: parsedState.success ? parsedState.data : ReadingSessionStateSchema.parse({}),
+    state,
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -82,7 +87,18 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
   const requestId = withRequestId(req.headers);
   const user = await requireReadingUser(req);
   if (user instanceof Response) return user;
-  const clientId = new URL(req.url).searchParams.get('clientId') || undefined;
+  const searchParams = new URL(req.url).searchParams;
+  const allDevices = searchParams.get('allDevices') === '1';
+  const clientId = allDevices ? undefined : searchParams.get('clientId') || undefined;
+  const rawUrl = searchParams.get('url');
+  const canonicalUrl = rawUrl !== null ? knowledgePageUrl(rawUrl) : null;
+  if (rawUrl !== null && (rawUrl.length > 2048 || !canonicalUrl)) {
+    return toApiErrorResponse({
+      code: ERROR_CODES.VALIDATION_FAILED,
+      message: '网页地址无效',
+      requestId,
+    });
+  }
   const rows = await prisma.readingSession.findMany({
     where: { userId: user.id, ...(clientId ? { clientId } : {}) },
     orderBy: { updatedAt: 'desc' },
@@ -96,7 +112,10 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
       updatedAt: true,
     },
   });
-  return NextResponse.json({ ok: true, sessions: rows.map(shapeSession), requestId });
+  const filteredRows = canonicalUrl
+    ? rows.filter((row) => knowledgePageUrl(row.documentUrl) === canonicalUrl)
+    : rows;
+  return NextResponse.json({ ok: true, sessions: filteredRows.map(shapeSession), requestId });
 });
 
 /** Scroll does not resend or replace the conversation JSON. */
