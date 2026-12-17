@@ -314,3 +314,370 @@ test('App switches between OnboardingView, Study, Library, and Settings via TopC
     cleanup();
   }
 });
+
+test('setTranslationMode("stacked") requests full document when pageContext.full is not true, and dispatches translation-start on full-document', async () => {
+  const { dom, cleanup } = setupDom();
+  const sentMessages: any[] = [];
+  const listeners: Array<(msg: any) => void> = [];
+  const prevChrome = (globalThis as any).chrome;
+
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async (msg: any) => {
+        sentMessages.push(msg);
+        return { ok: true };
+      },
+      onMessage: {
+        addListener(fn: (msg: any) => void) {
+          listeners.push(fn);
+        },
+        removeListener(fn: (msg: any) => void) {
+          const idx = listeners.indexOf(fn);
+          if (idx >= 0) listeners.splice(idx, 1);
+        },
+      },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    tabs: {
+      query: async () => [{ id: 12, windowId: 1, url: 'https://example.com/long', active: true }],
+      onActivated: { addListener() {}, removeListener() {} },
+      onUpdated: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={makeMemoryBackend('standalone')}
+          initialState={{
+            flavor: 'standalone',
+            onboardingOpen: false,
+            pageContext: {
+              url: 'https://example.com/long',
+              title: 'Long Article',
+              blocks: Array.from({ length: 24 }, (_, i) => ({
+                id: `b${i}`,
+                text: `Preview block ${i}`,
+                kind: 'p',
+              })),
+            },
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    // Trigger page-context message so activeTabIdRef is bound to tab 12
+    await act(async () => {
+      for (const fn of listeners) {
+        fn({
+          type: 'deep-research:page-context',
+          tabId: 12,
+          context: {
+            url: 'https://example.com/long',
+            title: 'Long Article',
+            blocks: Array.from({ length: 24 }, (_, i) => ({
+              id: `b${i}`,
+              text: `Preview block ${i}`,
+              kind: 'p',
+            })),
+          },
+        });
+      }
+    });
+
+    await act(async () => {
+      await latestCtx!.setTranslationMode('stacked');
+    });
+
+    assert.ok(
+      sentMessages.some(
+        (m) => m?.type === 'deep-research:to-page' && m?.payload?.type === 'deep-research:request-full-document',
+      ),
+    );
+    assert.equal(
+      sentMessages.some((m) => m?.type === 'deep-research:translation-start'),
+      false,
+    );
+
+    const fullBlocks = Array.from({ length: 30 }, (_, i) => ({
+      id: `b${i}`,
+      text: `Full block ${i}`,
+      kind: 'p',
+    }));
+
+    await act(async () => {
+      for (const fn of listeners) {
+        fn({
+          type: 'deep-research:full-document',
+          tabId: 12,
+          context: {
+            url: 'https://example.com/long',
+            title: 'Long Article',
+            full: true,
+            blocks: fullBlocks,
+            images: [{ id: 'img-1', src: 'https://example.com/fig1.png' }],
+          },
+        });
+      }
+    });
+
+    const startMsg = sentMessages.find((m) => m?.type === 'deep-research:translation-start');
+    assert.ok(startMsg);
+    assert.equal(startMsg.context.blocks.length, 30);
+    assert.equal(startMsg.context.images.length, 1);
+
+    // Changing target language while active cancels old job, restores page, and restarts full-document translation
+    await act(async () => {
+      await latestCtx!.setTargetLanguage('en');
+    });
+
+    assert.ok(sentMessages.some((m) => m?.type === 'deep-research:translation-cancel'));
+    assert.ok(
+      sentMessages.some(
+        (m) => m?.type === 'deep-research:to-page' && m?.payload?.type === 'deep-research:restore-translations',
+      ),
+    );
+    const startMessages = sentMessages.filter((m) => m?.type === 'deep-research:translation-start');
+    assert.equal(startMessages.length, 2);
+    assert.equal(startMessages[1].context.targetLanguage, 'en');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('saveProviderConfig requests chrome.permissions.request for provider origin and rejects when denied', async () => {
+  const { dom, cleanup } = setupDom();
+  const permissionRequests: any[] = [];
+  let allowPermission = false;
+  const prevChrome = (globalThis as any).chrome;
+
+  (globalThis as any).chrome = {
+    permissions: {
+      request: async (opts: any) => {
+        permissionRequests.push(opts);
+        return allowPermission;
+      },
+    },
+    runtime: {
+      sendMessage: async () => ({ ok: true }),
+      onMessage: { addListener() {}, removeListener() {} },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    tabs: {
+      query: async () => [],
+      onActivated: { addListener() {}, removeListener() {} },
+      onUpdated: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={makeMemoryBackend('standalone')}
+          initialState={{ flavor: 'standalone', onboardingOpen: true }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    await assert.rejects(
+      () =>
+        latestCtx!.saveProviderConfig({
+          providerKind: 'deepseek',
+          baseUrl: 'https://api.deepseek.com/v1',
+          apiKey: 'sk-test-denied',
+          model: 'deepseek-chat',
+        }),
+      /未允许访问这个服务/,
+    );
+    assert.deepEqual(permissionRequests[0], { origins: ['https://api.deepseek.com/*'] });
+    assert.equal(latestCtx!.onboardingOpen, true);
+    assert.equal(latestCtx!.provider, null);
+
+    allowPermission = true;
+    await act(async () => {
+      await latestCtx!.saveProviderConfig({
+        providerKind: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: 'sk-test-allowed',
+        model: 'deepseek-chat',
+      });
+    });
+
+    assert.deepEqual(permissionRequests[1], { origins: ['https://api.deepseek.com/*'] });
+    assert.equal(latestCtx!.onboardingOpen, false);
+    assert.equal((latestCtx!.provider as any)?.model, 'deepseek-chat');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('readerContext cached as deep-research:selection is not treated as pageContext and restores readerPendingPageAction', async () => {
+  const { dom, cleanup } = setupDom();
+  const sentMessages: any[] = [];
+  const removedSessionKeys: string[] = [];
+  const listeners: Array<(msg: any) => void> = [];
+  const prevChrome = (globalThis as any).chrome;
+
+  (globalThis as any).chrome = {
+    windows: {
+      getCurrent: async () => ({ id: 7 }),
+    },
+    runtime: {
+      sendMessage: async (msg: any) => {
+        sentMessages.push(msg);
+        return { ok: true };
+      },
+      onMessage: {
+        addListener(fn: (msg: any) => void) {
+          listeners.push(fn);
+        },
+        removeListener(fn: (msg: any) => void) {
+          const idx = listeners.indexOf(fn);
+          if (idx >= 0) listeners.splice(idx, 1);
+        },
+      },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {} },
+      session: {
+        get: async () => ({
+          'readerContext:55': {
+            type: 'deep-research:selection',
+            context: {
+              url: 'https://example.com/cached',
+              selection: { quote: 'Cached quote snippet' },
+            },
+          },
+          readerPendingPageAction: {
+            action: 'translate',
+            tabId: 55,
+            windowId: 7,
+            createdAt: Date.now(),
+          },
+        }),
+        set: async () => {},
+        remove: async (key: string) => {
+          removedSessionKeys.push(key);
+        },
+      },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    tabs: {
+      query: async () => [{ id: 55, windowId: 7, url: 'https://example.com/cached', active: true }],
+      onActivated: { addListener() {}, removeListener() {} },
+      onUpdated: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider backend={makeMemoryBackend('standalone')}>
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    assert.equal(latestCtx!.pageContext, null);
+    assert.equal(latestCtx!.selectionContext?.selection.quote, 'Cached quote snippet');
+    assert.ok(
+      sentMessages.some((m) => m?.type === 'deep-research:activate-current-page' && m?.tabId === 55),
+    );
+    assert.ok(removedSessionKeys.includes('readerPendingPageAction'));
+
+    // Once page-context arrives, the queued pending page action ('translate') triggers request-full-document
+    await act(async () => {
+      for (const fn of listeners) {
+        fn({
+          type: 'deep-research:page-context',
+          tabId: 55,
+          windowId: 7,
+          context: {
+            url: 'https://example.com/cached',
+            title: 'Cached Article',
+            blocks: [{ id: 'b1', text: 'First paragraph', kind: 'p' }],
+          },
+        });
+      }
+    });
+
+    assert.equal((latestCtx!.pageContext as any)?.title, 'Cached Article');
+    assert.equal(latestCtx!.translationMode, 'stacked');
+    assert.ok(
+      sentMessages.some(
+        (m) => m?.type === 'deep-research:to-page' && m?.payload?.type === 'deep-research:request-full-document',
+      ),
+    );
+
+    // Runtime deep-research:page-action ('summary') starts answer-start and disables summary button while active
+    await act(async () => {
+      for (const fn of listeners) {
+        fn({
+          type: 'deep-research:page-action',
+          action: 'summary',
+          tabId: 55,
+          windowId: 7,
+        });
+      }
+    });
+
+    const answerStart = sentMessages.find((m) => m?.type === 'deep-research:answer-start');
+    assert.ok(answerStart);
+    assert.equal(answerStart.input.intent, 'summary');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});

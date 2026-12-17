@@ -17,12 +17,14 @@ import {
 } from '../../backend/types.ts';
 import { readerStore } from '../../../reader-store.js';
 import {
+  PROVIDER_PRESETS,
   boundTaskContext,
   discoverModels,
   loadProvider,
   providerReady,
   saveProvider,
 } from '../../../reader-core.js';
+import { normalizeModelBaseUrl } from '../../../model-connection.js';
 import { detectLocalModels } from '../../../local-models.js';
 import {
   READER_COLOR_SCHEME_KEY,
@@ -45,7 +47,7 @@ import {
 import { getUiLanguage, initializeLocale, t } from '../../../i18n.js';
 import { DEFAULT_WEB_APP_URL, resolvePlatformOrigin } from '../../../platform-config.js';
 import { requestDemoContext } from '../../../reader-demo.js';
-import { requestAnswerTask } from '../../../answer-task.js';
+import { requestAnswerTask, waitForAnswerTask } from '../../../answer-task.js';
 
 export type ActiveTab = 'study' | 'library' | 'settings';
 export type TranslationMode = 'off' | 'stacked' | 'replace';
@@ -88,6 +90,7 @@ export interface PageContextData {
   translatedBlockIds?: string[];
   translatedImageIds?: string[];
   radarSummaryId?: string;
+  full?: boolean;
   [key: string]: unknown;
 }
 
@@ -257,6 +260,22 @@ const requestBundledDemoContext = requestDemoContext as (
   options: { sendMessage: (tabId: number, message: unknown) => Promise<any> },
 ) => Promise<boolean>;
 
+function normalizeReadingTurns(raw: unknown): ReadingTurn[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, any> => Boolean(item && typeof item === 'object'))
+    .map((item, idx): ReadingTurn => ({
+      id: typeof item.id === 'string' && item.id ? item.id : `turn:${idx}`,
+      role: item.role === 'assistant' ? 'assistant' : 'user',
+      content: String(item.content || ''),
+      ...(typeof item.scopeLabel === 'string' && item.scopeLabel ? { scopeLabel: item.scopeLabel } : {}),
+      ...(item.structured !== undefined ? { structured: item.structured } : {}),
+      ...(Array.isArray(item.webSources) ? { webSources: item.webSources } : {}),
+      ...(item.searchStatus ? { searchStatus: item.searchStatus } : {}),
+      ...(item.savedInsightId !== undefined ? { savedInsightId: item.savedInsightId } : {}),
+    }));
+}
+
 function getChrome(): any {
   return (globalThis as { chrome?: any }).chrome;
 }
@@ -353,11 +372,31 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   const [localModelError, setLocalModelError] = useState<string>(() => initialState?.localModelError ?? '');
 
   const activeTabIdRef = useRef<number | null>(null);
+  const boundWindowIdRef = useRef<number | null>(null);
   const answerAbortRef = useRef<AbortController | null>(null);
-  const pendingTranslationRef = useRef<{ mode: TranslationMode; jobId: string } | null>(null);
+  const answerDetachRef = useRef<AbortController | null>(null);
+  const pendingTranslationRef = useRef<{
+    mode: TranslationMode;
+    jobId: string;
+    targetLanguage?: string;
+  } | null>(null);
+  const pendingPageActionRef = useRef<string | null>(null);
+  const consumedSelectionActionsRef = useRef<Set<string>>(new Set());
   const activeJobIdRef = useRef<string | null>(initialState?.translationProgress?.jobId ?? null);
   const pageContextRef = useRef<PageContextData | null>(pageContext);
   pageContextRef.current = pageContext;
+  const selectionContextRef = useRef<SelectionContextData | null>(selectionContext);
+  selectionContextRef.current = selectionContext;
+  const imageContextRef = useRef<ImageContextData | null>(imageContext);
+  imageContextRef.current = imageContext;
+  const activeAnswerTaskRef = useRef<ActiveAnswerTask | null>(activeAnswerTask);
+  activeAnswerTaskRef.current = activeAnswerTask;
+  const targetLanguageRef = useRef<string>(targetLanguage);
+  targetLanguageRef.current = targetLanguage;
+  const translationModeRef = useRef<TranslationMode>(translationMode);
+  translationModeRef.current = translationMode;
+  const translationProgressRef = useRef<TranslationProgressState | null>(translationProgress);
+  translationProgressRef.current = translationProgress;
   const turnsRef = useRef<ReadingTurn[]>(turns);
   turnsRef.current = turns;
 
@@ -450,45 +489,114 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     }
   }, [backend]);
 
-  const hydratePageSession = useCallback(
+  const hydrateTurnsAndBrief = useCallback(
     async (ctx: PageContextData) => {
       if (!ctx?.url) return;
       try {
         const localSession = await getStoreReadingSession(ctx.url, ctx.contentHash || null);
-        if (localSession?.discussion && Array.isArray(localSession.discussion)) {
-          setTurns(
-            localSession.discussion.map((item: any, idx: number): ReadingTurn => ({
-              id: typeof item?.id === 'string' && item.id ? item.id : `turn:${idx}`,
-              role: item?.role === 'assistant' ? 'assistant' : 'user',
-              content: String(item?.content || ''),
-              ...(typeof item?.scopeLabel === 'string' && item.scopeLabel ? { scopeLabel: item.scopeLabel } : {}),
-              ...(item?.structured !== undefined ? { structured: item.structured } : {}),
-              ...(Array.isArray(item?.webSources) ? { webSources: item.webSources } : {}),
-              ...(item?.searchStatus ? { searchStatus: item.searchStatus } : {}),
-              ...(item?.savedInsightId !== undefined ? { savedInsightId: item.savedInsightId } : {}),
-            })),
-          );
-        } else {
-          setTurns([]);
-        }
+        if (pageContextRef.current?.url !== ctx.url) return;
+        setTurns(normalizeReadingTurns(localSession?.discussion));
       } catch {
         // Ignore IndexedDB unavailability in tests
       }
 
       try {
         const brief = await backend.getPageBrief(ctx.url, ctx.radarSummaryId ?? null);
+        if (pageContextRef.current?.url !== ctx.url) return;
         setPageBrief(brief);
         if (brief?.latestRemoteSession && typeof readerStore.mergeRemoteSession === 'function') {
           const merged = await mergeStoreRemoteSession(brief.latestRemoteSession, ctx.contentHash || null);
+          if (pageContextRef.current?.url !== ctx.url) return;
           if (merged?.discussion && Array.isArray(merged.discussion)) {
-            setTurns(merged.discussion);
+            setTurns(normalizeReadingTurns(merged.discussion));
           }
         }
       } catch {
-        setPageBrief(null);
+        if (pageContextRef.current?.url === ctx.url) {
+          setPageBrief(null);
+        }
       }
     },
     [backend],
+  );
+
+  const resumeBackgroundAnswer = useCallback(
+    async (ctx: PageContextData) => {
+      const chrome = getChrome();
+      if (!ctx?.url || !chrome?.runtime?.sendMessage || activeAnswerTaskRef.current) return;
+      const snapshot = await chrome.runtime
+        .sendMessage({ type: 'deep-research:answer-current', url: ctx.url, contentHash: ctx.contentHash })
+        .catch(() => null);
+      if (!snapshot || pageContextRef.current?.url !== ctx.url || activeAnswerTaskRef.current) return;
+
+      if (snapshot.status === 'failed' || snapshot.status === 'interrupted') {
+        showToast(t('上次回答未完成：{0}', snapshot.error || t('回答未完成，请重试')), 'warning');
+        return;
+      }
+      if (snapshot.status !== 'running') return;
+
+      answerDetachRef.current?.abort();
+      const abortController = new AbortController();
+      const detachController = new AbortController();
+      answerAbortRef.current = abortController;
+      answerDetachRef.current = detachController;
+
+      const resumedTask: ActiveAnswerTask = {
+        id: snapshot.id,
+        userMessage: String(snapshot.userMessage || snapshot.question || t('继续回答')),
+        statusText: t('正在继续后台回答…'),
+        streamedText: typeof snapshot.streamed === 'string' ? snapshot.streamed : '',
+        scope: snapshot.scope === 'selection' || snapshot.scope === 'image' ? snapshot.scope : 'page',
+        intent: typeof snapshot.intent === 'string' ? snapshot.intent : 'ask',
+      };
+      activeAnswerTaskRef.current = resumedTask;
+      setActiveAnswerTask(resumedTask);
+
+      try {
+        await (waitForAnswerTask as (id: string, opts: Record<string, unknown>) => Promise<any>)(snapshot.id, {
+          signal: abortController.signal,
+          detachSignal: detachController.signal,
+          onProgress: (_done: number, _total: number, phase: string) => {
+            if (pageContextRef.current?.url !== ctx.url) return;
+            setActiveAnswerTask((prev) =>
+              prev ? { ...prev, statusText: phase || t('正在核对原文依据…') } : null,
+            );
+          },
+          onDelta: (streamedText: string) => {
+            if (pageContextRef.current?.url !== ctx.url) return;
+            setActiveAnswerTask((prev) =>
+              prev ? { ...prev, statusText: t('正在生成回答…'), streamedText } : null,
+            );
+          },
+        });
+        if (pageContextRef.current?.url === ctx.url) {
+          await hydrateTurnsAndBrief(ctx);
+          await reloadLibrary();
+        }
+      } catch (error: any) {
+        if (pageContextRef.current?.url === ctx.url && error?.name !== 'AbortError') {
+          showToast(error instanceof Error ? error.message : t('回答未完成'), 'error');
+        }
+      } finally {
+        if (answerAbortRef.current === abortController) {
+          answerAbortRef.current = null;
+          answerDetachRef.current = null;
+          activeAnswerTaskRef.current = null;
+          setActiveAnswerTask(null);
+        }
+      }
+    },
+    [hydrateTurnsAndBrief, reloadLibrary, showToast],
+  );
+
+  const hydratePageSession = useCallback(
+    async (ctx: PageContextData) => {
+      await hydrateTurnsAndBrief(ctx);
+      if (pageContextRef.current?.url === ctx.url) {
+        void resumeBackgroundAnswer(ctx);
+      }
+    },
+    [hydrateTurnsAndBrief, resumeBackgroundAnswer],
   );
 
   // Subscribe to media query & chrome storage changes for scheme / typeScale / layout
@@ -569,21 +677,75 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           setPlatformOrigin(resolvePlatformOrigin(localStorageData.readerPlatformUrl));
         }
 
+        if (chrome?.windows?.getCurrent) {
+          const win = await chrome.windows.getCurrent().catch(() => null);
+          if (!cancelled && Number.isInteger(win?.id)) {
+            boundWindowIdRef.current = win.id;
+          }
+        }
+
         if (chrome?.tabs?.query) {
           const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
           if (!cancelled && Number.isInteger(tab?.id)) {
             activeTabIdRef.current = tab.id;
+            if (boundWindowIdRef.current === null && Number.isInteger(tab?.windowId)) {
+              boundWindowIdRef.current = tab.windowId;
+            }
             const sessionData = await chrome?.storage?.session
-              ?.get?.([`readerContext:${tab.id}`])
+              ?.get?.([
+                `readerContext:${tab.id}`,
+                'readerPendingPageAction',
+                'readerPendingSelectionAction',
+              ])
               .catch(() => ({}));
             const cachedCtx = sessionData?.[`readerContext:${tab.id}`];
-            if (!cancelled && cachedCtx?.context) {
+            let hasPageCtx = false;
+            if (!cancelled && cachedCtx?.type === 'deep-research:page-context' && cachedCtx?.context) {
+              hasPageCtx = true;
+              pageContextRef.current = cachedCtx.context;
               setPageContext(cachedCtx.context);
               void hydratePageSession(cachedCtx.context);
-            } else if (!cancelled) {
+            } else if (!cancelled && cachedCtx?.type === 'deep-research:selection' && cachedCtx?.context?.selection?.quote) {
+              selectionContextRef.current = cachedCtx.context as SelectionContextData;
+              setSelectionContext(cachedCtx.context as SelectionContextData);
+            }
+
+            if (!cancelled && !hasPageCtx) {
               void chrome.runtime
                 ?.sendMessage?.({ type: 'deep-research:activate-current-page', tabId: tab.id })
                 .catch(() => {});
+            }
+
+            const pendingPage = sessionData?.readerPendingPageAction;
+            if (!cancelled && pendingPage?.action) {
+              const fresh =
+                Number.isFinite(Number(pendingPage.createdAt)) &&
+                Date.now() - Number(pendingPage.createdAt) <= 15_000;
+              const sameTab = !Number.isInteger(pendingPage.tabId) || pendingPage.tabId === tab.id;
+              if (fresh && sameTab) {
+                await chrome.storage?.session?.remove?.('readerPendingPageAction').catch(() => {});
+                if (hasPageCtx) {
+                  void handlePageActionRef.current?.(String(pendingPage.action));
+                } else {
+                  pendingPageActionRef.current = String(pendingPage.action);
+                }
+              } else if (!fresh) {
+                void chrome.storage?.session?.remove?.('readerPendingPageAction').catch(() => {});
+              }
+            }
+
+            const pendingSelection = sessionData?.readerPendingSelectionAction;
+            if (!cancelled && pendingSelection) {
+              const fresh =
+                Number.isFinite(Number(pendingSelection.createdAt)) &&
+                Date.now() - Number(pendingSelection.createdAt) <= 15_000;
+              const sameTab = !Number.isInteger(pendingSelection.tabId) || pendingSelection.tabId === tab.id;
+              if (fresh && sameTab) {
+                await chrome.storage?.session?.remove?.('readerPendingSelectionAction').catch(() => {});
+                void handleSelectionActionRef.current?.(pendingSelection);
+              } else if (!fresh) {
+                void chrome.storage?.session?.remove?.('readerPendingSelectionAction').catch(() => {});
+              }
             }
           }
         }
@@ -617,16 +779,19 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   }, [hasInitialState, backend, platformOrigin, reloadLibrary]);
 
   const dispatchTranslationStart = useCallback(
-    async (ctx: PageContextData, mode: TranslationMode, jobId: string) => {
+    async (ctx: PageContextData, mode: TranslationMode, jobId: string, languageOverride?: string) => {
       const chrome = getChrome();
       const tabId = activeTabIdRef.current;
       if (!chrome?.runtime?.sendMessage || !Number.isInteger(tabId) || !ctx?.url) return;
 
-      const resolvedLang = resolveTranslationLanguage(targetLanguage, getUiLanguage());
+      const resolvedLang = resolveTranslationLanguage(
+        languageOverride ?? targetLanguageRef.current,
+        getUiLanguage(),
+      );
       const bounded = boundTaskContext({ ...ctx, targetLanguage: resolvedLang }, { preserveAllBlocks: true });
       const executionMode = readingMode === 'platform' && capabilities.canConnectPlatform ? 'platform' : 'local';
 
-      setTranslationProgress({
+      const nextProgress: TranslationProgressState = {
         jobId,
         status: 'queued',
         textDone: 0,
@@ -634,7 +799,9 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         imageDone: 0,
         imageTotal: Array.isArray(bounded.images) ? bounded.images.length : 0,
         targetLanguage: resolvedLang,
-      });
+      };
+      translationProgressRef.current = nextProgress;
+      setTranslationProgress(nextProgress);
 
       await chrome.runtime
         .sendMessage({
@@ -646,7 +813,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         })
         .catch(() => ({ ok: false }));
     },
-    [targetLanguage, readingMode, capabilities.canConnectPlatform],
+    [readingMode, capabilities.canConnectPlatform],
   );
 
   // Runtime message listener (background <-> content <-> panel)
@@ -656,6 +823,30 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
     const handleMessage = (message: any) => {
       if (!message || typeof message.type !== 'string') return;
+      if (
+        boundWindowIdRef.current !== null &&
+        Number.isInteger(message.windowId) &&
+        message.windowId !== boundWindowIdRef.current
+      ) {
+        return;
+      }
+      const tabScopedTypes = new Set([
+        'deep-research:page-activation-needed',
+        'deep-research:page-context',
+        'deep-research:full-document',
+        'deep-research:selection',
+        'deep-research:selection-action',
+        'deep-research:image-action',
+        'deep-research:page-action',
+      ]);
+      if (
+        tabScopedTypes.has(message.type) &&
+        activeTabIdRef.current !== null &&
+        Number.isInteger(message.tabId) &&
+        message.tabId !== activeTabIdRef.current
+      ) {
+        return;
+      }
 
       if (message.type === 'deep-research:page-activation-needed') {
         setActivationNeeded({
@@ -669,6 +860,16 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       }
 
       if (message.type === 'deep-research:clear-page') {
+        answerDetachRef.current?.abort();
+        answerDetachRef.current = null;
+        pendingTranslationRef.current = null;
+        pendingPageActionRef.current = null;
+        activeJobIdRef.current = null;
+        pageContextRef.current = null;
+        selectionContextRef.current = null;
+        imageContextRef.current = null;
+        activeAnswerTaskRef.current = null;
+        translationProgressRef.current = null;
         setPageContext(null);
         setSelectionContext(null);
         setImageContext(null);
@@ -686,49 +887,78 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         setActivationNeeded(null);
         const nextCtx = message.context as PageContextData;
         const prevUrl = pageContextRef.current?.url;
+        const urlChanged = Boolean(prevUrl && prevUrl !== nextCtx.url);
+        pageContextRef.current = nextCtx;
         setPageContext(nextCtx);
-        if (prevUrl && prevUrl !== nextCtx.url) {
+        if (urlChanged) {
+          answerDetachRef.current?.abort();
+          answerDetachRef.current = null;
+          activeAnswerTaskRef.current = null;
+          setActiveAnswerTask(null);
+          selectionContextRef.current = null;
+          imageContextRef.current = null;
+          translationProgressRef.current = null;
+          activeJobIdRef.current = null;
+          pendingTranslationRef.current = null;
           setSelectionContext(null);
           setImageContext(null);
           setTranslationProgress(null);
           setTranslationModeState('off');
         }
         void hydratePageSession(nextCtx);
+        if (pendingPageActionRef.current) {
+          const queuedAction = pendingPageActionRef.current;
+          pendingPageActionRef.current = null;
+          void handlePageActionRef.current?.(queuedAction);
+        }
         return;
       }
 
       if (message.type === 'deep-research:full-document' && message.context) {
         if (Number.isInteger(message.tabId)) activeTabIdRef.current = message.tabId;
-        const fullCtx = message.context as PageContextData;
+        const fullCtx: PageContextData = { ...(message.context as PageContextData), full: true };
+        pageContextRef.current = fullCtx;
         setPageContext(fullCtx);
         if (pendingTranslationRef.current) {
           const pending = pendingTranslationRef.current;
           pendingTranslationRef.current = null;
-          void dispatchTranslationStart(fullCtx, pending.mode, pending.jobId);
+          void dispatchTranslationStart(fullCtx, pending.mode, pending.jobId, pending.targetLanguage);
         }
         return;
       }
 
       if (message.type === 'deep-research:selection' && message.context) {
+        imageContextRef.current = null;
+        selectionContextRef.current = message.context as SelectionContextData;
         setImageContext(null);
         setSelectionContext(message.context as SelectionContextData);
         return;
       }
 
-      if (message.type === 'deep-research:selection-action' && message.context) {
-        setImageContext(null);
-        setSelectionContext(message.context as SelectionContextData);
-        setActiveTab('study');
+      if (message.type === 'deep-research:selection-action') {
+        void chrome.storage?.session?.remove?.('readerPendingSelectionAction').catch(() => {});
+        void handleSelectionActionRef.current?.(message);
+        return;
+      }
+
+      if (message.type === 'deep-research:page-action') {
+        void chrome.storage?.session?.remove?.('readerPendingPageAction').catch(() => {});
+        if (typeof message.action === 'string' && message.action) {
+          void handlePageActionRef.current?.(message.action);
+        }
         return;
       }
 
       if (message.type === 'deep-research:image-action' && message.image) {
-        setSelectionContext(null);
-        setImageContext({
+        const nextImg: ImageContextData = {
           ...(pageContextRef.current || {}),
           image: message.image,
           restored: false,
-        });
+        };
+        selectionContextRef.current = null;
+        imageContextRef.current = nextImg;
+        setSelectionContext(null);
+        setImageContext(nextImg);
         setActiveTab('study');
         return;
       }
@@ -744,7 +974,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       if (message.type === 'deep-research:translation-progress') {
         const p = message.progress || {};
         if (activeJobIdRef.current && message.jobId && message.jobId !== activeJobIdRef.current) return;
-        setTranslationProgress({
+        const nextProgress: TranslationProgressState = {
           jobId: message.jobId || activeJobIdRef.current || '',
           status: p.status || 'running',
           textDone: Number(p.textDone) || 0,
@@ -754,7 +984,9 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           targetLanguage: p.targetLanguage,
           failedItems: Array.isArray(p.failedItems) ? p.failedItems : [],
           error: p.error,
-        });
+        };
+        translationProgressRef.current = nextProgress;
+        setTranslationProgress(nextProgress);
         return;
       }
 
@@ -766,7 +998,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           : Array.isArray(job.failedItems)
             ? job.failedItems
             : [];
-        setTranslationProgress({
+        const nextProgress: TranslationProgressState = {
           jobId: message.jobId || activeJobIdRef.current || '',
           status: message.cancelled
             ? 'cancelled'
@@ -780,27 +1012,57 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           targetLanguage: job.targetLanguage,
           failedItems,
           error: job.error,
-        });
+        };
+        translationProgressRef.current = nextProgress;
+        setTranslationProgress(nextProgress);
         return;
       }
 
       if (message.type === 'deep-research:translations-restored') {
+        activeJobIdRef.current = null;
+        translationModeRef.current = 'off';
+        translationProgressRef.current = null;
         setTranslationModeState('off');
         setTranslationProgress(null);
       }
     };
 
     chrome.runtime.onMessage.addListener(handleMessage);
-    const onTabActivated = (info: { tabId: number }) => {
+    const onTabActivated = (info: { tabId: number; windowId?: number }) => {
+      if (
+        boundWindowIdRef.current !== null &&
+        Number.isInteger(info?.windowId) &&
+        info.windowId !== boundWindowIdRef.current
+      ) {
+        return;
+      }
       if (Number.isInteger(info?.tabId)) activeTabIdRef.current = info.tabId;
     };
+    const onTabUpdated = (tabId: number, _changeInfo: unknown, tab?: { active?: boolean; windowId?: number }) => {
+      if (!tab?.active) return;
+      if (
+        boundWindowIdRef.current !== null &&
+        Number.isInteger(tab.windowId) &&
+        tab.windowId !== boundWindowIdRef.current
+      ) {
+        return;
+      }
+      if (Number.isInteger(tabId)) activeTabIdRef.current = tabId;
+    };
     chrome.tabs?.onActivated?.addListener?.(onTabActivated);
+    chrome.tabs?.onUpdated?.addListener?.(onTabUpdated);
 
     return () => {
       chrome.runtime.onMessage.removeListener(handleMessage);
       chrome.tabs?.onActivated?.removeListener?.(onTabActivated);
+      chrome.tabs?.onUpdated?.removeListener?.(onTabUpdated);
     };
   }, [backend, dispatchTranslationStart, hydratePageSession, showToast]);
+
+  const handlePageActionRef = useRef<((action: string) => Promise<void>) | null>(null);
+  const handleSelectionActionRef = useRef<((message: any) => Promise<void>) | null>(null);
+  const valueRef = useRef<number>(0);
+  void valueRef;
 
   const setSchemePreference = useCallback(async (pref: ReaderColorSchemePreference) => {
     const normalized = normalizeColorSchemePreference(pref);
@@ -828,51 +1090,86 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   const setTranslationMode = useCallback(
     async (mode: TranslationMode) => {
       const chrome = getChrome();
+      const prevMode = translationModeRef.current;
+      translationModeRef.current = mode;
       setTranslationModeState(mode);
 
       if (mode === 'off') {
         pendingTranslationRef.current = null;
-        if (activeJobIdRef.current) {
+        const jobId = activeJobIdRef.current;
+        activeJobIdRef.current = null;
+        if (jobId) {
           await chrome?.runtime
-            ?.sendMessage?.({ type: 'deep-research:translation-cancel', jobId: activeJobIdRef.current })
+            ?.sendMessage?.({ type: 'deep-research:translation-cancel', jobId })
             .catch(() => {});
         }
         await sendToPage({ type: 'deep-research:restore-translations' });
+        translationProgressRef.current = null;
         setTranslationProgress(null);
         return;
       }
 
-      const prevMode = translationMode;
       const layout = normalizeTranslationLayout(mode);
       await chrome?.storage?.local?.set?.({ [TRANSLATION_LAYOUT_KEY]: layout }).catch(() => {});
 
       const ctx = pageContextRef.current;
       if (!ctx?.url) return;
 
+      const currentProgress = translationProgressRef.current;
       const alreadyActiveOrDone =
         prevMode !== 'off' &&
-        translationProgress &&
-        ['queued', 'running', 'completed', 'completed_with_errors'].includes(translationProgress.status);
+        currentProgress &&
+        ['queued', 'running', 'completed'].includes(currentProgress.status);
       if (alreadyActiveOrDone) return;
 
       const jobId = activeJobIdRef.current || safeRandomId('translation');
       activeJobIdRef.current = jobId;
 
-      if (Array.isArray(ctx.blocks) && ctx.blocks.length > 0) {
+      if (ctx.full === true) {
         await dispatchTranslationStart(ctx, mode, jobId);
       } else {
         pendingTranslationRef.current = { mode, jobId };
         await sendToPage({ type: 'deep-research:request-full-document' });
       }
     },
-    [dispatchTranslationStart, sendToPage, translationMode, translationProgress],
+    [dispatchTranslationStart, sendToPage],
   );
 
-  const setTargetLanguage = useCallback(async (language: string) => {
-    const normalized = normalizeTranslationLanguage(language);
-    setTargetLanguageState(normalized);
-    await readerStore.setSetting('translationLanguage', normalized).catch(() => {});
-  }, []);
+  const setTargetLanguage = useCallback(
+    async (language: string) => {
+      const chrome = getChrome();
+      const normalized = normalizeTranslationLanguage(language);
+      targetLanguageRef.current = normalized;
+      setTargetLanguageState(normalized);
+      await readerStore.setSetting('translationLanguage', normalized).catch(() => {});
+
+      const currentMode = translationModeRef.current;
+      if (currentMode === 'off') return;
+
+      const oldJobId = activeJobIdRef.current;
+      activeJobIdRef.current = null;
+      pendingTranslationRef.current = null;
+      if (oldJobId) {
+        await chrome?.runtime
+          ?.sendMessage?.({ type: 'deep-research:translation-cancel', jobId: oldJobId })
+          .catch(() => {});
+      }
+      await sendToPage({ type: 'deep-research:restore-translations', silent: true });
+
+      const ctx = pageContextRef.current;
+      if (!ctx?.url) return;
+
+      const newJobId = safeRandomId('translation');
+      activeJobIdRef.current = newJobId;
+      if (ctx.full === true) {
+        await dispatchTranslationStart(ctx, currentMode, newJobId, normalized);
+      } else {
+        pendingTranslationRef.current = { mode: currentMode, jobId: newJobId, targetLanguage: normalized };
+        await sendToPage({ type: 'deep-research:request-full-document' });
+      }
+    },
+    [dispatchTranslationStart, sendToPage],
+  );
 
   const pauseTranslation = useCallback(async () => {
     const chrome = getChrome();
@@ -890,56 +1187,71 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   const retryTranslationItem = useCallback(
     async (_item: FailedTranslationItem) => {
       const ctx = pageContextRef.current;
-      if (!ctx?.url || translationMode === 'off') return;
+      const currentMode = translationModeRef.current;
+      if (!ctx?.url || currentMode === 'off') return;
       const jobId = activeJobIdRef.current || safeRandomId('translation');
       activeJobIdRef.current = jobId;
-      await dispatchTranslationStart(ctx, translationMode, jobId);
+      if (ctx.full === true) {
+        await dispatchTranslationStart(ctx, currentMode, jobId);
+      } else {
+        pendingTranslationRef.current = { mode: currentMode, jobId };
+        await sendToPage({ type: 'deep-research:request-full-document' });
+      }
     },
-    [dispatchTranslationStart, translationMode],
+    [dispatchTranslationStart, sendToPage],
   );
 
   const stopAnswer = useCallback(() => {
     const chrome = getChrome();
-    if (activeAnswerTask?.id) {
-      void chrome?.runtime?.sendMessage?.({ type: 'deep-research:answer-cancel', id: activeAnswerTask.id }).catch(() => {});
+    const taskId = activeAnswerTaskRef.current?.id;
+    if (taskId) {
+      void chrome?.runtime?.sendMessage?.({ type: 'deep-research:answer-cancel', id: taskId }).catch(() => {});
     }
     answerAbortRef.current?.abort();
     answerAbortRef.current = null;
+    activeAnswerTaskRef.current = null;
     setActiveAnswerTask(null);
-  }, [activeAnswerTask?.id]);
+  }, []);
 
   const sendQuestion = useCallback(
     async (question: string, options: SendQuestionOptions = {}) => {
+      if (activeAnswerTaskRef.current) {
+        showToast(t('当前回答仍在继续。请等待完成或停止回答后再发起新问题。'), 'info');
+        return;
+      }
       const ctx = pageContextRef.current;
       if (!ctx?.url) {
         showToast(t('请先打开一篇网页后再提问。'), 'warning');
         return;
       }
-      const scope = options.scope ?? (selectionContext ? 'selection' : imageContext ? 'image' : 'page');
+      const activeSel = selectionContextRef.current;
+      const activeImg = imageContextRef.current;
+      const scope = options.scope ?? (activeSel ? 'selection' : activeImg ? 'image' : 'page');
       const intent = options.intent ?? 'ask';
       const trimmed = question.trim();
       const userMessage = trimmed || (intent === 'summary' ? t('全文总结') : t('解读当前内容'));
       const taskId = safeRandomId('answer');
 
-      answerAbortRef.current?.abort();
       const controller = new AbortController();
       answerAbortRef.current = controller;
 
-      setActiveAnswerTask({
+      const taskSnapshot: ActiveAnswerTask = {
         id: taskId,
         userMessage,
         statusText: t('正在读取文章内容…'),
         streamedText: '',
         scope,
         intent,
-      });
+      };
+      activeAnswerTaskRef.current = taskSnapshot;
+      setActiveAnswerTask(taskSnapshot);
 
       const resolvedReplyLanguage = getUiLanguage();
       try {
         await requestAnswerTask(
           {
             id: taskId,
-            context: scope === 'selection' && selectionContext ? { ...ctx, ...selectionContext, scope } : { ...ctx, scope },
+            context: scope === 'selection' && activeSel ? { ...ctx, ...activeSel, scope } : { ...ctx, scope },
             question: trimmed || (intent === 'summary' ? 'Summarize this article clearly with citations.' : 'Explain this.'),
             history: turnsRef.current,
             userMessage,
@@ -950,7 +1262,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
             platformUrl: platformOrigin,
             language: resolvedReplyLanguage,
             replyLanguage: intent === 'ask' && trimmed ? 'auto' : resolvedReplyLanguage,
-            image: scope === 'image' ? imageContext?.image ?? null : null,
+            image: scope === 'image' ? activeImg?.image ?? null : null,
             action: intent === 'summary' ? 'ask' : 'ask',
             maxTokens: intent === 'summary' ? 6000 : 5000,
           },
@@ -977,13 +1289,12 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       } finally {
         if (answerAbortRef.current === controller) {
           answerAbortRef.current = null;
+          activeAnswerTaskRef.current = null;
           setActiveAnswerTask(null);
         }
       }
     },
     [
-      selectionContext,
-      imageContext,
       readingMode,
       capabilities.canConnectPlatform,
       platformOrigin,
@@ -997,6 +1308,75 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     setActiveTab('study');
     await sendQuestion('', { scope: 'page', intent: 'summary' });
   }, [sendQuestion]);
+
+  handlePageActionRef.current = async (rawAction: string) => {
+    const action = rawAction.trim();
+    if (!action) return;
+    if (!pageContextRef.current?.url) {
+      pendingPageActionRef.current = action;
+      void sendToPage({ type: 'deep-research:request-page' });
+      return;
+    }
+    pendingPageActionRef.current = null;
+    if (action === 'translate') {
+      const currentMode = translationModeRef.current;
+      await setTranslationMode(currentMode === 'off' ? 'stacked' : currentMode);
+      return;
+    }
+    if (action === 'summary') {
+      await requestSummary();
+      return;
+    }
+    setActiveTab('study');
+  };
+
+  handleSelectionActionRef.current = async (message: any) => {
+    if (!message) return;
+    if (typeof message.actionId === 'string' && message.actionId) {
+      if (consumedSelectionActionsRef.current.has(message.actionId)) return;
+      consumedSelectionActionsRef.current.add(message.actionId);
+    }
+    if (message.context?.selection?.quote) {
+      const selCtx = message.context as SelectionContextData;
+      imageContextRef.current = null;
+      selectionContextRef.current = selCtx;
+      setImageContext(null);
+      setSelectionContext(selCtx);
+      if (!pageContextRef.current && selCtx.url) {
+        const fallbackPage: PageContextData = {
+          url: selCtx.url,
+          title: selCtx.title,
+          contentHash: selCtx.contentHash,
+        };
+        pageContextRef.current = fallbackPage;
+        setPageContext(fallbackPage);
+      }
+    }
+    setActiveTab('study');
+    const action = typeof message.action === 'string' ? message.action : 'ask';
+    if (action === 'explain') {
+      await sendQuestion('', { scope: 'selection', intent: 'explain' });
+    } else if (action === 'summary') {
+      await sendQuestion('', { scope: 'selection', intent: 'selection-summary' });
+    } else if (action === 'translate') {
+      await sendQuestion('', { scope: 'selection', intent: 'translate' });
+    } else if (action === 'save' && message.context?.selection?.quote) {
+      const sel = message.context.selection;
+      const url = message.context.url || pageContextRef.current?.url || '';
+      if (url) {
+        await backend
+          .saveKnowledge({
+            url,
+            title: message.context.title || pageContextRef.current?.title || url,
+            quote: sel.quote,
+            anchor: sel,
+          })
+          .catch(() => null);
+        await reloadLibrary();
+        showToast(t('已保存到知识库'), 'success');
+      }
+    }
+  };
 
   const locateEvidence = useCallback(
     async (anchor?: SourceAnchor) => {
@@ -1139,7 +1519,23 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
   const saveProviderConfig = useCallback(
     async (input: Partial<ProviderConfig>): Promise<ProviderConfig> => {
-      const saved = (await saveProvider(input)) as ProviderConfig;
+      const chrome = getChrome();
+      const preset =
+        input.providerKind && Object.hasOwn(PROVIDER_PRESETS, input.providerKind)
+          ? PROVIDER_PRESETS[input.providerKind as keyof typeof PROVIDER_PRESETS]
+          : undefined;
+      const normalizedBaseUrl = normalizeModelBaseUrl(
+        input.baseUrl || preset?.baseUrl || '',
+        input.providerKind || '',
+      );
+      if (chrome?.permissions?.request) {
+        const origin = `${new URL(normalizedBaseUrl).origin}/*`;
+        const granted = await chrome.permissions.request({ origins: [origin] }).catch(() => false);
+        if (!granted) {
+          throw new Error(t('未允许访问这个服务，模型配置未保存'));
+        }
+      }
+      const saved = (await saveProvider({ ...input, baseUrl: normalizedBaseUrl })) as ProviderConfig;
       setProvider(saved);
       await setReadingMode('local');
       setOnboardingOverride(false);
