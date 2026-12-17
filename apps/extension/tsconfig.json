@@ -10,6 +10,8 @@
   "include": [
     "entrypoints/**/*.ts",
     "entrypoints/**/*.tsx",
+    "src/**/*.ts",
+    "src/**/*.tsx",
     "scripts/**/*.mjs",
     ".wxt/**/*.d.ts",
     "env.d.ts"
