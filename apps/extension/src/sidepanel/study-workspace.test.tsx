@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { parseHTML } from 'linkedom';
 
 import { t } from '../../i18n.js';
+import { readerStore } from '../../reader-store.js';
 import { ReaderProvider, useReader } from './state/ReaderContext.tsx';
 import { App } from './App.tsx';
 import { Composer } from './components/Composer.tsx';
@@ -1166,6 +1167,249 @@ test('ReaderProvider handles quick-promote and quick-saved messages cleanly', as
     assert.equal(latestCtx!.notes.length, 1);
     assert.equal(latestCtx!.notes[0]?.quote, 'Bounded queue');
     assert.equal(latestCtx!.notes[0]?.aiAnswer, '快速解释内容');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('cold-start ReaderProvider awaits hydration before replaying quick-promote and persists promoted turns', async () => {
+  const { dom, cleanup } = setupDom();
+  const prevChrome = (globalThis as any).chrome;
+  await readerStore.clearAll();
+  const url = 'https://example.com/cold-promote';
+  await readerStore.saveSession({
+    url,
+    title: 'Cold Article',
+    version: 'h-cold',
+    discussion: [
+      { id: 'prev-u1', role: 'user', content: 'Previous question' },
+      { id: 'prev-a1', role: 'assistant', content: 'Previous answer' },
+    ],
+  });
+
+  const sessionStorage: Record<string, any> = {
+    'readerContext:7': {
+      type: 'deep-research:page-context',
+      context: { url, title: 'Cold Article', contentHash: 'h-cold' },
+    },
+    readerPendingSelectionAction: {
+      type: 'deep-research:quick-promote',
+      tabId: 7,
+      actionId: 'cold-promote-1',
+      createdAt: Date.now(),
+      context: {
+        url,
+        title: 'Cold Article',
+        contentHash: 'h-cold',
+        selection: { quote: 'Bounded queue', contentHash: 'h-cold' },
+      },
+      quickResult: {
+        action: 'explain',
+        answer: '冷启动速解答案',
+        evidence: [{ quote: 'Bounded queue' }],
+      },
+    },
+  };
+
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async () => ({ ok: true }),
+      onMessage: { addListener() {}, removeListener() {} },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      session: {
+        get: async (keys: string | string[]) => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          return Object.fromEntries(list.filter((k) => k in sessionStorage).map((k) => [k, sessionStorage[k]]));
+        },
+        set: async (next: Record<string, any>) => Object.assign(sessionStorage, next),
+        remove: async (keys: string | string[]) => {
+          for (const k of Array.isArray(keys) ? keys : [keys]) delete sessionStorage[k];
+        },
+      },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    windows: { getCurrent: async () => ({ id: 1 }) },
+    tabs: {
+      query: async () => [{ id: 7, windowId: 1, url, active: true }],
+      onActivated: { addListener() {}, removeListener() {} },
+      onUpdated: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  const baseBackend = makeMemoryBackend('standalone');
+  const delayedBackend: ReaderBackend = {
+    ...baseBackend,
+    async getPageBrief(targetUrl, radarId) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return baseBackend.getPageBrief(targetUrl, radarId);
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Harness() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider backend={delayedBackend}>
+          <Harness />
+        </ReaderProvider>,
+      );
+    });
+
+    const getLatest = () => latestCtx;
+    for (let i = 0; i < 40 && !getLatest()?.hydrated; i += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+    }
+
+    assert.equal(latestCtx!.hydrated, true);
+    assert.equal(latestCtx!.activeTab, 'study');
+    assert.equal(latestCtx!.selectionContext?.selection.quote, 'Bounded queue');
+    assert.equal(latestCtx!.turns.length, 4);
+    assert.equal(latestCtx!.turns[0]?.content, 'Previous question');
+    assert.equal(latestCtx!.turns[3]?.content, '冷启动速解答案');
+
+    const persisted = await (
+      readerStore.getSession as (targetUrl: string, version?: string | null) => Promise<any>
+    )(url, 'h-cold');
+    assert.ok(persisted);
+    assert.equal(persisted.discussion.length, 4);
+    assert.equal(persisted.discussion[3]?.content, '冷启动速解答案');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    await readerStore.clearAll();
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('ReaderProvider syncs locally-saved quick-saved insight to platform when remoteKnowledgeSync is enabled', async () => {
+  const { dom, cleanup } = setupDom();
+  const prevChrome = (globalThis as any).chrome;
+  const listeners: Array<(msg: any) => void> = [];
+  const saveCalls: SaveKnowledgeInput[] = [];
+  const baseBackend = makeMemoryBackend('full');
+  const syncBackend: ReaderBackend = {
+    ...baseBackend,
+    getCapabilities: () => ({
+      canConnectPlatform: true,
+      radarBrief: true,
+      crossDeviceSession: true,
+      remoteKnowledgeSync: true,
+      knowledgeAugmentedAsk: true,
+      submitRadar: true,
+      launchDeepResearch: true,
+    }),
+    getAccount: async () => ({ connected: true, origin: 'https://platform.test' }),
+    async saveKnowledge(input) {
+      saveCalls.push(input);
+      const local = await baseBackend.saveKnowledge(input);
+      return {
+        ...local,
+        source: 'synced',
+        platformResearchId: 'remote-draft-1',
+        platformOrigin: 'https://platform.test',
+      };
+    },
+  };
+
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async () => ({ ok: true }),
+      onMessage: {
+        addListener(fn: (msg: any) => void) {
+          listeners.push(fn);
+        },
+        removeListener(fn: (msg: any) => void) {
+          const idx = listeners.indexOf(fn);
+          if (idx >= 0) listeners.splice(idx, 1);
+        },
+      },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    tabs: {
+      query: async () => [{ id: 1, url: 'https://example.com/async', active: true }],
+      onActivated: { addListener() {}, removeListener() {} },
+      onUpdated: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={syncBackend}
+          initialState={{
+            flavor: 'full',
+            readingMode: 'platform',
+            account: { connected: true, origin: 'https://platform.test' },
+            onboardingOpen: false,
+            activeTab: 'study',
+            syncPrefs: { remoteKnowledgeSync: true },
+            pageContext: {
+              url: 'https://example.com/async',
+              title: 'Async',
+              contentHash: 'h-sync',
+              radarSummaryId: '90000000-0000-4000-8000-000000000001',
+            },
+          }}
+        >
+          <div />
+        </ReaderProvider>,
+      );
+    });
+
+    await act(async () => {
+      listeners[0]?.({
+        type: 'deep-research:quick-saved',
+        saved: {
+          id: 'local-saved-1',
+          url: 'https://example.com/async',
+          title: 'Async',
+          quote: 'Bounded queue',
+          note: '',
+          aiAnswer: '快速解释',
+          tags: [],
+          anchor: { quote: 'Bounded queue', contentHash: 'h-sync' },
+          documentVersion: 'h-sync',
+        },
+        context: {
+          url: 'https://example.com/async',
+          title: 'Async',
+          contentHash: 'h-sync',
+          selection: { quote: 'Bounded queue', contentHash: 'h-sync' },
+        },
+        quickResult: { action: 'explain', answer: '快速解释' },
+      });
+    });
+
+    assert.equal(saveCalls.length, 1);
+    assert.equal(saveCalls[0]?.id, 'local-saved-1');
+    assert.equal(saveCalls[0]?.documentVersion, 'h-sync');
+    assert.equal(saveCalls[0]?.radarSummaryId, '90000000-0000-4000-8000-000000000001');
   } finally {
     await act(async () => {
       root.unmount();

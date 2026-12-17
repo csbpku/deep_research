@@ -88,7 +88,8 @@ export function updateReaderLocale(value: unknown): void {
       readerUiRoots.delete(shadow);
       continue;
     }
-    const walker = document.createTreeWalker(shadow, NodeFilter.SHOW_TEXT);
+    const showText = typeof NodeFilter !== 'undefined' ? NodeFilter.SHOW_TEXT : 4;
+    const walker = document.createTreeWalker(shadow, showText);
     while (walker.nextNode()) {
       const node = walker.currentNode;
       if (!node.parentElement?.closest('button,.state')) continue;

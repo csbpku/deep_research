@@ -67,6 +67,7 @@ export function createBackgroundHarness(overrides = {}) {
     ...core, createResultBatcher, platformTranslationProvider, translatePlatformImage, resolvePlatformOrigin, tokenBoundToOrigin, estimateTranslation, readerStore, activationReason, isBundledDemoUrl, requestDemoContext,
     GLOSSARY_MAX_PROMPT_CHARS, buildGlossaryPrompt, parseGlossary, createUsageRecorder,
     requestPlatformAnswer, resolveTranslationLanguage, getUiLanguage,
+    fetch: (...args) => globalThis.fetch(...args),
     chrome, console, AbortController, DOMException, URL, crypto: globalThis.crypto,
     setTimeout, clearTimeout, queueMicrotask,
     t: (message, ...values) => message.replace(/\{(\d+)\}/gu, (_, index) => String(values[Number(index)] ?? '')),

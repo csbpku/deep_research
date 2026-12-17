@@ -774,7 +774,8 @@ export function sectionForSelection(selection: Selection | null): string {
   }
   const level = Number(current.tagName.slice(1)) || 4;
   const parts: string[] = [];
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_ELEMENT);
+  const showElement = typeof NodeFilter !== 'undefined' ? NodeFilter.SHOW_ELEMENT : 1;
+  const walker = document.createTreeWalker(container, showElement);
   walker.currentNode = current;
   let node: Node | null = current;
   const elementNodeType = typeof Node !== 'undefined' ? Node.ELEMENT_NODE : 1;

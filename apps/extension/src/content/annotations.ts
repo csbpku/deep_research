@@ -49,7 +49,8 @@ let annotationApplySeq = 0;
 
 function rangeForQuoteInElement(element: Element, quote: string): Range | null {
   const textNodes: Array<{ node: Text; start: number }> = [];
-  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const showText = typeof NodeFilter !== 'undefined' ? NodeFilter.SHOW_TEXT : 4;
+  const walker = document.createTreeWalker(element, showText);
   let body = '';
   let node: Node | null;
   while ((node = walker.nextNode())) {

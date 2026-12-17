@@ -66,7 +66,7 @@ export interface OverlayCallbacks {
   onHighlightSave?: (
     context: OverlaySelectionContext,
     result: QuickPopoverResult | null,
-  ) => Promise<void> | void;
+  ) => Promise<boolean | void> | boolean | void;
   onPromote?: (context: OverlaySelectionContext, result: QuickPopoverResult | null) => void;
 }
 
@@ -509,9 +509,17 @@ export function createOverlayUI(callbacks: OverlayCallbacks = {}) {
         const btn = event.currentTarget as HTMLButtonElement;
         if (!activeQuickContext) return;
         btn.disabled = true;
-        await callbacks.onHighlightSave?.(activeQuickContext, activeQuickResult);
-        const span = btn.querySelector('span');
-        if (span) span.textContent = t('已高亮保存');
+        try {
+          const savedOk = await callbacks.onHighlightSave?.(activeQuickContext, activeQuickResult);
+          if (savedOk === false) {
+            btn.disabled = false;
+            return;
+          }
+          const span = btn.querySelector('span');
+          if (span) span.textContent = t('已高亮保存');
+        } catch {
+          btn.disabled = false;
+        }
       });
     shadow.querySelector('[data-quick-action="promote"]')?.addEventListener('click', () => {
       const ctx = activeQuickContext;

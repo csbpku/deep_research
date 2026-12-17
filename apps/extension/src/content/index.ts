@@ -105,7 +105,7 @@ async function sendFullDocument(): Promise<void> {
   });
 }
 
-function initContentScript(): void {
+export function initContentScript(): void {
   document
     .querySelectorAll(
       '[data-deep-research-paragraph-control],[data-deep-research-paragraph-highlight],[data-deep-research-toolbar],[data-deep-research-dock],[data-deep-research-status],[data-deep-research-quick-popover]',
@@ -149,22 +149,34 @@ function initContentScript(): void {
       });
     },
     onHighlightSave: async (context, result) => {
-      if (context.selection?.quote) {
-        void applyAnnotationHighlight(
-          { id: `quick-${Date.now()}`, anchor: context.selection },
-          { send: sendToBackground },
-        );
-      }
       try {
-        await chromeApi?.runtime?.sendMessage?.({
+        if (!chromeApi?.runtime?.sendMessage) {
+          overlay.setReaderStatus(t('保存失败，请重试。'), 'error');
+          return false;
+        }
+        const response = await chromeApi.runtime.sendMessage({
           type: 'deep-research:quick-saved',
           context,
           quickResult: result,
         });
+        if (!response || response.ok === false) {
+          overlay.setReaderStatus(response?.error || t('保存失败，请重试。'), 'error');
+          return false;
+        }
+        if (context.selection?.quote) {
+          void applyAnnotationHighlight(
+            { id: response.saved?.id || `quick-${Date.now()}`, anchor: context.selection },
+            { send: sendToBackground },
+          );
+        }
         overlay.setReaderStatus(t('已高亮并保存到知识库'), 'ready');
-      } catch {
-        // Fallback through page channel if direct runtime call fails.
-        sendToBackground({ type: 'deep-research:quick-saved', context, quickResult: result });
+        return true;
+      } catch (error) {
+        overlay.setReaderStatus(
+          error instanceof Error ? error.message : t('保存失败，请重试。'),
+          'error',
+        );
+        return false;
       }
     },
     onPromote: (context, result) => {

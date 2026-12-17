@@ -7,6 +7,7 @@ import { parseHTML } from 'linkedom';
 import { clampPopoverPosition, createOverlayUI } from './overlay-ui.ts';
 import { resolveAnchorRange, locateEvidenceInPage } from './annotations.ts';
 import { contentHash } from './extractor.ts';
+import { initContentScript } from './index.ts';
 import {
   READER_TRANSLATION_LAYOUT_CSS,
   applyImageTranslation,
@@ -26,6 +27,9 @@ function setupDom(html = '<!doctype html><html><body><article><p id="p1">Bounded
     Node: globalThis.Node,
     NodeFilter: globalThis.NodeFilter,
     Event: globalThis.Event,
+    KeyboardEvent: globalThis.KeyboardEvent,
+    MutationObserver: globalThis.MutationObserver,
+    history: globalThis.history,
     location: globalThis.location,
     innerWidth: (globalThis as any).innerWidth,
     innerHeight: (globalThis as any).innerHeight,
@@ -36,14 +40,25 @@ function setupDom(html = '<!doctype html><html><body><article><p id="p1">Bounded
     scrollX: 0,
     scrollY: 0,
   });
+  class NoopMutationObserver {
+    observe() {}
+    disconnect() {}
+  }
+  const fakeHistory = {
+    pushState() {},
+    replaceState() {},
+  };
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.document,
     HTMLElement: dom.HTMLElement,
     Element: dom.Element,
     Node: dom.Node,
-    NodeFilter: dom.NodeFilter,
+    NodeFilter: dom.NodeFilter || ({ SHOW_ELEMENT: 1, SHOW_TEXT: 4 } as any),
     Event: dom.Event,
+    KeyboardEvent: dom.window.KeyboardEvent || dom.Event,
+    MutationObserver: dom.window.MutationObserver || NoopMutationObserver,
+    history: dom.window.history || fakeHistory,
     location: new URL('https://example.com/article'),
     innerWidth: 1024,
     innerHeight: 768,
@@ -355,6 +370,178 @@ test('translator-dom image safety gate enforces MIN_INLINE_IMAGE_CONFIDENCE = 0.
     assert.equal(dom.document.querySelector('[data-deep-research-image-wrap]'), null);
     assert.ok(dom.document.querySelector('#diagram'));
   } finally {
+    cleanup();
+  }
+});
+
+test('Quick Popover supports translate mode, error state + button re-enable on failed highlight-save, and Escape dismissal', async () => {
+  const { dom, cleanup } = setupDom();
+  let saveAttempts = 0;
+  try {
+    const context = {
+      url: 'https://example.com/article',
+      title: 'Bounded Queues',
+      body: 'Bounded queues make backpressure explicit.',
+      contentHash: 'abc123',
+      scope: 'selection' as const,
+      selection: {
+        quote: 'Bounded queues make backpressure explicit.',
+        prefix: '',
+        suffix: '',
+        startOffset: 0,
+        endOffset: 42,
+        contentHash: 'abc123',
+      },
+    };
+
+    const overlay = createOverlayUI({
+      onQuickAction: async (action) => {
+        if (action === 'translate') {
+          return {
+            ok: true,
+            result: { action: 'translate', answer: '有界队列显式暴露背压。' },
+          };
+        }
+        return { ok: false, error: '模型调用失败' };
+      },
+      onHighlightSave: async () => {
+        saveAttempts += 1;
+        return saveAttempts > 1 ? true : false;
+      },
+    });
+
+    overlay.showSelectionToolbar(context, { left: 100, right: 260, top: 140, bottom: 164 });
+    const toolbarHost = dom.document.querySelector('[data-deep-research-toolbar]') as HTMLElement;
+    const translateBtn = toolbarHost.shadowRoot!.querySelector('button[data-action="translate"]') as HTMLButtonElement;
+    translateBtn.click();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    const quickHost = dom.document.querySelector('[data-deep-research-quick-popover]') as HTMLElement;
+    assert.ok(quickHost?.shadowRoot);
+    assert.equal(quickHost.shadowRoot.querySelector('.title')?.textContent, '翻译结果');
+    assert.match(quickHost.shadowRoot.querySelector('.body')?.textContent || '', /有界队列显式暴露背压/);
+
+    const highlightBtn = quickHost.shadowRoot.querySelector('[data-quick-action="highlight-save"]') as HTMLButtonElement;
+    highlightBtn.click();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(highlightBtn.disabled, false, 'failed highlight-save must re-enable button');
+    assert.equal(highlightBtn.querySelector('span')?.textContent, '一键高亮保存');
+
+    // Retry succeeds and locks button
+    highlightBtn.click();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(highlightBtn.disabled, true);
+    assert.equal(highlightBtn.querySelector('span')?.textContent, '已高亮保存');
+
+    // Escape closes Quick Popover
+    const esc = new dom.window.Event('keydown', { bubbles: true }) as any;
+    esc.key = 'Escape';
+    quickHost.dispatchEvent(esc);
+    assert.equal(dom.document.querySelector('[data-deep-research-quick-popover]'), null);
+
+    // Error state renders error text inside body
+    overlay.openQuickPopover({ action: 'explain', context, anchorRect: { left: 100, right: 200, top: 100, bottom: 120 } });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const errPopover = dom.document.querySelector('[data-deep-research-quick-popover]') as HTMLElement;
+    assert.equal(errPopover.shadowRoot?.querySelector('.popover')?.getAttribute('data-quick-state'), 'error');
+    assert.match(errPopover.shadowRoot?.querySelector('.body')?.textContent || '', /模型调用失败/);
+
+    overlay.cleanup();
+  } finally {
+    cleanup();
+  }
+});
+
+test('content/index.ts skips highlight and reports error status when quick-saved returns ok: false', async () => {
+  const { dom, cleanup } = setupDom(
+    '<!doctype html><html><body><article><p id="p1">Bounded queues make backpressure explicit.</p></article></body></html>',
+  );
+  const prevChrome = (globalThis as any).chrome;
+  let quickSaveOutcome: any = { ok: false, error: '存储空间已满' };
+
+  const p1 = dom.document.querySelector('#p1')!;
+  const textNode = p1.firstChild!;
+  const createMockRange = () => {
+    let startNode: Node = textNode;
+    const range: any = {
+      commonAncestorContainer: p1,
+      setStart(node: Node) {
+        startNode = node;
+        range.commonAncestorContainer = node.parentElement || p1;
+      },
+      setEnd() {},
+      cloneRange: () => createMockRange(),
+      getBoundingClientRect: () => ({ left: 40, top: 80, right: 300, bottom: 100, width: 260, height: 20 }),
+      getClientRects: () => [{ left: 40, top: 80, right: 300, bottom: 100, width: 260, height: 20 }],
+      toString: () => startNode.nodeValue || 'Bounded queues make backpressure explicit.',
+    };
+    return range;
+  };
+  (dom.document as any).createRange = createMockRange;
+  const range = createMockRange();
+
+  const selection = {
+    rangeCount: 1,
+    anchorNode: textNode,
+    focusNode: textNode,
+    toString: () => 'Bounded queues make backpressure explicit.',
+    getRangeAt: () => range,
+    removeAllRanges() {},
+  };
+  (dom.window as any).getSelection = () => selection;
+
+  (globalThis as any).chrome = {
+    runtime: {
+      onMessage: { addListener() {}, removeListener() {} },
+      sendMessage: async (msg: any) => {
+        if (msg?.type === 'deep-research:quick-selection-action') {
+          return { ok: true, result: { action: 'explain', answer: '解释内容' } };
+        }
+        if (msg?.type === 'deep-research:quick-saved') {
+          return quickSaveOutcome;
+        }
+        return { ok: true };
+      },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  try {
+    initContentScript();
+    p1.dispatchEvent(new dom.window.Event('mouseup', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    const toolbarHost = dom.document.querySelector('[data-deep-research-toolbar]') as HTMLElement;
+    assert.ok(toolbarHost?.shadowRoot);
+    (toolbarHost.shadowRoot.querySelector('button[data-action="explain"]') as HTMLButtonElement).click();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    const quickHost = dom.document.querySelector('[data-deep-research-quick-popover]') as HTMLElement;
+    const highlightBtn = quickHost.shadowRoot!.querySelector('[data-quick-action="highlight-save"]') as HTMLButtonElement;
+    highlightBtn.click();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    // When ok: false -> NO annotation highlight applied, button stays enabled, status shows error
+    assert.equal(dom.document.querySelector('[data-deep-research-annotation-highlight]'), null);
+    assert.equal(highlightBtn.disabled, false);
+    assert.equal(highlightBtn.querySelector('span')?.textContent, '一键高亮保存');
+    const statusHost = dom.document.querySelector('[data-deep-research-status]') as HTMLElement;
+    assert.ok(statusHost?.shadowRoot?.querySelector('.status.error'));
+    assert.match(statusHost?.shadowRoot?.querySelector('.label')?.textContent || '', /存储空间已满/);
+
+    // Now succeed -> highlight IS applied and button relabels
+    quickSaveOutcome = { ok: true, saved: { id: 'saved-1' } };
+    highlightBtn.click();
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.ok(dom.document.querySelector('[data-deep-research-annotation-highlight="saved-1"]'));
+    assert.equal(highlightBtn.disabled, true);
+    assert.equal(highlightBtn.querySelector('span')?.textContent, '已高亮保存');
+  } finally {
+    (dom.window as any).__deepResearchReaderCleanup?.();
+    (globalThis as any).chrome = prevChrome;
     cleanup();
   }
 });

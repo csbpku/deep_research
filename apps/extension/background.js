@@ -1022,7 +1022,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     void (async () => {
       try {
-        const saved = await readerStore.saveInsight({
+        const rawRadarId = context.radarSummaryId || context.entrySummaryId || '';
+        const radarSummaryId = (typeof readerStore.normalizeRadarSummaryId === 'function'
+          ? readerStore.normalizeRadarSummaryId(rawRadarId)
+          : '') || undefined;
+        const documentVersion = context.contentHash ?? null;
+        let saved = await readerStore.saveInsight({
           url: context.url,
           title: context.title || context.url,
           quote: context.selection.quote,
@@ -1033,10 +1038,49 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           document: {
             url: context.url,
             title: context.title || context.url,
-            version: context.contentHash ?? null,
+            version: documentVersion,
           },
+          documentVersion,
           highlight: true,
+          ...(radarSummaryId ? { radarSummaryId } : {}),
         });
+        try {
+          const [mode, syncPrefs] = await Promise.all([
+            readerStore.getSetting('readingMode', 'local').catch(() => 'local'),
+            readerStore.getSetting('syncPrefs', { remoteKnowledgeSync: true }).catch(() => ({ remoteKnowledgeSync: true })),
+          ]);
+          if (mode === 'platform' && syncPrefs?.remoteKnowledgeSync !== false) {
+            const origin = await webAppUrl();
+            const stored = await chrome.storage.local.get(['readerToken', 'readerTokenOrigin', 'readerPlatformUrl']);
+            if (stored.readerToken && tokenBoundToOrigin(stored.readerTokenOrigin || stored.readerPlatformUrl, origin)) {
+              const payload = {
+                idempotencyKey: saved.id,
+                url: saved.url,
+                title: saved.title,
+                quote: saved.quote,
+                note: saved.note || '',
+                ...(saved.aiAnswer ? { aiAnswer: saved.aiAnswer } : {}),
+                ...(saved.anchor ? { anchor: saved.anchor } : {}),
+                tags: Array.isArray(saved.tags) ? saved.tags : [],
+                ...(radarSummaryId ? { radarSummaryId } : {}),
+              };
+              const headers = { 'content-type': 'application/json', authorization: `Bearer ${stored.readerToken}` };
+              let response = await fetch(`${origin}/api/reading/save`, { method: 'POST', headers, body: JSON.stringify(payload) });
+              let body = response.ok ? await response.json().catch(() => ({})) : {};
+              if (response.ok && body?.deduplicated) {
+                response = await fetch(`${origin}/api/reading/save`, { method: 'PUT', headers, body: JSON.stringify(payload) });
+                body = response.ok ? await response.json().catch(() => ({})) : {};
+              }
+              if (response.ok && body?.draft?.id) {
+                const draftId = String(body.draft.id);
+                const linked = await readerStore.linkInsightToPlatform?.(saved.id, draftId, origin).catch(() => null);
+                saved = linked || { ...saved, source: 'synced', platformResearchId: draftId, platformOrigin: origin };
+              }
+            }
+          }
+        } catch {
+          // Remote sync is best-effort when sidepanel is closed; local record remains saved.
+        }
         void sendWorkerEvent({
           type: 'deep-research:quick-saved',
           saved,

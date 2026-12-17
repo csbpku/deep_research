@@ -401,15 +401,24 @@ const ReaderContext = createContext<ReaderContextValue | null>(null);
 
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
-const getStoreReadingSession = readerStore.getReadingSession as (
-  url: string,
-  version?: string | null,
-) => Promise<any>;
-const mergeStoreRemoteSession = readerStore.mergeRemoteSession as (
-  remoteSession: any,
-  currentVersion?: string | null,
-) => Promise<any>;
-const getStoreSetting = readerStore.getSetting as <T>(id: string, fallback?: T) => Promise<T>;
+const getStoreReadingSession = ((url: string, version: string | null = null) =>
+  (readerStore.getReadingSession as (url: string, version?: string | null) => Promise<any>).call(
+    readerStore,
+    url,
+    version,
+  )) as (url: string, version?: string | null) => Promise<any>;
+const mergeStoreRemoteSession = ((remoteSession: any, currentVersion: string | null = null) =>
+  (readerStore.mergeRemoteSession as (remoteSession: any, currentVersion?: string | null) => Promise<any>).call(
+    readerStore,
+    remoteSession,
+    currentVersion,
+  )) as (remoteSession: any, currentVersion?: string | null) => Promise<any>;
+const getStoreSetting = (<T,>(id: string, fallback?: T) =>
+  (readerStore.getSetting as <V>(id: string, fallback?: V) => Promise<V>).call(
+    readerStore,
+    id,
+    fallback,
+  )) as <T>(id: string, fallback?: T) => Promise<T>;
 const requestBundledDemoContext = requestDemoContext as (
   tabId: number,
   options: { sendMessage: (tabId: number, message: unknown) => Promise<any> },
@@ -706,6 +715,17 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   const hydrateTurnsAndBrief = useCallback(
     async (ctx: PageContextData) => {
       if (!ctx?.url) return;
+      const mergeWithPendingQuickTurns = (hydratedTurns: ReadingTurn[]): ReadingTurn[] => {
+        if (pageContextRef.current?.url !== ctx.url) return hydratedTurns;
+        const extraQuick = turnsRef.current.filter(
+          (turn) =>
+            turn.id.startsWith('quick-') &&
+            !hydratedTurns.some((item) => item.id === turn.id),
+        );
+        const combined = extraQuick.length ? [...hydratedTurns, ...extraQuick] : hydratedTurns;
+        turnsRef.current = combined;
+        return combined;
+      };
       let stale = false;
       try {
         const localSession = await getStoreReadingSession(ctx.url, ctx.contentHash || null);
@@ -715,7 +735,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
             (localSession?.version && ctx.contentHash && localSession.version !== ctx.contentHash),
         );
         setSessionStale(stale);
-        setTurns(normalizeReadingTurns(localSession?.discussion));
+        setTurns(mergeWithPendingQuickTurns(normalizeReadingTurns(localSession?.discussion)));
       } catch {
         // Ignore IndexedDB unavailability in tests
       }
@@ -739,7 +759,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
             setSessionStale(merged.stale);
           }
           if (merged?.discussion && Array.isArray(merged.discussion)) {
-            setTurns(normalizeReadingTurns(merged.discussion));
+            setTurns(mergeWithPendingQuickTurns(normalizeReadingTurns(merged.discussion)));
           }
         }
       } catch (error) {
@@ -993,7 +1013,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
               hasPageCtx = true;
               pageContextRef.current = cachedCtx.context;
               setPageContext(cachedCtx.context);
-              void hydratePageSession(cachedCtx.context);
+              await hydratePageSession(cachedCtx.context);
             } else if (!cancelled && cachedCtx?.type === 'deep-research:selection' && cachedCtx?.context?.selection?.quote) {
               selectionContextRef.current = cachedCtx.context as SelectionContextData;
               setSelectionContext(cachedCtx.context as SelectionContextData);
@@ -1031,7 +1051,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
               const sameTab = !Number.isInteger(pendingSelection.tabId) || pendingSelection.tabId === tab.id;
               if (fresh && sameTab) {
                 await chrome.storage?.session?.remove?.('readerPendingSelectionAction').catch(() => {});
-                void handleSelectionActionRef.current?.(pendingSelection);
+                await handleSelectionActionRef.current?.(pendingSelection);
               } else if (!fresh) {
                 void chrome.storage?.session?.remove?.('readerPendingSelectionAction').catch(() => {});
               }
@@ -1193,6 +1213,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           translationProgressRef.current = null;
           activeJobIdRef.current = null;
           pendingTranslationRef.current = null;
+          turnsRef.current = [];
+          setTurns([]);
           setSelectionContext(null);
           setImageContext(null);
           setTranslationProgress(null);
@@ -1238,7 +1260,53 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       }
 
       if (message.type === 'deep-research:quick-saved') {
+        const radarSummaryId =
+          pageBriefRef.current?.radar?.summaryId ||
+          message.saved?.radarSummaryId ||
+          message.context?.radarSummaryId ||
+          message.context?.entrySummaryId ||
+          pageContextRef.current?.radarSummaryId ||
+          undefined;
+        const documentVersion =
+          message.saved?.documentVersion ??
+          message.saved?.document?.version ??
+          message.context?.contentHash ??
+          pageContextRef.current?.contentHash ??
+          null;
         if (message.saved) {
+          const needsRemoteSync =
+            syncPrefsRef.current.remoteKnowledgeSync &&
+            capabilities.remoteKnowledgeSync &&
+            account.connected &&
+            !message.saved.platformResearchId;
+          if (needsRemoteSync) {
+            const url = message.saved.url || message.context?.url || pageContextRef.current?.url || '';
+            const quote = message.saved.quote || message.context?.selection?.quote || '';
+            if (url && quote) {
+              void getKnowledgeBackend()
+                .saveKnowledge({
+                  id: String(message.saved.id),
+                  url,
+                  title: message.saved.title || message.context?.title || pageContextRef.current?.title || url,
+                  quote,
+                  note: message.saved.note ?? '',
+                  tags: Array.isArray(message.saved.tags) ? message.saved.tags : [],
+                  ...(message.saved.anchor ? { anchor: message.saved.anchor } : {}),
+                  documentVersion,
+                  highlight: true,
+                  ...(radarSummaryId ? { radarSummaryId: String(radarSummaryId) } : {}),
+                  ...(message.saved.aiAnswer
+                    ? { aiAnswer: String(message.saved.aiAnswer) }
+                    : message.quickResult?.answer
+                      ? { aiAnswer: String(message.quickResult.answer) }
+                      : {}),
+                })
+                .then(() => reloadLibrary())
+                .then(() => showToast(t('已高亮并保存到知识库'), 'success'))
+                .catch(() => {});
+              return;
+            }
+          }
           void reloadLibrary();
           showToast(t('已高亮并保存到知识库'), 'success');
         } else if (message.context?.selection?.quote) {
@@ -1251,7 +1319,9 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
                 title: message.context.title || pageContextRef.current?.title || url,
                 quote: sel.quote,
                 anchor: sel,
+                documentVersion,
                 highlight: true,
+                ...(radarSummaryId ? { radarSummaryId: String(radarSummaryId) } : {}),
                 ...(message.quickResult?.answer
                   ? { aiAnswer: String(message.quickResult.answer) }
                   : {}),
@@ -1380,7 +1450,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       chrome.tabs?.onActivated?.removeListener?.(onTabActivated);
       chrome.tabs?.onUpdated?.removeListener?.(onTabUpdated);
     };
-  }, [backend, dispatchTranslationStart, getKnowledgeBackend, hydratePageSession, reloadLibrary, showToast]);
+  }, [account.connected, backend, capabilities.remoteKnowledgeSync, dispatchTranslationStart, getKnowledgeBackend, hydratePageSession, reloadLibrary, showToast]);
 
   const handlePageActionRef = useRef<((action: string) => Promise<void>) | null>(null);
   const handleSelectionActionRef = useRef<((message: any) => Promise<void>) | null>(null);
@@ -1719,7 +1789,12 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       }
     }
     setActiveTab('study');
-    const action = typeof message.action === 'string' ? message.action : 'ask';
+    const action =
+      message.type === 'deep-research:quick-promote'
+        ? 'ask'
+        : typeof message.action === 'string'
+          ? message.action
+          : 'ask';
     if (action === 'ask' && message.quickResult?.answer) {
       const quickAnswer = String(message.quickResult.answer).trim();
       if (quickAnswer) {
@@ -1750,11 +1825,62 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
               : [],
           },
         };
-        setTurns((prev) => {
-          const next = [...prev, userTurn, assistantTurn];
-          turnsRef.current = next;
-          return next;
-        });
+        const nextTurns = [...turnsRef.current, userTurn, assistantTurn];
+        turnsRef.current = nextTurns;
+        setTurns(nextTurns);
+
+        const pageUrl = message.context?.url || pageContextRef.current?.url || '';
+        const pageTitle = message.context?.title || pageContextRef.current?.title || pageUrl;
+        const docVersion = message.context?.contentHash ?? pageContextRef.current?.contentHash ?? null;
+        if (pageUrl && typeof readerStore.saveSession === 'function') {
+          try {
+            const existing =
+              typeof readerStore.getSession === 'function'
+                ? await readerStore.getSession(pageUrl, docVersion).catch(() => null)
+                : null;
+            const existingTurns = normalizeReadingTurns(existing?.discussion);
+            const mergedTurns = [...existingTurns];
+            for (const turn of [userTurn, assistantTurn]) {
+              if (!mergedTurns.some((item) => item.id === turn.id)) {
+                mergedTurns.push(turn);
+              }
+            }
+            await readerStore
+              .saveSession({
+                ...existing,
+                url: pageUrl,
+                title: existing?.title || pageTitle,
+                version: docVersion,
+                selection: message.context?.selection || existing?.selection || null,
+                discussion: mergedTurns,
+                discussionScope: 'selection',
+                discussionIntent: 'ask',
+                answer: quickAnswer,
+                answerStructured: assistantTurn.structured,
+              })
+              .catch(() => null);
+            if (syncPrefsRef.current.crossDeviceSession && capabilities.crossDeviceSession) {
+              void backend
+                .syncSession({
+                  id: existing?.id || `${readerStore.pageKey(pageUrl)}::${docVersion || 'latest'}`,
+                  url: pageUrl,
+                  title: existing?.title || pageTitle,
+                  version: docVersion,
+                  stale: false,
+                  turns: mergedTurns,
+                  discussionScope: 'selection',
+                  selection: message.context?.selection || existing?.selection || null,
+                  radarSummaryId:
+                    pageBriefRef.current?.radar?.summaryId || message.context?.radarSummaryId || null,
+                  updatedAt: new Date().toISOString(),
+                })
+                .catch(() => {});
+            }
+            await reloadLibrary();
+          } catch {
+            // Ignore IndexedDB unavailability in isolated environments.
+          }
+        }
       }
     }
     if (action === 'explain') {
@@ -1767,13 +1893,21 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       const sel = message.context.selection;
       const url = message.context.url || pageContextRef.current?.url || '';
       if (url) {
+        const radarSummaryId =
+          pageBriefRef.current?.radar?.summaryId ||
+          message.context?.radarSummaryId ||
+          message.context?.entrySummaryId ||
+          pageContextRef.current?.radarSummaryId ||
+          undefined;
         await getKnowledgeBackend()
           .saveKnowledge({
             url,
             title: message.context.title || pageContextRef.current?.title || url,
             quote: sel.quote,
             anchor: sel,
+            documentVersion: message.context.contentHash ?? pageContextRef.current?.contentHash ?? null,
             highlight: true,
+            ...(radarSummaryId ? { radarSummaryId: String(radarSummaryId) } : {}),
             ...(message.quickResult?.answer
               ? { aiAnswer: String(message.quickResult.answer) }
               : {}),
