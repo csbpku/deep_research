@@ -35,6 +35,7 @@ export function ChatTurn({
   const answerRef = useRef<HTMLDivElement | null>(null);
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
   const tagsInputRef = useRef<HTMLInputElement | null>(null);
+  const prevEditorOpenRef = useRef(false);
 
   const [noteEditorOpen, setNoteEditorOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
@@ -64,9 +65,12 @@ export function ChatTurn({
   }, [turn.role, displayText]);
 
   useEffect(() => {
-    if (!noteEditorOpen) return;
-    setNoteDraft(savedRecord?.note ?? '');
-    setTagsDraft(Array.isArray(savedRecord?.tags) ? savedRecord.tags.join(', ') : '');
+    const wasOpen = prevEditorOpenRef.current;
+    prevEditorOpenRef.current = noteEditorOpen;
+    if (!wasOpen && noteEditorOpen) {
+      setNoteDraft(savedRecord?.note ?? '');
+      setTagsDraft(Array.isArray(savedRecord?.tags) ? savedRecord.tags.join(', ') : '');
+    }
   }, [noteEditorOpen, savedRecord?.note, savedRecord?.tags]);
 
   if (turn.role === 'user') {
@@ -160,11 +164,7 @@ export function ChatTurn({
 
     setSavingNote(true);
     try {
-      if (targetId.startsWith('pending-')) {
-        await saveTurnKnowledge(turn.id, { note: rawNote, tags: parsedTags });
-      } else {
-        await updateKnowledgeNote(targetId, rawNote, parsedTags);
-      }
+      await updateKnowledgeNote(targetId, rawNote, parsedTags);
       setNoteEditorOpen(false);
     } finally {
       setSavingNote(false);

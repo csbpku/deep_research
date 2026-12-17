@@ -417,6 +417,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   const boundWindowIdRef = useRef<number | null>(null);
   const answerAbortRef = useRef<AbortController | null>(null);
   const answerDetachRef = useRef<AbortController | null>(null);
+  const pendingSavePromisesRef = useRef<Map<string, Promise<KnowledgeRecord | null>>>(new Map());
   const pendingTranslationRef = useRef<{
     mode: TranslationMode;
     jobId: string;
@@ -1673,11 +1674,79 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     setImageContext(null);
   }, []);
 
+  const updateKnowledgeNote = useCallback(
+    async (insightId: string, note: string, tags?: string[]): Promise<KnowledgeRecord | null> => {
+      let resolvedId = insightId;
+      let resolvedRecord: KnowledgeRecord | null = null;
+      if (insightId.startsWith('pending-')) {
+        const turnId = insightId.slice('pending-'.length);
+        const pending = pendingSavePromisesRef.current.get(turnId);
+        if (pending) {
+          resolvedRecord = await pending;
+        }
+        const turnAfter = turnsRef.current.find((item) => item.id === turnId);
+        const candidateId = resolvedRecord?.id || turnAfter?.savedInsightId || '';
+        if (!candidateId || candidateId.startsWith('pending-')) {
+          return null;
+        }
+        resolvedId = candidateId;
+      }
+
+      const existing = notesRef.current.find((item) => item.id === resolvedId) ?? resolvedRecord;
+      const matchingTurn = turnsRef.current.find((item) => item.savedInsightId === resolvedId);
+      const ctx = pageContextRef.current;
+      const url = existing?.url || ctx?.url || '';
+      if (!url) return null;
+
+      try {
+        const saved = await backend.saveKnowledge({
+          id: resolvedId,
+          url,
+          title: existing?.title || ctx?.title || url,
+          quote:
+            existing?.quote ||
+            matchingTurn?.structured?.evidence?.[0]?.quote ||
+            ctx?.title ||
+            url,
+          note: note.trim(),
+          tags: tags ?? existing?.tags ?? [],
+          ...(existing?.aiAnswer ? { aiAnswer: existing.aiAnswer } : {}),
+          ...(existing?.anchor ? { anchor: existing.anchor } : {}),
+          documentVersion: existing?.documentVersion ?? ctx?.contentHash ?? null,
+        });
+        setNotes((prev) => {
+          const rest = prev.filter((item) => item.id !== saved.id);
+          return [saved, ...rest];
+        });
+        showToast(t('笔记已更新'), 'success');
+        return saved;
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : t('更新失败，请重试。'), 'error');
+        return null;
+      }
+    },
+    [backend, showToast],
+  );
+
   const saveTurnKnowledge = useCallback(
     async (
       turnId: string,
       overrides?: { note?: string; tags?: string[] },
     ): Promise<KnowledgeRecord | null> => {
+      const existingInFlight = pendingSavePromisesRef.current.get(turnId);
+      if (existingInFlight) {
+        const saved = await existingInFlight;
+        if (!saved) return null;
+        if (overrides && (overrides.note !== undefined || overrides.tags !== undefined)) {
+          return updateKnowledgeNote(
+            saved.id,
+            overrides.note ?? saved.note,
+            overrides.tags ?? saved.tags,
+          );
+        }
+        return saved;
+      }
+
       const currentTurns = turnsRef.current;
       const turnIdx = currentTurns.findIndex((item) => item.id === turnId);
       const turn = turnIdx >= 0 ? currentTurns[turnIdx] : null;
@@ -1714,87 +1783,56 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       turnsRef.current = nextOptimisticTurns;
       setTurns(nextOptimisticTurns);
 
-      try {
-        const saved = await backend.saveKnowledge({
-          ...(prevSavedId && !prevSavedId.startsWith('pending-') ? { id: prevSavedId } : {}),
-          url: ctx.url,
-          title: (questionTitle || ctx.title || ctx.url).slice(0, 120),
-          quote,
-          note: overrides?.note ?? '',
-          aiAnswer: answerText,
-          tags: overrides?.tags ?? [],
-          ...(anchor ? { anchor } : {}),
-          documentVersion: ctx.contentHash ?? null,
-          ...(pageBriefRef.current?.radar?.summaryId
-            ? { radarSummaryId: pageBriefRef.current.radar.summaryId }
-            : ctx.radarSummaryId
-              ? { radarSummaryId: ctx.radarSummaryId }
-              : {}),
-        });
+      const savePromise = (async (): Promise<KnowledgeRecord | null> => {
+        try {
+          const saved = await backend.saveKnowledge({
+            ...(prevSavedId && !prevSavedId.startsWith('pending-') ? { id: prevSavedId } : {}),
+            url: ctx.url,
+            title: (questionTitle || ctx.title || ctx.url).slice(0, 120),
+            quote,
+            note: overrides?.note ?? '',
+            aiAnswer: answerText,
+            tags: overrides?.tags ?? [],
+            ...(anchor ? { anchor } : {}),
+            documentVersion: ctx.contentHash ?? null,
+            ...(pageBriefRef.current?.radar?.summaryId
+              ? { radarSummaryId: pageBriefRef.current.radar.summaryId }
+              : ctx.radarSummaryId
+                ? { radarSummaryId: ctx.radarSummaryId }
+                : {}),
+          });
 
-        const finalizedTurns = turnsRef.current.map((item) =>
-          item.id === turnId ? { ...item, savedInsightId: saved.id } : item,
-        );
-        turnsRef.current = finalizedTurns;
-        setTurns(finalizedTurns);
-        setNotes((prev) => {
-          const rest = prev.filter((item) => item.id !== saved.id);
-          return [saved, ...rest];
-        });
-        showToast(
-          saved.source === 'synced' ? t('已存为知识卡并同步至研究库') : t('已保存到本地知识库'),
-          'success',
-        );
-        return saved;
-      } catch (error) {
-        const reverted = turnsRef.current.map((item) =>
-          item.id === turnId ? { ...item, savedInsightId: prevSavedId } : item,
-        );
-        turnsRef.current = reverted;
-        setTurns(reverted);
-        showToast(error instanceof Error ? error.message : t('保存失败，请重试。'), 'error');
-        return null;
-      }
+          const finalizedTurns = turnsRef.current.map((item) =>
+            item.id === turnId ? { ...item, savedInsightId: saved.id } : item,
+          );
+          turnsRef.current = finalizedTurns;
+          setTurns(finalizedTurns);
+          setNotes((prev) => {
+            const rest = prev.filter((item) => item.id !== saved.id);
+            return [saved, ...rest];
+          });
+          showToast(
+            saved.source === 'synced' ? t('已存为知识卡并同步至研究库') : t('已保存到本地知识库'),
+            'success',
+          );
+          return saved;
+        } catch (error) {
+          const reverted = turnsRef.current.map((item) =>
+            item.id === turnId ? { ...item, savedInsightId: prevSavedId } : item,
+          );
+          turnsRef.current = reverted;
+          setTurns(reverted);
+          showToast(error instanceof Error ? error.message : t('保存失败，请重试。'), 'error');
+          return null;
+        } finally {
+          pendingSavePromisesRef.current.delete(turnId);
+        }
+      })();
+
+      pendingSavePromisesRef.current.set(turnId, savePromise);
+      return savePromise;
     },
-    [backend, showToast],
-  );
-
-  const updateKnowledgeNote = useCallback(
-    async (insightId: string, note: string, tags?: string[]): Promise<KnowledgeRecord | null> => {
-      const existing = notesRef.current.find((item) => item.id === insightId);
-      const matchingTurn = turnsRef.current.find((item) => item.savedInsightId === insightId);
-      const ctx = pageContextRef.current;
-      const url = existing?.url || ctx?.url || '';
-      if (!url) return null;
-
-      try {
-        const saved = await backend.saveKnowledge({
-          id: insightId,
-          url,
-          title: existing?.title || ctx?.title || url,
-          quote:
-            existing?.quote ||
-            matchingTurn?.structured?.evidence?.[0]?.quote ||
-            ctx?.title ||
-            url,
-          note: note.trim(),
-          tags: tags ?? existing?.tags ?? [],
-          ...(existing?.aiAnswer ? { aiAnswer: existing.aiAnswer } : {}),
-          ...(existing?.anchor ? { anchor: existing.anchor } : {}),
-          documentVersion: existing?.documentVersion ?? ctx?.contentHash ?? null,
-        });
-        setNotes((prev) => {
-          const rest = prev.filter((item) => item.id !== saved.id);
-          return [saved, ...rest];
-        });
-        showToast(t('笔记已更新'), 'success');
-        return saved;
-      } catch (error) {
-        showToast(error instanceof Error ? error.message : t('更新失败，请重试。'), 'error');
-        return null;
-      }
-    },
-    [backend, showToast],
+    [backend, showToast, updateKnowledgeNote],
   );
 
   const submitCurrentPageToRadar = useCallback(async () => {

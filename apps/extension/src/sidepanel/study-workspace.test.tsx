@@ -60,6 +60,20 @@ function setupDom() {
   };
 }
 
+function setControlValue(dom: any, el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  el.dispatchEvent(new dom.window.Event('focusin', { bubbles: true }));
+  const proto =
+    el.tagName === 'TEXTAREA'
+      ? dom.window.HTMLTextAreaElement.prototype
+      : dom.window.HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+  if (setter) setter.call(el, value);
+  else el.value = value;
+  el.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  el.dispatchEvent(new dom.window.Event('keyup', { bubbles: true }));
+  el.dispatchEvent(new dom.window.Event('focusout', { bubbles: true }));
+}
+
 function makeMemoryStore(initialInsights: any[] = []): ReaderStoreLike {
   const insights = [...initialInsights];
   return {
@@ -851,6 +865,199 @@ test('Composer clears selection context synchronously and sends on Enter without
       root.unmount();
     });
     (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('typing in inline note editor while saveKnowledge is pending is not overwritten when save resolves', async () => {
+  const { dom, cleanup } = setupDom();
+  const baseBackend = makeMemoryBackend('standalone');
+  let resolveSave: ((record: KnowledgeRecord) => void) | null = null;
+  const saveCalls: SaveKnowledgeInput[] = [];
+
+  const deferredBackend: ReaderBackend = {
+    ...baseBackend,
+    saveKnowledge: (input: SaveKnowledgeInput) => {
+      saveCalls.push(input);
+      if (saveCalls.length === 1) {
+        return new Promise<KnowledgeRecord>((resolve) => {
+          resolveSave = async (record) => {
+            void record;
+            resolve(await baseBackend.saveKnowledge(input));
+          };
+        });
+      }
+      return baseBackend.saveKnowledge(input);
+    },
+  };
+
+  const turns: ReadingTurn[] = [
+    { id: 'u1', role: 'user', content: 'Question?' },
+    {
+      id: 'a1',
+      role: 'assistant',
+      content: 'Answer [1].',
+      structured: {
+        answer: 'Answer [1].',
+        evidence: [{ claim: 'Claim', quote: 'Source quote', anchor: { quote: 'Source quote' } }],
+        limitations: [],
+        warnings: [],
+      },
+    },
+  ];
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={deferredBackend}
+          initialState={{
+            flavor: 'standalone',
+            onboardingOpen: false,
+            activeTab: 'study',
+            pageContext: { url: 'https://example.com/async', title: 'Async' },
+            turns,
+          }}
+        >
+          <ChatStream />
+        </ReaderProvider>,
+      );
+    });
+
+    const saveBtn = container.querySelector('[data-testid="save-turn-a1"]') as HTMLButtonElement;
+    await act(async () => {
+      saveBtn.click();
+    });
+
+    const noteInput = container.querySelector('[data-testid="inline-note-input-a1"]') as HTMLTextAreaElement;
+    const tagsInput = container.querySelector('[data-testid="inline-tags-input-a1"]') as HTMLInputElement;
+    assert.ok(noteInput && tagsInput);
+
+    // User types while initial saveKnowledge is still in flight
+    await act(async () => {
+      setControlValue(dom, noteInput, 'User typed note before resolve');
+      setControlValue(dom, tagsInput, 'backpressure');
+    });
+
+    assert.ok(resolveSave);
+    await act(async () => {
+      resolveSave!({} as KnowledgeRecord);
+    });
+
+    assert.equal(noteInput.value, 'User typed note before resolve');
+    assert.equal(tagsInput.value, 'backpressure');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    cleanup();
+  }
+});
+
+test('clicking update card while initial saveKnowledge is pending awaits real ID and updates once without duplicate card', async () => {
+  const { dom, cleanup } = setupDom();
+  const store = makeMemoryStore();
+  const baseBackend = makeMemoryBackend('standalone', store);
+  let resolveFirstSave: (() => void) | null = null;
+  const saveCalls: SaveKnowledgeInput[] = [];
+
+  const deferredBackend: ReaderBackend = {
+    ...baseBackend,
+    saveKnowledge: (input: SaveKnowledgeInput) => {
+      saveCalls.push(input);
+      if (saveCalls.length === 1) {
+        return new Promise<KnowledgeRecord>((resolve) => {
+          resolveFirstSave = () => {
+            void baseBackend.saveKnowledge(input).then(resolve);
+          };
+        });
+      }
+      return baseBackend.saveKnowledge(input);
+    },
+  };
+
+  const turns: ReadingTurn[] = [
+    { id: 'u1', role: 'user', content: 'Question?' },
+    {
+      id: 'a1',
+      role: 'assistant',
+      content: 'Answer [1].',
+      structured: {
+        answer: 'Answer [1].',
+        evidence: [{ claim: 'Claim', quote: 'Source quote', anchor: { quote: 'Source quote' } }],
+        limitations: [],
+        warnings: [],
+      },
+    },
+  ];
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Harness() {
+    latestCtx = useReader();
+    return <ChatStream />;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={deferredBackend}
+          initialState={{
+            flavor: 'standalone',
+            onboardingOpen: false,
+            activeTab: 'study',
+            pageContext: { url: 'https://example.com/async', title: 'Async' },
+            turns,
+          }}
+        >
+          <Harness />
+        </ReaderProvider>,
+      );
+    });
+
+    const saveBtn = container.querySelector('[data-testid="save-turn-a1"]') as HTMLButtonElement;
+    await act(async () => {
+      saveBtn.click();
+    });
+
+    const noteInput = container.querySelector('[data-testid="inline-note-input-a1"]') as HTMLTextAreaElement;
+    const commitBtn = container.querySelector('[data-testid="commit-note-a1"]') as HTMLButtonElement;
+    assert.ok(noteInput && commitBtn);
+
+    await act(async () => {
+      noteInput.value = 'Fast committed note';
+      noteInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+
+    // Click commit while initial saveKnowledge is still pending
+    await act(async () => {
+      commitBtn.click();
+    });
+    assert.equal(saveCalls.length, 1);
+
+    // Resolve initial save; second saveKnowledge must run with the real ID from the first save
+    assert.ok(resolveFirstSave);
+    await act(async () => {
+      resolveFirstSave!();
+    });
+
+    assert.equal(saveCalls.length, 2);
+    assert.equal(saveCalls[0]?.id, undefined);
+    assert.equal(saveCalls[1]?.id, 'insight-1');
+    assert.equal(saveCalls[1]?.note, 'Fast committed note');
+    assert.equal(latestCtx!.notes.length, 1);
+    assert.equal(latestCtx!.notes[0]?.id, 'insight-1');
+    assert.equal(latestCtx!.notes[0]?.note, 'Fast committed note');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
     cleanup();
   }
 });

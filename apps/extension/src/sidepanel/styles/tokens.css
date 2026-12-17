@@ -1622,8 +1622,16 @@ select {
 .r-composer-right {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   min-width: 0;
+  flex: 1 1 auto;
+}
+
+.r-composer-right .r-pill-anchor {
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
 }
 
 .r-model-menu-btn {
@@ -1631,7 +1639,7 @@ select {
   align-items: center;
   gap: 4px;
   height: 28px;
-  max-width: 132px;
+  max-width: 100%;
   padding: 0 8px;
   border: 0;
   border-radius: 6px;
