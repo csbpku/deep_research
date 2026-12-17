@@ -410,6 +410,85 @@ describe('GET /api/reading/knowledge', () => {
     ]);
   });
 
+  it('preserves ## subheadings inside note and aiAnswer without truncating sections', async () => {
+    mocks.researchFindMany.mockResolvedValue([
+      {
+        id: 'know-subheadings',
+        title: 'Subheading Test',
+        body: [
+          '> Quoted sentence',
+          '',
+          '## 我的笔记',
+          '',
+          'Lead note',
+          '',
+          '## Note Subheading',
+          '',
+          'More note details.',
+          '',
+          '## AI 解读',
+          '',
+          'Summary lead',
+          '',
+          '## Limitations',
+          '',
+          'Caveat details.',
+        ].join('\n'),
+        conclusion: 'AI 解读：Summary lead',
+        tags: [],
+        status: 'draft',
+        createdAt: new Date('2026-09-20T01:00:00.000Z'),
+        updatedAt: new Date('2026-09-20T02:00:00.000Z'),
+        researchSources: [
+          {
+            canonicalKey: 'https://example.com/subheadings',
+            description: 'Quoted sentence',
+            sourceRef: { type: 'url', value: 'https://example.com/subheadings' },
+          },
+        ],
+      },
+    ]);
+
+    const req = new Request('http://localhost/api/reading/knowledge');
+    const res = await getKnowledge(req as never);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.items[0]).toMatchObject({
+      id: 'know-subheadings',
+      quote: 'Quoted sentence',
+      note: 'Lead note\n\n## Note Subheading\n\nMore note details.',
+      aiAnswer: 'Summary lead\n\n## Limitations\n\nCaveat details.',
+    });
+  });
+
+  it('falls back to conclusion/body for non-reading knowledge starting with a blockquote', async () => {
+    const rawBody = '> Epigraph quote\n\nRegular paragraph explaining the knowledge card.';
+    mocks.researchFindMany.mockResolvedValue([
+      {
+        id: 'know-non-reading',
+        title: 'Manual Knowledge Card',
+        body: rawBody,
+        conclusion: null,
+        tags: [],
+        status: 'published',
+        createdAt: new Date('2026-09-20T01:00:00.000Z'),
+        updatedAt: new Date('2026-09-20T02:00:00.000Z'),
+        researchSources: [],
+      },
+    ]);
+
+    const req = new Request('http://localhost/api/reading/knowledge');
+    const res = await getKnowledge(req as never);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.items[0]).toMatchObject({
+      id: 'know-non-reading',
+      quote: '',
+      note: rawBody,
+      aiAnswer: null,
+    });
+  });
+
   it('rejects out-of-range limit with 400 VALIDATION_FAILED', async () => {
     const req = new Request('http://localhost/api/reading/knowledge?limit=100');
     const res = await getKnowledge(req as never);

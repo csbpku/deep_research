@@ -18,8 +18,9 @@ const KnowledgeQuerySchema = z.object({
 });
 
 function extractReadingFields(body: string, conclusion: string | null, description: string | null) {
-  let section: 'quote' | 'note' | 'ai' | null = null;
-  let hasReadingStructure = false;
+  let section: 'pre' | 'note' | 'ai' = 'pre';
+  let hasReadingSection = false;
+  let hasNonQuotePreContent = false;
   const quoteLines: string[] = [];
   const noteLines: string[] = [];
   const aiLines: string[] = [];
@@ -28,28 +29,32 @@ function extractReadingFields(body: string, conclusion: string | null, descripti
     const trimmed = line.trim();
     const heading = /^## (我的笔记|AI 解读)\s*$/u.exec(trimmed);
     if (heading) {
-      hasReadingStructure = true;
+      hasReadingSection = true;
       section = heading[1] === '我的笔记' ? 'note' : 'ai';
       continue;
     }
-    if (/^##\s/u.test(trimmed)) {
-      section = null;
+    if (section === 'pre') {
+      if (line.startsWith('> ') || line === '>') {
+        quoteLines.push(line.replace(/^>\s?/u, ''));
+      } else if (trimmed.length > 0) {
+        hasNonQuotePreContent = true;
+      }
       continue;
     }
-    if (section === null && (line.startsWith('> ') || line === '>')) {
-      hasReadingStructure = true;
-      quoteLines.push(line.replace(/^>\s?/u, ''));
+    if (section === 'note') {
+      noteLines.push(line);
       continue;
     }
-    if (section === 'note') noteLines.push(line);
-    if (section === 'ai') aiLines.push(line);
+    aiLines.push(line);
   }
 
-  if (hasReadingStructure) {
-    const quote = quoteLines.join('\n').trim() || description || '';
-    const note = noteLines.join('\n').trim();
-    const aiAnswer = aiLines.join('\n').trim() || null;
-    return { quote, note, aiAnswer };
+  const isPureReadingQuote = !hasReadingSection && !hasNonQuotePreContent && quoteLines.length > 0;
+  if ((hasReadingSection && !hasNonQuotePreContent) || isPureReadingQuote) {
+    return {
+      quote: quoteLines.join('\n').trim() || description || '',
+      note: noteLines.join('\n').trim(),
+      aiAnswer: aiLines.join('\n').trim() || null,
+    };
   }
 
   return {
