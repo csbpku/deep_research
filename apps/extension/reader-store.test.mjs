@@ -178,3 +178,194 @@ test('tag maintenance cannot overwrite concurrent note edits or revive concurren
     for (let i = 0; i < 20; i += 1) await readerStore.deleteInsight(`${prefix}-${i}`);
   }
 });
+
+test('getReadingSession preserves per-turn structured evidence across multi-turn conversations', async () => {
+  const url = 'https://structured.test/article';
+  const turn1User = { id: 't1:user', role: 'user', content: 'First question', scopeLabel: '选段' };
+  const turn1Assistant = {
+    id: 't1:assistant',
+    role: 'assistant',
+    content: 'First answer',
+    structured: {
+      answer: 'First answer',
+      evidence: [{ quote: 'Quote one', claim: 'Claim one' }],
+      background: 'Background one',
+      inference: 'Inference one',
+      limitations: ['Limitation one'],
+      warnings: ['Warning one'],
+    },
+  };
+  const turn2User = { id: 't2:user', role: 'user', content: 'Second question', scopeLabel: '整篇' };
+  const turn2Assistant = {
+    id: 't2:assistant',
+    role: 'assistant',
+    content: 'Second answer',
+    structured: {
+      answer: 'Second answer',
+      evidence: [{ quote: 'Quote two', claim: 'Claim two' }],
+      background: 'Background two',
+      inference: 'Inference two',
+      limitations: ['Limitation two'],
+      warnings: [],
+    },
+  };
+
+  await readerStore.saveSession({
+    url,
+    version: 'v1',
+    discussion: [turn1User, turn1Assistant],
+    answer: 'First answer',
+    answerStructured: turn1Assistant.structured,
+  });
+  await readerStore.saveSession({
+    url,
+    version: 'v1',
+    discussion: [
+      { id: 't1:user', role: 'user', content: 'First question' },
+      { id: 't1:assistant', role: 'assistant', content: 'First answer' },
+      turn2User,
+      turn2Assistant,
+    ],
+    answer: 'Second answer',
+    answerStructured: turn2Assistant.structured,
+  });
+
+  const restored = await readerStore.getReadingSession(url, 'v1');
+  assert.equal(restored.discussion.length, 4);
+  assert.equal(restored.discussion[0].scopeLabel, '选段');
+  assert.deepEqual(restored.discussion[1].structured, turn1Assistant.structured);
+  assert.equal(restored.discussion[2].scopeLabel, '整篇');
+  assert.deepEqual(restored.discussion[3].structured, turn2Assistant.structured);
+
+  // Also verify cross-snapshot enrichment when v2 omits turn 1's structured field
+  const urlCross = 'https://structured.test/cross-version';
+  await readerStore.saveSession({
+    url: urlCross,
+    version: 'v1',
+    discussion: [turn1User, turn1Assistant],
+    answer: 'First answer',
+    answerStructured: turn1Assistant.structured,
+  });
+  await readerStore.saveSession({
+    url: urlCross,
+    version: 'v2',
+    discussion: [
+      { id: 't1:user', role: 'user', content: 'First question' },
+      { id: 't1:assistant', role: 'assistant', content: 'First answer' },
+      turn2User,
+      turn2Assistant,
+    ],
+    answer: 'Second answer',
+    answerStructured: turn2Assistant.structured,
+  });
+  const restoredCross = await readerStore.getReadingSession(urlCross, 'v2');
+  assert.equal(restoredCross.discussion.length, 4);
+  assert.equal(restoredCross.discussion[0].scopeLabel, '选段');
+  assert.deepEqual(restoredCross.discussion[1].structured, turn1Assistant.structured);
+  assert.deepEqual(restoredCross.discussion[3].structured, turn2Assistant.structured);
+});
+
+test('mergeRemoteSession adopts newer remote cross-device turns without overwriting longer local conversation and marks stale when version differs', async () => {
+  // (a) Remote has 4 turns and local has 2 matching prefix turns
+  const urlA = 'https://merge-remote.test/adopt';
+  const s1 = {
+    answer: 'A1',
+    evidence: [{ quote: 'E1', claim: 'C1' }],
+    background: 'B1',
+    inference: 'I1',
+    limitations: ['L1'],
+    warnings: [],
+  };
+  const s2 = {
+    answer: 'A2',
+    evidence: [{ quote: 'E2', claim: 'C2' }],
+    background: 'B2',
+    inference: 'I2',
+    limitations: ['L2'],
+    warnings: ['W2'],
+  };
+  await readerStore.saveSession({
+    url: urlA,
+    title: 'Merge Adopt',
+    version: 'v1',
+    discussion: [
+      { id: 't1:user', role: 'user', content: 'Q1', scopeLabel: '选段' },
+      { id: 't1:assistant', role: 'assistant', content: 'A1', structured: s1 },
+    ],
+    answer: 'A1',
+    answerStructured: s1,
+  });
+  const mergedAdopt = await readerStore.mergeRemoteSession({
+    clientId: '33333333-3333-4333-8333-333333333333',
+    deviceLabel: 'Work Laptop',
+    document: { url: urlA, title: 'Merge Adopt', version: 'v1' },
+    state: {
+      deviceLabel: 'Work Laptop',
+      discussionScope: 'selection',
+      answer: 'A2',
+      answerStructured: s2,
+      discussion: [
+        { id: 't1:user', role: 'user', content: 'Q1', scopeLabel: '选段' },
+        { id: 't1:assistant', role: 'assistant', content: 'A1', structured: s1 },
+        { id: 't2:user', role: 'user', content: 'Q2', scopeLabel: '整篇' },
+        { id: 't2:assistant', role: 'assistant', content: 'A2', structured: s2 },
+      ],
+    },
+  }, 'v1');
+  assert.equal(mergedAdopt.discussion.length, 4);
+  assert.equal(mergedAdopt.stale, false);
+  assert.deepEqual(mergedAdopt.discussion[1].structured, s1);
+  assert.deepEqual(mergedAdopt.discussion[3].structured, s2);
+  assert.equal(mergedAdopt.answer, 'A2');
+
+  // (b) Local has 4 turns and remote has only 2 matching prefix turns -> local 4 turns preserved
+  const urlB = 'https://merge-remote.test/preserve-local';
+  await readerStore.saveSession({
+    url: urlB,
+    title: 'Local Longer',
+    version: 'v1',
+    discussion: [
+      { id: 't1:user', role: 'user', content: 'Q1', scopeLabel: '选段' },
+      { id: 't1:assistant', role: 'assistant', content: 'A1', structured: s1 },
+      { id: 't2:user', role: 'user', content: 'Q2' },
+      { id: 't2:assistant', role: 'assistant', content: 'A2', structured: s2 },
+    ],
+    answer: 'A2',
+    answerStructured: s2,
+  });
+  const mergedLocal = await readerStore.mergeRemoteSession({
+    clientId: '44444444-4444-4444-8444-444444444444',
+    deviceLabel: 'Phone',
+    document: { url: urlB, title: 'Local Longer', version: 'v1' },
+    state: {
+      discussionScope: 'selection',
+      answer: 'A1',
+      answerStructured: s1,
+      discussion: [
+        { id: 't1:user', role: 'user', content: 'Q1', scopeLabel: '选段' },
+        { id: 't1:assistant', role: 'assistant', content: 'A1', structured: s1 },
+      ],
+    },
+  }, 'v1');
+  assert.equal(mergedLocal.discussion.length, 4);
+  assert.deepEqual(mergedLocal.discussion[3].structured, s2);
+  assert.equal(mergedLocal.answer, 'A2');
+
+  // (c) remote.document.version !== currentVersion -> stale: true
+  const urlC = 'https://merge-remote.test/stale-version';
+  const mergedStale = await readerStore.mergeRemoteSession({
+    clientId: '55555555-5555-4555-8555-555555555555',
+    document: { url: urlC, title: 'Stale Doc', version: 'v1' },
+    state: {
+      discussionScope: 'page',
+      answer: 'A1',
+      answerStructured: s1,
+      discussion: [
+        { id: 't1:user', role: 'user', content: 'Q1' },
+        { id: 't1:assistant', role: 'assistant', content: 'A1', structured: s1 },
+      ],
+    },
+  }, 'v2');
+  assert.equal(mergedStale.stale, true);
+  assert.equal(mergedStale.discussion.length, 2);
+});

@@ -215,6 +215,129 @@ function isRecord(value) {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
+function isSyntheticTurnId(id) {
+  return typeof id === 'string' && (/:turn:\d+$/u.test(id) || /:legacy-answer$/u.test(id));
+}
+
+function turnsEqual(a, b) {
+  const aId = typeof a?.id === 'string' && a.id && !isSyntheticTurnId(a.id) ? a.id : '';
+  const bId = typeof b?.id === 'string' && b.id && !isSyntheticTurnId(b.id) ? b.id : '';
+  if (aId && bId) return aId === bId;
+  return a?.role === b?.role && a?.content === b?.content;
+}
+
+function mergeTurnStructured(existing, incoming) {
+  const left = isRecord(existing) ? existing : null;
+  const right = isRecord(incoming) ? incoming : null;
+  if (!left && !right) return undefined;
+  if (!left) return right;
+  if (!right) return left;
+  return {
+    ...left,
+    ...right,
+    answer: right.answer || left.answer || '',
+    background: right.background || left.background || '',
+    inference: right.inference || left.inference || '',
+    evidence: Array.isArray(right.evidence) && right.evidence.length
+      ? right.evidence
+      : (Array.isArray(left.evidence) ? left.evidence : []),
+    limitations: Array.isArray(right.limitations) && right.limitations.length
+      ? right.limitations
+      : (Array.isArray(left.limitations) ? left.limitations : []),
+    warnings: Array.isArray(right.warnings) && right.warnings.length
+      ? right.warnings
+      : (Array.isArray(left.warnings) ? left.warnings : []),
+    ...(Array.isArray(right.citations) && right.citations.length
+      ? { citations: right.citations }
+      : (Array.isArray(left.citations) && left.citations.length ? { citations: left.citations } : {})),
+  };
+}
+
+function mergeTurn(existing, incoming) {
+  if (!isRecord(existing)) return incoming;
+  if (!isRecord(incoming)) return existing;
+  const existingId = typeof existing.id === 'string' && existing.id ? existing.id : '';
+  const incomingId = typeof incoming.id === 'string' && incoming.id ? incoming.id : '';
+  const id = incomingId && !isSyntheticTurnId(incomingId)
+    ? incomingId
+    : (existingId && !isSyntheticTurnId(existingId) ? existingId : (incomingId || existingId));
+  const scopeLabel = (typeof incoming.scopeLabel === 'string' && incoming.scopeLabel.trim())
+    || (typeof existing.scopeLabel === 'string' && existing.scopeLabel.trim())
+    || '';
+  const structured = mergeTurnStructured(existing.structured, incoming.structured);
+  const webSources = Array.isArray(incoming.webSources) && incoming.webSources.length
+    ? incoming.webSources
+    : (Array.isArray(existing.webSources) && existing.webSources.length ? existing.webSources : undefined);
+  const searchStatus = incoming.searchStatus || existing.searchStatus;
+  const savedInsightId = incoming.savedInsightId !== undefined ? incoming.savedInsightId : existing.savedInsightId;
+  const merged = {
+    ...existing,
+    ...incoming,
+    ...(id ? { id } : {}),
+    role: incoming.role || existing.role || 'user',
+    content: typeof incoming.content === 'string' && incoming.content ? incoming.content : (existing.content || ''),
+  };
+  if (scopeLabel) merged.scopeLabel = scopeLabel;
+  else delete merged.scopeLabel;
+  if (structured !== undefined) merged.structured = structured;
+  else delete merged.structured;
+  if (webSources !== undefined) merged.webSources = webSources;
+  else delete merged.webSources;
+  if (searchStatus !== undefined) merged.searchStatus = searchStatus;
+  else delete merged.searchStatus;
+  if (savedInsightId !== undefined) merged.savedInsightId = savedInsightId;
+  else delete merged.savedInsightId;
+  return merged;
+}
+
+function mergeDiscussion(baseTurns, incomingTurns) {
+  const merged = Array.isArray(baseTurns) ? baseTurns.filter(isRecord).map((item) => ({ ...item })) : [];
+  const incoming = Array.isArray(incomingTurns) ? incomingTurns.filter(isRecord) : [];
+  if (!incoming.length) return merged;
+  if (!merged.length) return incoming.map((item) => ({ ...item }));
+
+  // Collapse snapshots via shared-prefix or overlap deduplication while enriching
+  // matching turns with per-turn structured evidence and scope labels.
+  let prefix = 0;
+  while (prefix < merged.length && prefix < incoming.length && turnsEqual(merged[prefix], incoming[prefix])) {
+    merged[prefix] = mergeTurn(merged[prefix], incoming[prefix]);
+    prefix += 1;
+  }
+  if (prefix === incoming.length) return merged;
+  if (prefix > 0) {
+    merged.push(...incoming.slice(prefix).map((item) => ({ ...item })));
+    return merged;
+  }
+
+  let overlap = Math.min(merged.length, incoming.length);
+  while (overlap && !incoming.slice(0, overlap).every((item, index) => turnsEqual(merged[merged.length - overlap + index], item))) {
+    overlap -= 1;
+  }
+  for (let index = 0; index < overlap; index += 1) {
+    const targetIndex = merged.length - overlap + index;
+    merged[targetIndex] = mergeTurn(merged[targetIndex], incoming[index]);
+  }
+  merged.push(...incoming.slice(overlap).map((item) => ({ ...item })));
+  return merged;
+}
+
+function enrichIncomingDiscussion(existingTurns, incomingTurns) {
+  const existing = Array.isArray(existingTurns) ? existingTurns.filter(isRecord) : [];
+  const incoming = Array.isArray(incomingTurns) ? incomingTurns.filter(isRecord).map((item) => ({ ...item })) : [];
+  if (!existing.length || !incoming.length) return incoming;
+  let prefix = 0;
+  while (prefix < existing.length && prefix < incoming.length && turnsEqual(existing[prefix], incoming[prefix])) {
+    incoming[prefix] = mergeTurn(existing[prefix], incoming[prefix]);
+    prefix += 1;
+  }
+  if (prefix > 0) return incoming;
+  for (let index = 0; index < incoming.length; index += 1) {
+    const match = existing.find((item) => turnsEqual(item, incoming[index]));
+    if (match) incoming[index] = mergeTurn(match, incoming[index]);
+  }
+  return incoming;
+}
+
 function validPageUrl(value) {
   if (typeof value !== 'string' || value.length > 4_000) return false;
   try {
@@ -323,20 +446,14 @@ export const readerStore = {
     const conversational = matches.filter(session => session.discussion?.length || session.answer);
     const latest = conversational.at(-1) || matches.find(session => session.version === version) || matches.at(-1);
     let discussion = [];
-    const equal = (a, b) => a?.id && b?.id ? a.id === b.id : a?.role === b?.role && a?.content === b?.content;
     for (const session of conversational) {
-      const incoming = session.discussion || [];
-      // Sessions from older releases are snapshots. Find their shared prefix
-      // or overlap before appending so refreshing a page does not duplicate turns.
-      let prefix = 0;
-      while (prefix < discussion.length && prefix < incoming.length && equal(discussion[prefix], incoming[prefix])) prefix += 1;
-      if (prefix === incoming.length) continue;
-      if (prefix) { discussion.push(...incoming.slice(prefix)); continue; }
-      let overlap = Math.min(discussion.length, incoming.length);
-      while (overlap && !incoming.slice(0, overlap).every((item, index) => equal(discussion[discussion.length - overlap + index], item))) overlap -= 1;
-      discussion.push(...incoming.slice(overlap));
+      discussion = mergeDiscussion(discussion, session.discussion || []);
     }
-    return { ...latest, ...await this.getProgress(url, version || latest.version), discussion, stale: Boolean(version && latest.version && version !== latest.version) };
+    const stale = Boolean(
+      (version && latest.version && version !== latest.version)
+      || (latest.stale && (!version || !latest.staleAgainstVersion || latest.staleAgainstVersion === version)),
+    );
+    return { ...latest, ...await this.getProgress(url, version || latest.version), discussion, stale };
   },
   async saveSession(session) {
     const id = session.id || sessionKey(session.url, session.version);
@@ -346,8 +463,11 @@ export const readerStore = {
     const preserveExistingConversation = Boolean(
       existing
       && existingDiscussion.length > incomingDiscussion.length
-      && (existing.answer || existing.answerStructured),
+      && (existing.answer || existing.answerStructured || existingDiscussion.some((turn) => Boolean(turn?.structured))),
     );
+    const mergedDiscussion = preserveExistingConversation
+      ? mergeDiscussion(existingDiscussion, incomingDiscussion)
+      : enrichIncomingDiscussion(existingDiscussion, incomingDiscussion);
     return put('sessions', {
       ...(preserveExistingConversation ? existing : {}),
       ...session,
@@ -355,11 +475,100 @@ export const readerStore = {
       selection: session.selection || (preserveExistingConversation ? existing.selection : null),
       answer: preserveExistingConversation ? existing.answer : session.answer,
       answerStructured: preserveExistingConversation ? existing.answerStructured : session.answerStructured,
-      discussion: preserveExistingConversation ? existingDiscussion : incomingDiscussion,
+      discussion: mergedDiscussion,
       discussionScope: preserveExistingConversation ? existing.discussionScope : session.discussionScope,
       discussionIntent: preserveExistingConversation ? existing.discussionIntent : session.discussionIntent,
       updatedAt: new Date().toISOString(),
     });
+  },
+  async mergeRemoteSession(remoteSession, currentVersion = null) {
+    if (!isRecord(remoteSession)) return null;
+    const remoteDoc = isRecord(remoteSession.document) ? remoteSession.document : remoteSession;
+    const url = typeof remoteDoc.url === 'string'
+      ? remoteDoc.url
+      : (typeof remoteSession.url === 'string' ? remoteSession.url : '');
+    if (!validPageUrl(url)) return null;
+
+    const remoteTitle = (typeof remoteDoc.title === 'string' && remoteDoc.title.trim())
+      || (typeof remoteSession.title === 'string' && remoteSession.title.trim())
+      || '';
+    const remoteVersion = typeof remoteDoc.version === 'string' && remoteDoc.version
+      ? remoteDoc.version
+      : (typeof remoteSession.version === 'string' && remoteSession.version ? remoteSession.version : null);
+    const state = isRecord(remoteSession.state) ? remoteSession.state : remoteSession;
+    const rawRemoteDiscussion = Array.isArray(state.discussion)
+      ? state.discussion
+      : (Array.isArray(remoteSession.turns) ? remoteSession.turns : []);
+    const remoteDiscussion = rawRemoteDiscussion.filter(isRecord).map((turn) => ({ ...turn }));
+
+    const existing = await this.getReadingSession(url, currentVersion);
+    const localDiscussion = Array.isArray(existing?.discussion) ? existing.discussion : [];
+    const discussion = mergeDiscussion(localDiscussion, remoteDiscussion);
+
+    const lastAssistant = [...discussion].reverse().find((turn) => turn?.role === 'assistant');
+    const remoteAdopted = !existing || discussion.length > localDiscussion.length;
+    const stale = Boolean(currentVersion && remoteVersion && currentVersion !== remoteVersion);
+    const savedVersion = remoteAdopted
+      ? (remoteVersion || currentVersion || existing?.version || null)
+      : (existing?.version || currentVersion || remoteVersion || null);
+
+    const answer = (typeof lastAssistant?.content === 'string' && lastAssistant.content)
+      || (remoteAdopted && typeof state.answer === 'string' && state.answer)
+      || existing?.answer
+      || (typeof state.answer === 'string' ? state.answer : '')
+      || '';
+    const answerStructured = lastAssistant?.structured
+      || (remoteAdopted
+        ? (isRecord(state.answerStructured) ? state.answerStructured : existing?.answerStructured)
+        : (existing?.answerStructured || (isRecord(state.answerStructured) ? state.answerStructured : null)))
+      || null;
+
+    const deviceLabel = (typeof state.deviceLabel === 'string' && state.deviceLabel.trim())
+      || (typeof remoteSession.deviceLabel === 'string' && remoteSession.deviceLabel.trim())
+      || existing?.deviceLabel
+      || undefined;
+    const radarSummaryId = normalizeRadarSummaryId(state.radarSummaryId)
+      || normalizeRadarSummaryId(existing?.radarSummaryId)
+      || null;
+    const discussionScope = ['selection', 'page', 'image'].includes(state.discussionScope)
+      ? state.discussionScope
+      : (['selection', 'page', 'image'].includes(existing?.discussionScope) ? existing.discussionScope : 'selection');
+    const scrollY = Math.max(0, Number(state.scrollY) || 0) || Math.max(0, Number(existing?.scrollY) || 0);
+    const scrollHeight = Math.max(0, Number(state.scrollHeight) || 0) || Math.max(0, Number(existing?.scrollHeight) || 0);
+    const selection = isRecord(state.selection) ? state.selection : (existing?.selection || null);
+    const image = isRecord(state.image) ? state.image : (existing?.image || null);
+
+    const { id: existingId, ...existingRest } = existing || {};
+    const id = existingId && (existing?.version || null) === (savedVersion || null)
+      ? existingId
+      : sessionKey(url, savedVersion);
+
+    if (scrollY > 0 || scrollHeight > 0) {
+      await this.saveProgress(url, savedVersion, { scrollY, scrollHeight });
+    }
+
+    const saved = await this.saveSession({
+      ...existingRest,
+      id,
+      ...(typeof remoteSession.clientId === 'string' && remoteSession.clientId ? { clientId: remoteSession.clientId } : {}),
+      ...(deviceLabel ? { deviceLabel } : {}),
+      url,
+      title: existing?.titleEdited ? existing.title : (remoteTitle || existing?.title || url),
+      version: savedVersion,
+      stale,
+      staleAgainstVersion: stale ? currentVersion : null,
+      radarSummaryId,
+      selection,
+      image,
+      discussionScope,
+      ...(state.discussionIntent || existing?.discussionIntent ? { discussionIntent: state.discussionIntent || existing.discussionIntent } : {}),
+      answer,
+      answerStructured,
+      discussion,
+      scrollY,
+      scrollHeight,
+    });
+    return { ...saved, stale };
   },
   async listSessions() {
     return (await all('sessions')).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));

@@ -72,7 +72,37 @@ async function execute(input, task, controller) {
     result.webSources = webSources; result.searchStatus = searchStatus;
 
     const session = await readerStore.getSession(input.context.url, input.context.contentHash || null);
-    const discussion = [...input.history, { id: `${input.id}:user`, role: 'user', content: input.userMessage }, { id: `${input.id}:assistant`, role: 'assistant', content: result.answer || '', webSources, searchStatus }];
+    const scopeLabel = typeof input.scopeLabel === 'string' && input.scopeLabel.trim()
+      ? input.scopeLabel.trim().slice(0, 120)
+      : input.scope === 'selection' || (!input.scope && input.context?.selection?.quote)
+        ? '选段'
+        : input.scope === 'image' || (!input.scope && input.image)
+          ? '图示'
+          : '';
+    const structured = {
+      answer: result.answer || '',
+      evidence: Array.isArray(result.evidence) ? result.evidence : [],
+      background: result.background || '',
+      inference: result.inference || '',
+      limitations: Array.isArray(result.limitations) ? result.limitations : [],
+      warnings: Array.isArray(result.warnings) ? result.warnings : [],
+    };
+    const userTurn = {
+      id: `${input.id}:user`,
+      role: 'user',
+      content: input.userMessage,
+      ...(scopeLabel ? { scopeLabel } : {}),
+    };
+    const assistantTurn = {
+      id: `${input.id}:assistant`,
+      role: 'assistant',
+      content: result.answer || '',
+      ...(scopeLabel ? { scopeLabel } : {}),
+      structured,
+      webSources,
+      searchStatus,
+    };
+    const discussion = [...input.history, userTurn, assistantTurn];
     await readerStore.saveSession({ ...session, url: input.context.url, title: session?.title || input.context.title, version: input.context.contentHash || null, selection: input.context.selection || null, discussion, discussionScope: input.scope, discussionIntent: input.intent, answer: result.answer || '', answerStructured: result });
     task.result = result; task.status = 'completed';
   } catch (error) {
