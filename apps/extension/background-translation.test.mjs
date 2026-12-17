@@ -241,3 +241,93 @@ test('a fast text translation model cannot override the tested vision model', as
   await waitFor(async () => (await readerStore.getJob('vision-route'))?.status === 'completed');
   assert.deepEqual(models, [provider.model]);
 });
+
+test('quick-selection-action handles standalone explain and translate without creating sidepanel sessions', async () => {
+  const requests = [];
+  globalThis.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    requests.push(body);
+    const isTranslation = String(body.messages?.[0]?.content || '').includes('翻译编辑');
+    return new Response(JSON.stringify({
+      choices: [{
+        message: {
+          content: isTranslation
+            ? '选段译文：有界队列显式暴露背压。'
+            : JSON.stringify({ answer: '这是选段速解。', evidence: [{ quote: 'Bounded queues expose backpressure.', claim: '原文依据' }], limitations: [] }),
+        },
+        finish_reason: 'stop',
+      }],
+    }), { headers: { 'content-type': 'application/json' } });
+  };
+  const worker = createBackgroundHarness();
+  const selectionCtx = {
+    url: 'https://example.test/article',
+    title: 'Queues',
+    body: 'Bounded queues expose backpressure.',
+    selection: { quote: 'Bounded queues expose backpressure.', startOffset: 0, endOffset: 36 },
+  };
+  const explainRes = await worker.dispatch({
+    type: 'deep-research:quick-selection-action',
+    action: 'explain',
+    context: selectionCtx,
+  });
+  assert.equal(explainRes.ok, true);
+  assert.equal(explainRes.result.action, 'explain');
+  assert.equal(explainRes.result.answer, '这是选段速解。');
+
+  const translateRes = await worker.dispatch({
+    type: 'deep-research:quick-selection-action',
+    action: 'translate',
+    context: selectionCtx,
+  });
+  assert.equal(translateRes.ok, true);
+  assert.equal(translateRes.result.action, 'translate');
+  assert.match(translateRes.result.answer, /有界队列显式暴露背压/);
+
+  // Must not hijack or write sidepanel chat sessions
+  const sessions = await readerStore.listSessions();
+  assert.equal(sessions.length, 0);
+  assert.equal(requests.length, 2);
+});
+
+test('quick-selection-action enforces tokenBoundToOrigin and delegates to requestPlatformAnswer in platform mode', async () => {
+  await readerStore.setSetting('readingMode', 'platform');
+  const calls = [];
+  const worker = createBackgroundHarness({
+    requestPlatformAnswer: async (ctx, _q, scope, opts) => {
+      calls.push({ ctx, scope, opts });
+      return { answer: '平台速解回答', evidence: [{ quote: ctx.selection.quote }], warnings: [] };
+    },
+  });
+  await worker.chrome.storage.local.set({
+    readerPlatformUrl: 'https://platform.test',
+    readerToken: 'tok-123',
+    readerTokenOrigin: 'https://other.test',
+  });
+  const selectionCtx = {
+    url: 'https://example.test/article',
+    title: 'Queues',
+    body: 'Bounded queues expose backpressure.',
+    selection: { quote: 'Bounded queues expose backpressure.' },
+  };
+  const rejected = await worker.dispatch({
+    type: 'deep-research:quick-selection-action',
+    action: 'explain',
+    context: selectionCtx,
+  });
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.error, /平台连接已失效/);
+  assert.equal(calls.length, 0);
+
+  await worker.chrome.storage.local.set({ readerTokenOrigin: 'https://platform.test' });
+  const accepted = await worker.dispatch({
+    type: 'deep-research:quick-selection-action',
+    action: 'explain',
+    context: selectionCtx,
+  });
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.result.answer, '平台速解回答');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].scope, 'selection');
+  assert.equal(calls[0].opts.action, 'explain');
+});

@@ -1125,6 +1125,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         'deep-research:full-document',
         'deep-research:selection',
         'deep-research:selection-action',
+        'deep-research:quick-promote',
+        'deep-research:quick-saved',
         'deep-research:image-action',
         'deep-research:page-action',
       ]);
@@ -1226,9 +1228,39 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         return;
       }
 
-      if (message.type === 'deep-research:selection-action') {
+      if (message.type === 'deep-research:selection-action' || message.type === 'deep-research:quick-promote') {
         void chrome.storage?.session?.remove?.('readerPendingSelectionAction').catch(() => {});
-        void handleSelectionActionRef.current?.(message);
+        void handleSelectionActionRef.current?.({
+          ...message,
+          action: message.type === 'deep-research:quick-promote' ? 'ask' : message.action,
+        });
+        return;
+      }
+
+      if (message.type === 'deep-research:quick-saved') {
+        if (message.saved) {
+          void reloadLibrary();
+          showToast(t('已高亮并保存到知识库'), 'success');
+        } else if (message.context?.selection?.quote) {
+          const sel = message.context.selection;
+          const url = message.context.url || pageContextRef.current?.url || '';
+          if (url) {
+            void getKnowledgeBackend()
+              .saveKnowledge({
+                url,
+                title: message.context.title || pageContextRef.current?.title || url,
+                quote: sel.quote,
+                anchor: sel,
+                highlight: true,
+                ...(message.quickResult?.answer
+                  ? { aiAnswer: String(message.quickResult.answer) }
+                  : {}),
+              })
+              .then(() => reloadLibrary())
+              .then(() => showToast(t('已高亮并保存到知识库'), 'success'))
+              .catch(() => {});
+          }
+        }
         return;
       }
 
@@ -1348,7 +1380,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       chrome.tabs?.onActivated?.removeListener?.(onTabActivated);
       chrome.tabs?.onUpdated?.removeListener?.(onTabUpdated);
     };
-  }, [backend, dispatchTranslationStart, hydratePageSession, showToast]);
+  }, [backend, dispatchTranslationStart, getKnowledgeBackend, hydratePageSession, reloadLibrary, showToast]);
 
   const handlePageActionRef = useRef<((action: string) => Promise<void>) | null>(null);
   const handleSelectionActionRef = useRef<((message: any) => Promise<void>) | null>(null);
@@ -1688,6 +1720,43 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     }
     setActiveTab('study');
     const action = typeof message.action === 'string' ? message.action : 'ask';
+    if (action === 'ask' && message.quickResult?.answer) {
+      const quickAnswer = String(message.quickResult.answer).trim();
+      if (quickAnswer) {
+        const quote = String(message.context?.selection?.quote || '').trim();
+        const scopeLabel = quote ? `选段 · ${quote.slice(0, 18)}` : undefined;
+        const quickId = safeRandomId('quick');
+        const userLabel =
+          message.quickResult.action === 'translate' ? t('翻译选段') : t('速解选段');
+        const userTurn: ReadingTurn = {
+          id: `${quickId}:user`,
+          role: 'user',
+          content: userLabel,
+          ...(scopeLabel ? { scopeLabel } : {}),
+        };
+        const assistantTurn: ReadingTurn = {
+          id: `${quickId}:assistant`,
+          role: 'assistant',
+          content: quickAnswer,
+          ...(scopeLabel ? { scopeLabel } : {}),
+          structured: {
+            answer: quickAnswer,
+            evidence: Array.isArray(message.quickResult.evidence)
+              ? message.quickResult.evidence
+              : [],
+            limitations: [],
+            warnings: Array.isArray(message.quickResult.warnings)
+              ? message.quickResult.warnings
+              : [],
+          },
+        };
+        setTurns((prev) => {
+          const next = [...prev, userTurn, assistantTurn];
+          turnsRef.current = next;
+          return next;
+        });
+      }
+    }
     if (action === 'explain') {
       await sendQuestion('', { scope: 'selection', intent: 'explain' });
     } else if (action === 'summary') {
@@ -1704,6 +1773,10 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
             title: message.context.title || pageContextRef.current?.title || url,
             quote: sel.quote,
             anchor: sel,
+            highlight: true,
+            ...(message.quickResult?.answer
+              ? { aiAnswer: String(message.quickResult.answer) }
+              : {}),
           })
           .catch(() => null);
         await reloadLibrary();

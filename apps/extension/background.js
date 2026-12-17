@@ -1,8 +1,10 @@
 import { createResultBatcher } from './result-batcher.js';
 import { platformTranslationProvider, translatePlatformImage } from './platform-translation.js';
-import { t, initializeLocale } from './i18n.js';
+import { t, initializeLocale, getUiLanguage } from './i18n.js';
 import './answer-worker.js';
-import { applyTextTranslations, boundTaskContext, loadProvider, makeDocument, mergeProcessedIds, mergeTranslationFailures, providerReady, translateBlocks, translateImage } from './reader-core.js';
+import { applyTextTranslations, boundTaskContext, explainSelection, loadProvider, makeDocument, mergeProcessedIds, mergeTranslationFailures, providerReady, translateBlocks, translateImage } from './reader-core.js';
+import { requestPlatformAnswer } from './platform-answer.js';
+import { resolveTranslationLanguage } from './translation-language.js';
 import { readerStore } from './reader-store.js';
 import { activationReason } from './activation.js';
 import { DEFAULT_WEB_APP_URL, resolvePlatformOrigin, tokenBoundToOrigin } from './platform-config.js';
@@ -884,7 +886,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // message no longer carries a toolbar user gesture.  The page context must
     // still be forwarded immediately; otherwise clicking a figure appears to
     // do nothing and the image discussion scope is lost.
-    if (['deep-research:image-action', 'deep-research:selection-action'].includes(message.payload?.type) && sender.tab?.windowId !== undefined) {
+    if (['deep-research:image-action', 'deep-research:selection-action', 'deep-research:quick-promote'].includes(message.payload?.type) && sender.tab?.windowId !== undefined) {
       try {
         chrome.sidePanel.open({ windowId: sender.tab.windowId }).catch(() => {});
       } catch {
@@ -896,7 +898,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (pageTabId !== undefined) {
       chrome.tabs.query({ active: true, windowId: sender.tab.windowId }).then(([activeTab]) => {
         if (activeTab?.id !== pageTabId) return;
-        if (forwarded.type === 'deep-research:selection-action' && forwarded.context?.selection?.quote) {
+        if (['deep-research:selection-action', 'deep-research:quick-promote'].includes(forwarded.type) && forwarded.context?.selection?.quote) {
           const pending = { ...forwarded, actionId: crypto.randomUUID(), createdAt: Date.now() };
           void chrome.storage.session.set({ readerPendingSelectionAction: pending }).then(() => chrome.runtime.sendMessage(pending)).catch(() => {});
         } else chrome.runtime.sendMessage(forwarded).catch(() => {});
@@ -908,6 +910,147 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (sender.tab?.windowId !== undefined) chrome.sidePanel.open({ windowId: sender.tab.windowId }).catch(() => {});
     chrome.runtime.sendMessage({ type: 'deep-research:selection-action', action: message.action }).catch(() => {});
     return;
+  }
+  if (message?.type === 'deep-research:quick-selection-action') {
+    const action = message.action === 'translate' ? 'translate' : message.action === 'explain' ? 'explain' : '';
+    const rawContext = message.context;
+    if (!action || !rawContext?.selection?.quote) {
+      sendResponse?.({ ok: false, error: '缺少选段上下文' });
+      return false;
+    }
+    void (async () => {
+      try {
+        await initializeLocale().catch(() => {});
+        const uiLanguage = typeof getUiLanguage === 'function' ? getUiLanguage() : 'zh-CN';
+        const boundedContext = boundTaskContext({ ...rawContext, scope: 'selection' });
+        const mode = await readerStore.getSetting('readingMode', 'local').catch(() => 'local');
+        if (mode === 'platform') {
+          const origin = await webAppUrl();
+          const stored = await chrome.storage.local.get(['readerToken', 'readerTokenOrigin', 'readerPlatformUrl']);
+          if (!stored.readerToken || !tokenBoundToOrigin(stored.readerTokenOrigin || stored.readerPlatformUrl, origin)) {
+            throw new Error('平台连接已失效，请重新连接');
+          }
+          const targetPref = await readerStore.getSetting('translationLanguage', 'interface').catch(() => 'interface');
+          const resolvedLang = action === 'translate' ? resolveTranslationLanguage(targetPref, uiLanguage) : uiLanguage;
+          const res = await requestPlatformAnswer(boundedContext, '', 'selection', {
+            action,
+            platformUrl: origin,
+            language: resolvedLang,
+            replyLanguage: action === 'translate' ? resolvedLang : uiLanguage,
+            history: [],
+          });
+          sendResponse?.({
+            ok: true,
+            result: {
+              action,
+              answer: res?.answer || '',
+              text: res?.answer || '',
+              evidence: Array.isArray(res?.evidence) ? res.evidence : [],
+              warnings: Array.isArray(res?.warnings) ? res.warnings : [],
+            },
+          });
+          return;
+        }
+        const provider = await loadProvider();
+        if (!providerReady(provider)) {
+          throw new Error('请先在设置中配置阅读模型，或连接调研平台');
+        }
+        if (action === 'translate') {
+          const [targetPref, config] = await Promise.all([
+            readerStore.getSetting('translationLanguage', 'interface').catch(() => 'interface'),
+            translationConfiguration(boundedContext, {}),
+          ]);
+          const resolvedLang = resolveTranslationLanguage(targetPref, uiLanguage);
+          const readingProvider = {
+            ...provider,
+            ...(config.translationModel ? { model: config.translationModel } : {}),
+            language: resolvedLang,
+          };
+          const [translated] = await translateBlocks(
+            readingProvider,
+            makeDocument(boundedContext),
+            [{ id: 'selection', text: boundedContext.selection.quote, kind: 'text' }],
+            { glossaryPrompt: config.glossaryPrompt },
+          );
+          if (translated?.error || !translated?.text) {
+            throw new Error(translated?.error || '选段翻译失败');
+          }
+          sendResponse?.({
+            ok: true,
+            result: {
+              action: 'translate',
+              answer: translated.text,
+              text: translated.text,
+              evidence: [],
+              warnings: [],
+            },
+          });
+          return;
+        }
+        const explained = await explainSelection(
+          { ...provider, language: uiLanguage },
+          { ...boundedContext, scope: 'selection' },
+          '',
+          [],
+          { maxTokens: 1500, replyLanguage: uiLanguage },
+        );
+        sendResponse?.({
+          ok: true,
+          result: {
+            action: 'explain',
+            answer: explained?.answer || '',
+            text: explained?.answer || '',
+            evidence: Array.isArray(explained?.evidence) ? explained.evidence : [],
+            warnings: Array.isArray(explained?.warnings) ? explained.warnings : [],
+          },
+        });
+      } catch (error) {
+        sendResponse?.({
+          ok: false,
+          error: error instanceof Error ? error.message : '快速操作失败，请重试',
+        });
+      }
+    })();
+    return true;
+  }
+  if (message?.type === 'deep-research:quick-saved') {
+    const context = message.context;
+    const quickResult = message.quickResult || null;
+    if (!context?.url || !context?.selection?.quote) {
+      sendResponse?.({ ok: false, error: '缺少选段上下文' });
+      return false;
+    }
+    void (async () => {
+      try {
+        const saved = await readerStore.saveInsight({
+          url: context.url,
+          title: context.title || context.url,
+          quote: context.selection.quote,
+          note: '',
+          ...(quickResult?.answer ? { aiAnswer: String(quickResult.answer) } : {}),
+          tags: [],
+          anchor: context.selection,
+          document: {
+            url: context.url,
+            title: context.title || context.url,
+            version: context.contentHash ?? null,
+          },
+          highlight: true,
+        });
+        void sendWorkerEvent({
+          type: 'deep-research:quick-saved',
+          saved,
+          context,
+          quickResult,
+          tabId: sender.tab?.id,
+          windowId: sender.tab?.windowId,
+        });
+        sendResponse?.({ ok: true, saved });
+      } catch (error) {
+        sendResponse?.({ ok: false, error: error instanceof Error ? error.message : '保存失败' });
+      }
+    })();
+    return true;
   }
   if (message?.type === 'deep-research:page-action') {
     const action = typeof message.action === 'string' ? message.action : '';

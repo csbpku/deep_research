@@ -939,5 +939,19 @@
   "在标签页打开": "Open in a tab",
   "阅读历史": "Reading history",
   "这条会话已被删除，请选择其他会话。": "This conversation was deleted. Please choose another conversation.",
-  "全文翻译失败，请稍后重试。": "Article translation failed. Please try again later."
+  "全文翻译失败，请稍后重试。": "Article translation failed. Please try again later.",
+  "速解": "Quick explain",
+  "高亮保存": "Highlight & save",
+  "正在速解…": "Explaining…",
+  "正在翻译…": "Translating…",
+  "速解结果": "Quick explanation",
+  "翻译结果": "Translation",
+  "一键高亮保存": "Highlight & save",
+  "已高亮保存": "Highlighted & saved",
+  "转入侧栏深聊": "Continue in sidebar",
+  "已高亮并保存到知识库": "Highlighted and saved to library",
+  "当前选段无法完成快速操作": "Quick action failed for this selection",
+  "快速阅读操作": "Quick reading action",
+  "速解选段": "Quick explain selection",
+  "翻译选段": "Translate selection"
 }

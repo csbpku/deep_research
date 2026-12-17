@@ -1061,3 +1061,116 @@ test('clicking update card while initial saveKnowledge is pending awaits real ID
     cleanup();
   }
 });
+
+test('ReaderProvider handles quick-promote and quick-saved messages cleanly', async () => {
+  const { dom, cleanup } = setupDom();
+  const prevChrome = (globalThis as any).chrome;
+  const listeners: Array<(msg: any) => void> = [];
+  const store = makeMemoryStore();
+  const backend = makeMemoryBackend('standalone', store);
+
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async () => ({ ok: true }),
+      onMessage: {
+        addListener(fn: (msg: any) => void) {
+          listeners.push(fn);
+        },
+        removeListener(fn: (msg: any) => void) {
+          const idx = listeners.indexOf(fn);
+          if (idx >= 0) listeners.splice(idx, 1);
+        },
+      },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    tabs: {
+      query: async () => [{ id: 1, url: 'https://example.com/async', active: true }],
+      onActivated: { addListener() {}, removeListener() {} },
+      onUpdated: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Harness() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={backend}
+          initialState={{
+            flavor: 'standalone',
+            onboardingOpen: false,
+            activeTab: 'library',
+            pageContext: {
+              url: 'https://example.com/async',
+              title: 'Async',
+              contentHash: 'h1',
+            },
+          }}
+        >
+          <Harness />
+        </ReaderProvider>,
+      );
+    });
+
+    assert.equal(listeners.length, 1);
+
+    await act(async () => {
+      listeners[0]?.({
+        type: 'deep-research:selection-action',
+        action: 'ask',
+        actionId: 'promote-1',
+        context: {
+          url: 'https://example.com/async',
+          title: 'Async',
+          contentHash: 'h1',
+          selection: { quote: 'Bounded queue', contentHash: 'h1' },
+        },
+        quickResult: {
+          action: 'explain',
+          answer: '快速解释内容',
+          evidence: [{ quote: 'Bounded queue' }],
+        },
+      });
+    });
+
+    assert.equal(latestCtx!.activeTab, 'study');
+    assert.equal(latestCtx!.selectionContext?.selection.quote, 'Bounded queue');
+    assert.equal(latestCtx!.turns.length, 2);
+    assert.equal(latestCtx!.turns[1]?.content, '快速解释内容');
+
+    await act(async () => {
+      listeners[0]?.({
+        type: 'deep-research:quick-saved',
+        context: {
+          url: 'https://example.com/async',
+          title: 'Async',
+          contentHash: 'h1',
+          selection: { quote: 'Bounded queue', contentHash: 'h1' },
+        },
+        quickResult: { action: 'explain', answer: '快速解释内容' },
+      });
+    });
+
+    assert.equal(latestCtx!.notes.length, 1);
+    assert.equal(latestCtx!.notes[0]?.quote, 'Bounded queue');
+    assert.equal(latestCtx!.notes[0]?.aiAnswer, '快速解释内容');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
