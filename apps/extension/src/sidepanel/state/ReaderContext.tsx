@@ -21,13 +21,37 @@ import {
   boundTaskContext,
   discoverModels,
   loadProvider,
+  messageText,
   providerReady,
   readingAnswerText,
+  requestChat,
   saveProvider,
 } from '../../../reader-core.js';
 import { normalizeReasoningMode } from '../../../model-policy.js';
-import { normalizeModelBaseUrl } from '../../../model-connection.js';
+import {
+  ModelConnectionError,
+  normalizeModelBaseUrl,
+  validateModelConnection,
+} from '../../../model-connection.js';
 import { detectLocalModels } from '../../../local-models.js';
+import {
+  buildLibraryAnswerMessages,
+  parseLibraryAnswer,
+  selectLibraryEvidence,
+} from '../../../library-answer.js';
+import { requestPlatformAnswer } from '../../../platform-answer.js';
+import { editTags, libraryItem } from '../../../reader-library.js';
+import { libraryFileName, libraryMarkdown } from '../../../reader-export.js';
+import { exportNotion, exportObsidian } from '../../../export-formats.js';
+import { SITE_RULES_KEY, normalizeSiteRules, setSiteRule } from '../../../site-rules.js';
+import { parseGlossary, serializeGlossary } from '../../../glossary.js';
+import {
+  USAGE_KEY,
+  mergeUsage,
+  pruneUsage,
+  usageDay,
+  usageSummary,
+} from '../../../usage-meter.js';
 import {
   READER_COLOR_SCHEME_KEY,
   normalizeColorSchemePreference,
@@ -58,6 +82,49 @@ export type ReaderColorSchemePreference = 'light' | 'dark' | 'system';
 export type ReaderTypeScale = 'compact' | 'comfortable' | 'large';
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
 export type ReasoningMode = 'auto' | 'low' | 'medium' | 'high' | 'provider';
+export type SiteRuleMode = 'always' | 'never' | 'ask';
+export type LibraryExportFormat = 'markdown' | 'obsidian' | 'notion';
+
+export interface SyncPrefs {
+  radarBrief: boolean;
+  crossDeviceSession: boolean;
+  remoteKnowledgeSync: boolean;
+}
+
+export interface LibraryCitation {
+  number: number;
+  id: unknown;
+  title: string;
+  url: string;
+  quote: string;
+}
+
+export interface LibraryAnswerResult {
+  ok: boolean;
+  answer: string;
+  citations: LibraryCitation[];
+  warnings: string[];
+  evidenceCount: number;
+  mode: 'local' | 'platform';
+  error?: string;
+}
+
+export interface UsageMeterState {
+  days: Record<string, any>;
+  totals: Record<string, any>;
+}
+
+export interface UsageBucketSummary {
+  requests: number;
+  chars: number;
+  tokens: number;
+  days: number;
+}
+
+export interface UsagePricing {
+  inputPerMillion: number;
+  outputPerMillion: number;
+}
 
 export interface ProviderConfig {
   providerKind: string;
@@ -198,6 +265,13 @@ export interface ReaderInitialState {
   useKb?: boolean;
   reasoningMode?: ReasoningMode;
   sessionStale?: boolean;
+  syncPrefs?: Partial<SyncPrefs>;
+  translationLayout?: 'stacked' | 'replace';
+  siteRules?: Record<string, SiteRuleMode>;
+  glossaryText?: string;
+  usageData?: UsageMeterState;
+  translationModel?: string;
+  pricing?: UsagePricing;
 }
 
 export interface ReaderContextValue {
@@ -276,6 +350,49 @@ export interface ReaderContextValue {
   dismissOnboarding: () => Promise<void>;
   reopenOnboarding: () => Promise<void>;
   reloadLibrary: () => Promise<void>;
+  syncPrefs: SyncPrefs;
+  updateSyncPrefs: (patch: Partial<SyncPrefs>) => Promise<void>;
+  translationLayout: 'stacked' | 'replace';
+  setTranslationLayout: (layout: 'stacked' | 'replace') => Promise<void>;
+  siteRules: Record<string, SiteRuleMode>;
+  updateSiteRule: (host: string, mode: SiteRuleMode) => Promise<void>;
+  glossaryText: string;
+  saveGlossaryText: (raw: string) => Promise<number>;
+  usageData: UsageMeterState;
+  monthUsage: { translation: UsageBucketSummary; answer: UsageBucketSummary };
+  translationModel: string;
+  pricing: UsagePricing;
+  saveUsageConfig: (config: {
+    translationModel: string;
+    inputPerMillion: number;
+    outputPerMillion: number;
+  }) => Promise<void>;
+  deletedUndoCount: number;
+  deleteKnowledge: (record: KnowledgeRecord) => Promise<boolean>;
+  undoDeleteKnowledge: () => Promise<KnowledgeRecord | null>;
+  updateLibraryTags: (op: {
+    renameFrom?: string;
+    renameTo?: string;
+    remove?: string;
+  }) => Promise<number>;
+  resumeSession: (session: SessionSummary) => void;
+  askLibrary: (question: string) => Promise<LibraryAnswerResult>;
+  exportLibraryNotes: (
+    format: LibraryExportFormat,
+    items?: KnowledgeRecord[],
+  ) => Promise<{ ok: boolean; count: number }>;
+  discoverProviderModels: (
+    input: Partial<ProviderConfig>,
+    options?: { requestPermission?: boolean; signal?: AbortSignal },
+  ) => Promise<Array<{ id: string; label: string }>>;
+  testProviderConnection: (
+    input: Partial<ProviderConfig>,
+    options?: { signal?: AbortSignal },
+  ) => Promise<{ latencyMs: number; model: string }>;
+  exportAllData: () => Promise<Record<string, unknown>>;
+  importAllData: (payload: unknown) => Promise<void>;
+  clearTranslationCache: () => Promise<void>;
+  clearLocalData: () => Promise<void>;
 }
 
 const ReaderContext = createContext<ReaderContextValue | null>(null);
@@ -412,6 +529,35 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     normalizeReasoningMode(initialState?.reasoningMode ?? 'auto'),
   );
   const [sessionStale, setSessionStale] = useState<boolean>(() => Boolean(initialState?.sessionStale));
+  const [syncPrefs, setSyncPrefs] = useState<SyncPrefs>(() => ({
+    radarBrief: initialState?.syncPrefs?.radarBrief ?? true,
+    crossDeviceSession: initialState?.syncPrefs?.crossDeviceSession ?? true,
+    remoteKnowledgeSync: initialState?.syncPrefs?.remoteKnowledgeSync ?? true,
+  }));
+  const [translationLayout, setTranslationLayoutState] = useState<'stacked' | 'replace'>(() =>
+    normalizeTranslationLayout(initialState?.translationLayout ?? 'stacked'),
+  );
+  const [siteRules, setSiteRulesState] = useState<Record<string, SiteRuleMode>>(() =>
+    normalizeSiteRules(initialState?.siteRules ?? {}),
+  );
+  const [glossaryText, setGlossaryTextState] = useState<string>(() =>
+    typeof initialState?.glossaryText === 'string' ? initialState.glossaryText : '',
+  );
+  const [usageData, setUsageData] = useState<UsageMeterState>(() =>
+    pruneUsage(initialState?.usageData ?? { days: {}, totals: {} }, { keepDays: 120 }),
+  );
+  const [translationModel, setTranslationModelState] = useState<string>(() =>
+    String(initialState?.translationModel ?? '').trim(),
+  );
+  const [pricing, setPricingState] = useState<UsagePricing>(() => ({
+    inputPerMillion: Math.max(0, Number(initialState?.pricing?.inputPerMillion) || 0),
+    outputPerMillion: Math.max(0, Number(initialState?.pricing?.outputPerMillion) || 0),
+  }));
+  const [deletedUndoCount, setDeletedUndoCount] = useState(0);
+
+  const deletedStackRef = useRef<KnowledgeRecord[]>([]);
+  const syncPrefsRef = useRef<SyncPrefs>(syncPrefs);
+  syncPrefsRef.current = syncPrefs;
 
   const activeTabIdRef = useRef<number | null>(null);
   const boundWindowIdRef = useRef<number | null>(null);
@@ -563,8 +709,16 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       try {
         const brief = await backend.getPageBrief(ctx.url, ctx.radarSummaryId ?? null);
         if (pageContextRef.current?.url !== ctx.url) return;
-        setPageBrief(brief);
-        if (brief?.latestRemoteSession && typeof readerStore.mergeRemoteSession === 'function') {
+        setPageBrief(
+          brief && !syncPrefsRef.current.radarBrief
+            ? { ...brief, radar: null, relatedNotes: [] }
+            : brief,
+        );
+        if (
+          syncPrefsRef.current.crossDeviceSession &&
+          brief?.latestRemoteSession &&
+          typeof readerStore.mergeRemoteSession === 'function'
+        ) {
           const merged = await mergeStoreRemoteSession(brief.latestRemoteSession, ctx.contentHash || null);
           if (pageContextRef.current?.url !== ctx.url) return;
           if (typeof merged?.stale === 'boolean') {
@@ -686,9 +840,16 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         setTypeScaleState(normalizeTypeScale(changes[READER_TYPE_SCALE_KEY].newValue));
       }
       if (changes[TRANSLATION_LAYOUT_KEY]) {
-        const nextLayout = changes[TRANSLATION_LAYOUT_KEY]?.newValue;
-        setTranslationModeState((prev) =>
-          prev === 'off' ? prev : normalizeTranslationLayout(nextLayout),
+        const nextLayout = normalizeTranslationLayout(changes[TRANSLATION_LAYOUT_KEY]?.newValue);
+        setTranslationLayoutState(nextLayout);
+        setTranslationModeState((prev) => (prev === 'off' ? prev : nextLayout));
+      }
+      if (changes[SITE_RULES_KEY]) {
+        setSiteRulesState(normalizeSiteRules(changes[SITE_RULES_KEY].newValue));
+      }
+      if (changes[USAGE_KEY]) {
+        setUsageData((prev) =>
+          pruneUsage(mergeUsage(prev, changes[USAGE_KEY]?.newValue), { keepDays: 120 }),
         );
       }
     };
@@ -715,6 +876,10 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           storedDismissed,
           storedLang,
           storedReasoningMode,
+          storedSyncPrefs,
+          storedGlossary,
+          storedTranslationModel,
+          storedPricing,
           localStorageData,
         ] = await Promise.all([
           loadProvider().catch(() => null),
@@ -722,9 +887,16 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           getStoreSetting<boolean>('onboardingDismissed', false).catch(() => false),
           getStoreSetting<string>('translationLanguage', 'interface').catch(() => 'interface'),
           getStoreSetting<string>('answerReasoningMode', 'auto').catch(() => 'auto'),
+          getStoreSetting<Partial<SyncPrefs> | null>('syncPrefs', null).catch(() => null),
+          getStoreSetting<string>('glossary', '').catch(() => ''),
+          getStoreSetting<string>('translationModel', '').catch(() => ''),
+          getStoreSetting<Partial<UsagePricing> | null>('pricing', null).catch(() => null),
           chrome?.storage?.local?.get?.([
             READER_COLOR_SCHEME_KEY,
             READER_TYPE_SCALE_KEY,
+            TRANSLATION_LAYOUT_KEY,
+            SITE_RULES_KEY,
+            USAGE_KEY,
             'readerPlatformUrl',
           ]).catch(() => ({})),
         ]);
@@ -737,12 +909,42 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         setOnboardingDismissed(Boolean(storedDismissed));
         setTargetLanguageState(normalizeTranslationLanguage(storedLang));
         setReasoningModeState(normalizeReasoningMode(storedReasoningMode));
+        if (storedSyncPrefs && typeof storedSyncPrefs === 'object') {
+          setSyncPrefs({
+            radarBrief: storedSyncPrefs.radarBrief ?? true,
+            crossDeviceSession: storedSyncPrefs.crossDeviceSession ?? true,
+            remoteKnowledgeSync: storedSyncPrefs.remoteKnowledgeSync ?? true,
+          });
+        }
+        if (typeof storedGlossary === 'string' && storedGlossary) {
+          setGlossaryTextState(serializeGlossary(parseGlossary(storedGlossary)));
+        }
+        if (typeof storedTranslationModel === 'string') {
+          setTranslationModelState(storedTranslationModel.trim());
+        }
+        if (storedPricing && typeof storedPricing === 'object') {
+          setPricingState({
+            inputPerMillion: Math.max(0, Number(storedPricing.inputPerMillion) || 0),
+            outputPerMillion: Math.max(0, Number(storedPricing.outputPerMillion) || 0),
+          });
+        }
 
         if (localStorageData?.[READER_COLOR_SCHEME_KEY]) {
           setSchemePreferenceState(normalizeColorSchemePreference(localStorageData[READER_COLOR_SCHEME_KEY]));
         }
         if (localStorageData?.[READER_TYPE_SCALE_KEY]) {
           setTypeScaleState(normalizeTypeScale(localStorageData[READER_TYPE_SCALE_KEY]));
+        }
+        if (localStorageData?.[TRANSLATION_LAYOUT_KEY]) {
+          setTranslationLayoutState(normalizeTranslationLayout(localStorageData[TRANSLATION_LAYOUT_KEY]));
+        }
+        if (localStorageData?.[SITE_RULES_KEY]) {
+          setSiteRulesState(normalizeSiteRules(localStorageData[SITE_RULES_KEY]));
+        }
+        if (localStorageData?.[USAGE_KEY]) {
+          setUsageData((prev) =>
+            pruneUsage(mergeUsage(prev, localStorageData[USAGE_KEY]), { keepDays: 120 }),
+          );
         }
         if (typeof localStorageData?.readerPlatformUrl === 'string' && localStorageData.readerPlatformUrl) {
           setPlatformOrigin(resolvePlatformOrigin(localStorageData.readerPlatformUrl));
@@ -1887,6 +2089,585 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     [capabilities.launchDeepResearch, account.origin, platformOrigin, openPlatformUrl],
   );
 
+  const updateSyncPrefs = useCallback(async (patch: Partial<SyncPrefs>) => {
+    const next: SyncPrefs = {
+      ...syncPrefsRef.current,
+      ...patch,
+    };
+    syncPrefsRef.current = next;
+    setSyncPrefs(next);
+    await readerStore.setSetting('syncPrefs', next).catch(() => {});
+  }, []);
+
+  const setTranslationLayout = useCallback(async (layout: 'stacked' | 'replace') => {
+    const normalized = normalizeTranslationLayout(layout);
+    setTranslationLayoutState(normalized);
+    const chrome = getChrome();
+    await chrome?.storage?.local?.set?.({ [TRANSLATION_LAYOUT_KEY]: normalized }).catch(() => {});
+    if (translationModeRef.current !== 'off') {
+      setTranslationModeState(normalized);
+    }
+  }, []);
+
+  const updateSiteRule = useCallback(async (host: string, mode: SiteRuleMode) => {
+    setSiteRulesState((prev) => {
+      const next = setSiteRule(prev, host, mode);
+      const chrome = getChrome();
+      void chrome?.storage?.local?.set?.({ [SITE_RULES_KEY]: next }).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const saveGlossaryText = useCallback(async (raw: string): Promise<number> => {
+    const entries = parseGlossary(raw);
+    const serialized = serializeGlossary(entries);
+    setGlossaryTextState(serialized);
+    await readerStore.setSetting('glossary', serialized).catch(() => {});
+    showToast(t('术语表已保存（{0} 条）。', entries.length), 'success');
+    return entries.length;
+  }, [showToast]);
+
+  const monthUsage = useMemo(() => {
+    const today = usageDay() || new Date().toISOString().slice(0, 10);
+    const [year, month] = today.split('-');
+    const from = `${year}-${month}-01`;
+    return {
+      translation: usageSummary(usageData, { from, to: today, kind: 'translation' }),
+      answer: usageSummary(usageData, { from, to: today, kind: 'answer' }),
+    };
+  }, [usageData]);
+
+  const saveUsageConfig = useCallback(
+    async (config: { translationModel: string; inputPerMillion: number; outputPerMillion: number }) => {
+      const cleanModel = config.translationModel.trim();
+      const nextPricing: UsagePricing = {
+        inputPerMillion: Math.max(0, Number(config.inputPerMillion) || 0),
+        outputPerMillion: Math.max(0, Number(config.outputPerMillion) || 0),
+      };
+      setTranslationModelState(cleanModel);
+      setPricingState(nextPricing);
+      await Promise.all([
+        readerStore.setSetting('translationModel', cleanModel).catch(() => {}),
+        readerStore.setSetting('pricing', nextPricing).catch(() => {}),
+      ]);
+      showToast(t('用量设置已保存。'), 'success');
+    },
+    [showToast],
+  );
+
+  const deleteKnowledge = useCallback(
+    async (record: KnowledgeRecord): Promise<boolean> => {
+      if (!record?.id) return false;
+      try {
+        await Promise.all([
+          readerStore.deleteInsight(record.id).catch(() => {}),
+          readerStore.deleteAnnotation(record.id).catch(() => {}),
+        ]);
+        deletedStackRef.current.push(record);
+        setDeletedUndoCount(deletedStackRef.current.length);
+        setNotes((prev) => prev.filter((item) => item.id !== record.id));
+        const label = (record.title || record.note || record.quote || t('未命名摘录')).slice(0, 40);
+        showToast(t('已删除“{0}”。关闭面板前可撤销。', label), 'info');
+        return true;
+      } catch {
+        showToast(t('删除失败，请刷新后重试。'), 'error');
+        return false;
+      }
+    },
+    [showToast],
+  );
+
+  const undoDeleteKnowledge = useCallback(async (): Promise<KnowledgeRecord | null> => {
+    const snapshot = deletedStackRef.current.pop();
+    setDeletedUndoCount(deletedStackRef.current.length);
+    if (!snapshot) return null;
+    try {
+      const restored = await backend.saveKnowledge({
+        id: snapshot.id,
+        url: snapshot.url,
+        title: snapshot.title,
+        quote: snapshot.quote,
+        note: snapshot.note,
+        ...(snapshot.aiAnswer ? { aiAnswer: snapshot.aiAnswer } : {}),
+        tags: snapshot.tags,
+        ...(snapshot.anchor ? { anchor: snapshot.anchor } : {}),
+        documentVersion: snapshot.documentVersion ?? null,
+      });
+      setNotes((prev) => [restored, ...prev.filter((item) => item.id !== restored.id)]);
+      showToast(t('收藏已恢复。'), 'success');
+      return restored;
+    } catch {
+      deletedStackRef.current.push(snapshot);
+      setDeletedUndoCount(deletedStackRef.current.length);
+      showToast(t('恢复失败，请重试。'), 'error');
+      return null;
+    }
+  }, [backend, showToast]);
+
+  const updateLibraryTags = useCallback(
+    async (op: { renameFrom?: string; renameTo?: string; remove?: string }): Promise<number> => {
+      const changed = await readerStore.updateInsightTags(op).catch(() => 0);
+      let stateChanged = 0;
+      setNotes((prev) =>
+        prev.map((item) => {
+          const nextTags = editTags(item.tags, op);
+          if (
+            nextTags.length === item.tags.length &&
+            nextTags.every((tag, idx) => tag === item.tags[idx])
+          ) {
+            return item;
+          }
+          stateChanged += 1;
+          return { ...item, tags: nextTags };
+        }),
+      );
+      return Math.max(changed, stateChanged);
+    },
+    [],
+  );
+
+  const resumeSession = useCallback(
+    (session: SessionSummary) => {
+      if (!session) return;
+      const nextTurns = normalizeReadingTurns(session.turns);
+      turnsRef.current = nextTurns;
+      setTurns(nextTurns);
+
+      const currentPage = pageContextRef.current;
+      const samePage =
+        Boolean(currentPage?.url && session.url) &&
+        readerStore.pageKey(currentPage!.url) === readerStore.pageKey(session.url);
+
+      if (!samePage && session.url) {
+        const restoredPage: PageContextData = {
+          url: session.url,
+          title: session.title || session.url,
+          ...(session.version ? { contentHash: session.version } : {}),
+          ...(session.radarSummaryId ? { radarSummaryId: session.radarSummaryId } : {}),
+        };
+        pageContextRef.current = restoredPage;
+        setPageContext(restoredPage);
+      }
+
+      if (session.discussionScope === 'selection' && session.selection?.quote) {
+        const nextSelection: SelectionContextData = {
+          url: session.url,
+          title: session.title,
+          ...(session.version ? { contentHash: session.version } : {}),
+          selection: session.selection,
+        };
+        selectionContextRef.current = nextSelection;
+        imageContextRef.current = null;
+        setSelectionContext(nextSelection);
+        setImageContext(null);
+      } else {
+        selectionContextRef.current = null;
+        imageContextRef.current = null;
+        setSelectionContext(null);
+        setImageContext(null);
+      }
+
+      const stale = Boolean(
+        session.stale ||
+          (samePage &&
+            currentPage?.contentHash &&
+            session.version &&
+            currentPage.contentHash !== session.version),
+      );
+      setSessionStale(stale);
+      setActiveTab('study');
+
+      if (samePage) {
+        void sendToPage({
+          type: 'deep-research:restore-progress',
+          scrollY: session.scrollY ?? 0,
+          scrollHeight: session.scrollHeight ?? 0,
+          anchor: session.selection ?? null,
+        });
+      }
+      showToast(t('已恢复阅读会话：{0}', session.title || session.url), 'success');
+    },
+    [sendToPage, showToast],
+  );
+
+  const askLibrary = useCallback(
+    async (question: string): Promise<LibraryAnswerResult> => {
+      const trimmed = question.trim();
+      const connectedPlatformMode =
+        readingMode === 'platform' && capabilities.canConnectPlatform && account.connected;
+      const mode: 'local' | 'platform' = connectedPlatformMode ? 'platform' : 'local';
+
+      if (!trimmed) {
+        return {
+          ok: false,
+          answer: '',
+          citations: [],
+          warnings: [],
+          evidenceCount: 0,
+          mode,
+          error: t('先输入一个具体问题，例如“我之前记过哪些关于背压的结论？”。'),
+        };
+      }
+
+      const selection = selectLibraryEvidence(notesRef.current, trimmed);
+      if (!selection.terms.length) {
+        return {
+          ok: false,
+          answer: '',
+          citations: [],
+          warnings: [],
+          evidenceCount: 0,
+          mode,
+          error: t('这个问题没有可用于检索的关键词，换一个具体主题试试。'),
+        };
+      }
+      if (!selection.evidence.length) {
+        return {
+          ok: false,
+          answer: '',
+          citations: [],
+          warnings: [],
+          evidenceCount: 0,
+          mode,
+          error: t('收藏库里没有匹配“{0}”的条目，换更具体的关键词试试。', selection.terms.slice(0, 3).join('、')),
+        };
+      }
+
+      const messages = buildLibraryAnswerMessages(trimmed, selection.evidence);
+
+      if (connectedPlatformMode) {
+        try {
+          const platformResult = (await requestPlatformAnswer(
+            {
+              url: platformOrigin || DEFAULT_WEB_APP_URL,
+              title: t('知识库问答'),
+              body: messages[1]?.content ?? '',
+            },
+            `${messages[0]?.content ?? ''}\n\n${trimmed}`,
+            'page',
+            {
+              platformUrl: platformOrigin || DEFAULT_WEB_APP_URL,
+              history: [],
+              language: getUiLanguage(),
+              replyLanguage: 'auto',
+            },
+          )) as { answer?: unknown } | null;
+          const rawAnswer = String(platformResult?.answer || '');
+          const parsed = parseLibraryAnswer(rawAnswer, selection.evidence);
+          const citations: LibraryCitation[] =
+            parsed.citations.length > 0
+              ? parsed.citations
+              : selection.evidence
+                  .filter((_, idx) => rawAnswer.includes(`[${idx + 1}]`))
+                  .map((item, idx) => ({
+                    number: idx + 1,
+                    id: item.id,
+                    title: item.title,
+                    url: item.url,
+                    quote: item.quote,
+                  }));
+          return {
+            ok: true,
+            answer: parsed.answer || rawAnswer,
+            citations,
+            warnings: parsed.warnings,
+            evidenceCount: selection.evidence.length,
+            mode: 'platform',
+          };
+        } catch (error) {
+          return {
+            ok: false,
+            answer: '',
+            citations: [],
+            warnings: [],
+            evidenceCount: selection.evidence.length,
+            mode: 'platform',
+            error: error instanceof Error ? error.message : t('知识库问答失败，请稍后重试。'),
+          };
+        }
+      }
+
+      if (!providerReady(provider)) {
+        return {
+          ok: false,
+          answer: '',
+          citations: [],
+          warnings: [],
+          evidenceCount: selection.evidence.length,
+          mode: 'local',
+          error: t('请先在设置中配置阅读模型后再向知识库提问。'),
+        };
+      }
+
+      try {
+        const payload = await requestChat(provider, messages, {
+          temperature: 0.2,
+          maxTokens: 1_200,
+          reasoningMode: reasoningModeRef.current,
+        });
+        const parsed = parseLibraryAnswer(messageText(payload), selection.evidence);
+        const chrome = getChrome();
+        void chrome?.runtime
+          ?.sendMessage?.({
+            type: 'deep-research:record-usage',
+            event: {
+              day: usageDay(),
+              kind: 'answer',
+              requests: 1,
+              chars:
+                trimmed.length +
+                selection.evidence.reduce(
+                  (sum, item) => sum + String(item.quote || '').length + String(item.note || '').length,
+                  0,
+                ),
+            },
+          })
+          .catch(() => {});
+        return {
+          ok: true,
+          answer: parsed.answer,
+          citations: parsed.citations,
+          warnings: parsed.warnings,
+          evidenceCount: selection.evidence.length,
+          mode: 'local',
+        };
+      } catch (error) {
+        return {
+          ok: false,
+          answer: '',
+          citations: [],
+          warnings: [],
+          evidenceCount: selection.evidence.length,
+          mode: 'local',
+          error: error instanceof Error ? error.message : t('收藏问答失败，请稍后重试。'),
+        };
+      }
+    },
+    [readingMode, capabilities.canConnectPlatform, account.connected, platformOrigin, provider],
+  );
+
+  const copyTextSafe = useCallback(async (text: string): Promise<boolean> => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fallback below
+    }
+    if (typeof document !== 'undefined') {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.cssText = 'position:fixed;top:-1000px;left:-1000px;';
+      document.body?.appendChild(area);
+      area.select?.();
+      const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+      area.remove();
+      return ok;
+    }
+    return false;
+  }, []);
+
+  const triggerDownload = useCallback((content: string, filename: string, mimeType: string) => {
+    if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') return;
+    if (typeof URL.createObjectURL !== 'function') return;
+    const blob = new Blob([content], { type: mimeType });
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    document.body?.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL?.(objectUrl);
+  }, []);
+
+  const exportLibraryNotes = useCallback(
+    async (
+      format: LibraryExportFormat,
+      itemsOverride?: KnowledgeRecord[],
+    ): Promise<{ ok: boolean; count: number }> => {
+      const source = itemsOverride ?? notesRef.current;
+      const entries = source.map((record) => libraryItem('insight', record));
+      if (!entries.length) {
+        showToast(t('还没有收藏内容可以导出。'), 'warning');
+        return { ok: false, count: 0 };
+      }
+
+      if (format === 'notion') {
+        const copied = await copyTextSafe(exportNotion(entries, { title: t('Reader 收藏') }));
+        if (copied) {
+          showToast(t('已复制 {0} 条收藏，可直接粘贴到 Notion。', entries.length), 'success');
+          return { ok: true, count: entries.length };
+        }
+        showToast(t('浏览器没有开放剪贴板权限，请手动选择内容复制。'), 'warning');
+        return { ok: false, count: entries.length };
+      }
+
+      if (format === 'obsidian') {
+        const files = exportObsidian(entries) as Record<string, string>;
+        const names = Object.keys(files);
+        for (const name of names) {
+          triggerDownload(files[name] ?? '', name, 'text/markdown;charset=utf-8');
+        }
+        showToast(
+          t('已导出 {0} 个页面到下载目录的 Reader 文件夹。', names.length),
+          'success',
+        );
+        return { ok: true, count: names.length };
+      }
+
+      triggerDownload(
+        libraryMarkdown(entries, { title: t('Reader 收藏') }),
+        libraryFileName(),
+        'text/markdown;charset=utf-8',
+      );
+      showToast(t('已导出 {0} 条收藏。', entries.length), 'success');
+      return { ok: true, count: entries.length };
+    },
+    [copyTextSafe, showToast, triggerDownload],
+  );
+
+  const discoverProviderModels = useCallback(
+    async (
+      input: Partial<ProviderConfig>,
+      options: { requestPermission?: boolean; signal?: AbortSignal } = {},
+    ): Promise<Array<{ id: string; label: string }>> => {
+      const chrome = getChrome();
+      const preset =
+        input.providerKind && Object.hasOwn(PROVIDER_PRESETS, input.providerKind)
+          ? PROVIDER_PRESETS[input.providerKind as keyof typeof PROVIDER_PRESETS]
+          : undefined;
+      const candidate = validateModelConnection({
+        ...input,
+        baseUrl: input.baseUrl || preset?.baseUrl || '',
+      });
+      if (options.requestPermission !== false && chrome?.permissions?.request) {
+        const origin = `${new URL(candidate.baseUrl).origin}/*`;
+        const granted = await chrome.permissions.request({ origins: [origin] }).catch(() => false);
+        if (!granted) {
+          throw new ModelConnectionError('PERMISSION', t('未允许访问这个服务，请再次点击并允许访问'));
+        }
+      }
+      return (await discoverModels(candidate, { signal: options.signal })) as Array<{
+        id: string;
+        label: string;
+      }>;
+    },
+    [],
+  );
+
+  const testProviderConnection = useCallback(
+    async (
+      input: Partial<ProviderConfig>,
+      options: { signal?: AbortSignal } = {},
+    ): Promise<{ latencyMs: number; model: string }> => {
+      const chrome = getChrome();
+      const preset =
+        input.providerKind && Object.hasOwn(PROVIDER_PRESETS, input.providerKind)
+          ? PROVIDER_PRESETS[input.providerKind as keyof typeof PROVIDER_PRESETS]
+          : undefined;
+      const candidate = validateModelConnection(
+        {
+          ...input,
+          baseUrl: input.baseUrl || preset?.baseUrl || '',
+        },
+        { requireModel: true },
+      );
+      if (chrome?.permissions?.request) {
+        const origin = `${new URL(candidate.baseUrl).origin}/*`;
+        const granted = await chrome.permissions.request({ origins: [origin] }).catch(() => false);
+        if (!granted) {
+          throw new ModelConnectionError('PERMISSION', t('未允许访问这个服务，请重新测试并允许访问'));
+        }
+      }
+      const started = Date.now();
+      const controller = new AbortController();
+      const onCallerAbort = () => controller.abort(options.signal?.reason);
+      options.signal?.addEventListener('abort', onCallerAbort, { once: true });
+      const timer = setTimeout(() => controller.abort(), 8_000);
+      try {
+        const payload = await requestChat(
+          candidate,
+          [{ role: 'user', content: 'Reply with OK only. Do not reason.' }],
+          { temperature: 0, maxTokens: 128, signal: controller.signal },
+        );
+        if (!payload?.choices?.[0]?.message?.content && !payload?.content?.length) {
+          throw new ModelConnectionError(
+            'EMPTY_REPLY',
+            t('服务已响应，但短验证没有返回文本；可保存后试用，或选择其他聊天模型'),
+          );
+        }
+        return { latencyMs: Date.now() - started, model: candidate.model };
+      } finally {
+        clearTimeout(timer);
+        options.signal?.removeEventListener('abort', onCallerAbort);
+      }
+    },
+    [],
+  );
+
+  const exportAllData = useCallback(async (): Promise<Record<string, unknown>> => {
+    const exported = (await readerStore.exportData()) as Record<string, unknown>;
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerDownload(
+      JSON.stringify(exported, null, 2),
+      `deep-research-reader-${stamp}.json`,
+      'application/json;charset=utf-8',
+    );
+    showToast(t('阅读数据已导出（不含密钥）。'), 'success');
+    return exported;
+  }, [showToast, triggerDownload]);
+
+  const importAllData = useCallback(
+    async (payload: unknown): Promise<void> => {
+      await readerStore.importData(payload);
+      const [storedProvider, storedLang, storedReasoning, storedGlossary] = await Promise.all([
+        loadProvider().catch(() => null),
+        getStoreSetting<string>('translationLanguage', 'interface').catch(() => 'interface'),
+        getStoreSetting<string>('answerReasoningMode', 'auto').catch(() => 'auto'),
+        getStoreSetting<string>('glossary', '').catch(() => ''),
+      ]);
+      if (storedProvider) setProvider(storedProvider as ProviderConfig);
+      setTargetLanguageState(normalizeTranslationLanguage(storedLang));
+      setReasoningModeState(normalizeReasoningMode(storedReasoning));
+      setGlossaryTextState(
+        typeof storedGlossary === 'string' && storedGlossary
+          ? serializeGlossary(parseGlossary(storedGlossary))
+          : '',
+      );
+      await reloadLibrary();
+      showToast(t('阅读数据已导入。'), 'success');
+    },
+    [reloadLibrary, showToast],
+  );
+
+  const clearTranslationCache = useCallback(async () => {
+    await readerStore.clearCache();
+    showToast(t('翻译缓存已清除。'), 'success');
+  }, [showToast]);
+
+  const clearLocalData = useCallback(async () => {
+    const chrome = getChrome();
+    await readerStore.clearAll();
+    await chrome?.storage?.local
+      ?.remove?.(['readerToken', 'readerPlatformUrl', SITE_RULES_KEY, USAGE_KEY])
+      .catch(() => {});
+    deletedStackRef.current = [];
+    setDeletedUndoCount(0);
+    setProvider(null);
+    setNotes([]);
+    setSessions([]);
+    setTurns([]);
+    setSiteRulesState({});
+    setGlossaryTextState('');
+    setUsageData({ days: {}, totals: {} });
+    setAccount({ connected: false, origin: platformOrigin });
+    await setReadingMode('local');
+    showToast(t('本地阅读数据已清除。'), 'success');
+  }, [platformOrigin, setReadingMode, showToast]);
+
   const value = useMemo<ReaderContextValue>(
     () => ({
       hydrated,
@@ -1957,6 +2738,32 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       dismissOnboarding,
       reopenOnboarding,
       reloadLibrary,
+      syncPrefs,
+      updateSyncPrefs,
+      translationLayout,
+      setTranslationLayout,
+      siteRules,
+      updateSiteRule,
+      glossaryText,
+      saveGlossaryText,
+      usageData,
+      monthUsage,
+      translationModel,
+      pricing,
+      saveUsageConfig,
+      deletedUndoCount,
+      deleteKnowledge,
+      undoDeleteKnowledge,
+      updateLibraryTags,
+      resumeSession,
+      askLibrary,
+      exportLibraryNotes,
+      discoverProviderModels,
+      testProviderConnection,
+      exportAllData,
+      importAllData,
+      clearTranslationCache,
+      clearLocalData,
     }),
     [
       hydrated,
@@ -2026,6 +2833,32 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       dismissOnboarding,
       reopenOnboarding,
       reloadLibrary,
+      syncPrefs,
+      updateSyncPrefs,
+      translationLayout,
+      setTranslationLayout,
+      siteRules,
+      updateSiteRule,
+      glossaryText,
+      saveGlossaryText,
+      usageData,
+      monthUsage,
+      translationModel,
+      pricing,
+      saveUsageConfig,
+      deletedUndoCount,
+      deleteKnowledge,
+      undoDeleteKnowledge,
+      updateLibraryTags,
+      resumeSession,
+      askLibrary,
+      exportLibraryNotes,
+      discoverProviderModels,
+      testProviderConnection,
+      exportAllData,
+      importAllData,
+      clearTranslationCache,
+      clearLocalData,
     ],
   );
 

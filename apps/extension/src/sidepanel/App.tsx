@@ -6,6 +6,8 @@ import { OnboardingView } from './components/OnboardingView.tsx';
 import { ContextRibbon } from './components/ContextRibbon.tsx';
 import { ChatStream } from './components/ChatStream.tsx';
 import { Composer } from './components/Composer.tsx';
+import { LibraryView } from './components/LibraryView.tsx';
+import { SettingsView } from './components/SettingsView.tsx';
 
 function StudyWorkspace() {
   return (
@@ -22,74 +24,6 @@ function StudyWorkspace() {
   );
 }
 
-function LibraryPlaceholder() {
-  const { notes, sessions } = useReader();
-  return (
-    <section
-      id="tab-library"
-      data-testid="library-view"
-      className="r-placeholder-view r-scroll"
-      aria-label={t('知识库')}
-    >
-      <div className="r-card" style={{ marginTop: 0 }}>
-        <div className="r-card-head">
-          <span className="r-card-title">{t('知识库')}</span>
-          <span className="r-muted-text r-tnum">
-            {t('{0} 条摘录 · {1} 段会话', notes.length, sessions.length)}
-          </span>
-        </div>
-        <p className="r-card-desc">
-          {t('收藏的摘录、AI 结论和历史阅读会话会保存在这里。')}
-        </p>
-      </div>
-    </section>
-  );
-}
-
-function SettingsPlaceholder() {
-  const { provider, capabilities, account, reopenOnboarding } = useReader();
-  return (
-    <section
-      id="tab-settings"
-      data-testid="settings-view"
-      className="r-placeholder-view r-scroll"
-      aria-label={t('设置')}
-    >
-      <div className="r-card" style={{ marginTop: 0 }}>
-        <div className="r-card-head">
-          <span className="r-card-title">{t('模型与偏好设置')}</span>
-        </div>
-        <p className="r-card-desc">
-          {provider?.model
-            ? t('当前模型：{0}', provider.model)
-            : t('尚未配置本地或云端阅读模型。')}
-        </p>
-        <div className="r-row" style={{ marginTop: 12 }}>
-          <button
-            type="button"
-            className="r-btn r-btn-secondary"
-            onClick={() => void reopenOnboarding()}
-          >
-            {t('重新打开引导')}
-          </button>
-        </div>
-      </div>
-
-      {capabilities.canConnectPlatform && (
-        <div className="r-card" style={{ marginTop: 0 }}>
-          <div className="r-card-head">
-            <span className="r-card-title">{t('外部知识库连接器')}</span>
-            <span className="r-muted-text">
-              {account.connected ? t('已连接') : t('未连接')}
-            </span>
-          </div>
-          <p className="r-card-desc">{account.origin}</p>
-        </div>
-      )}
-    </section>
-  );
-}
-
 export function App() {
   const { scheme, onboardingOpen, activeTab, toast, dismissToast } = useReader();
 
@@ -101,8 +35,8 @@ export function App() {
         <div className="r-workspace-body" data-testid="workspace-shell">
           <TopChrome />
           {activeTab === 'study' && <StudyWorkspace />}
-          {activeTab === 'library' && <LibraryPlaceholder />}
-          {activeTab === 'settings' && <SettingsPlaceholder />}
+          {activeTab === 'library' && <LibraryView />}
+          {activeTab === 'settings' && <SettingsView />}
         </div>
       )}
 
