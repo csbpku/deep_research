@@ -507,10 +507,12 @@ export const readerStore = {
 
     const lastAssistant = [...discussion].reverse().find((turn) => turn?.role === 'assistant');
     const remoteAdopted = !existing || discussion.length > localDiscussion.length;
-    const stale = Boolean(currentVersion && remoteVersion && currentVersion !== remoteVersion);
     const savedVersion = remoteAdopted
       ? (remoteVersion || currentVersion || existing?.version || null)
       : (existing?.version || currentVersion || remoteVersion || null);
+    const stale = currentVersion
+      ? Boolean(savedVersion && currentVersion !== savedVersion)
+      : Boolean(savedVersion && savedVersion === existing?.version && existing?.stale);
 
     const answer = (typeof lastAssistant?.content === 'string' && lastAssistant.content)
       || (remoteAdopted && typeof state.answer === 'string' && state.answer)
@@ -556,7 +558,7 @@ export const readerStore = {
       title: existing?.titleEdited ? existing.title : (remoteTitle || existing?.title || url),
       version: savedVersion,
       stale,
-      staleAgainstVersion: stale ? currentVersion : null,
+      staleAgainstVersion: stale ? (currentVersion || existing?.staleAgainstVersion || null) : null,
       radarSummaryId,
       selection,
       image,

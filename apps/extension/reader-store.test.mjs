@@ -368,4 +368,70 @@ test('mergeRemoteSession adopts newer remote cross-device turns without overwrit
   }, 'v2');
   assert.equal(mergedStale.stale, true);
   assert.equal(mergedStale.discussion.length, 2);
+
+  // (d) Longer local at v2 + shorter remote at v1 with currentVersion='v2' stays stale: false
+  const urlD = 'https://merge-remote.test/local-v2-remote-v1';
+  await readerStore.saveSession({
+    url: urlD,
+    title: 'Local V2',
+    version: 'v2',
+    discussion: [
+      { id: 't1:user', role: 'user', content: 'Q1', scopeLabel: '选段' },
+      { id: 't1:assistant', role: 'assistant', content: 'A1', structured: s1 },
+      { id: 't2:user', role: 'user', content: 'Q2' },
+      { id: 't2:assistant', role: 'assistant', content: 'A2', structured: s2 },
+    ],
+    answer: 'A2',
+    answerStructured: s2,
+  });
+  const mergedLocalV2 = await readerStore.mergeRemoteSession({
+    clientId: '66666666-6666-4666-8666-666666666666',
+    document: { url: urlD, title: 'Local V2', version: 'v1' },
+    state: {
+      discussionScope: 'selection',
+      answer: 'A1',
+      answerStructured: s1,
+      discussion: [
+        { id: 't1:user', role: 'user', content: 'Q1', scopeLabel: '选段' },
+        { id: 't1:assistant', role: 'assistant', content: 'A1', structured: s1 },
+      ],
+    },
+  }, 'v2');
+  assert.equal(mergedLocalV2.version, 'v2');
+  assert.equal(mergedLocalV2.stale, false);
+  assert.equal(mergedLocalV2.discussion.length, 4);
+  assert.equal((await readerStore.getReadingSession(urlD, 'v2')).stale, false);
+
+  // (e) Longer local at v1 + shorter remote at v2 with currentVersion='v2' stays stale: true
+  const urlE = 'https://merge-remote.test/local-v1-remote-v2';
+  await readerStore.saveSession({
+    url: urlE,
+    title: 'Local V1',
+    version: 'v1',
+    discussion: [
+      { id: 't1:user', role: 'user', content: 'Q1', scopeLabel: '选段' },
+      { id: 't1:assistant', role: 'assistant', content: 'A1', structured: s1 },
+      { id: 't2:user', role: 'user', content: 'Q2' },
+      { id: 't2:assistant', role: 'assistant', content: 'A2', structured: s2 },
+    ],
+    answer: 'A2',
+    answerStructured: s2,
+  });
+  const mergedLocalV1 = await readerStore.mergeRemoteSession({
+    clientId: '77777777-7777-4777-8777-777777777777',
+    document: { url: urlE, title: 'Local V1', version: 'v2' },
+    state: {
+      discussionScope: 'selection',
+      answer: 'A1',
+      answerStructured: s1,
+      discussion: [
+        { id: 't1:user', role: 'user', content: 'Q1', scopeLabel: '选段' },
+        { id: 't1:assistant', role: 'assistant', content: 'A1', structured: s1 },
+      ],
+    },
+  }, 'v2');
+  assert.equal(mergedLocalV1.version, 'v1');
+  assert.equal(mergedLocalV1.stale, true);
+  assert.equal(mergedLocalV1.discussion.length, 4);
+  assert.equal((await readerStore.getReadingSession(urlE, 'v2')).stale, true);
 });
