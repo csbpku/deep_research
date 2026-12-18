@@ -571,7 +571,16 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   const syncPrefsRef = useRef<SyncPrefs>(syncPrefs);
   syncPrefsRef.current = syncPrefs;
 
-  const activeTabIdRef = useRef<number | null>(null);
+  const pinnedTabIdRef = useRef<number | null>(
+    typeof window !== 'undefined' && typeof window.location?.search === 'string'
+      ? (() => {
+          const raw = new URLSearchParams(window.location.search).get('sourceTab');
+          const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
+          return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+        })()
+      : null,
+  );
+  const activeTabIdRef = useRef<number | null>(pinnedTabIdRef.current);
   const boundWindowIdRef = useRef<number | null>(null);
   const answerAbortRef = useRef<AbortController | null>(null);
   const answerDetachRef = useRef<AbortController | null>(null);
@@ -610,6 +619,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   useKbRef.current = useKb;
   const reasoningModeRef = useRef<ReasoningMode>(reasoningMode);
   reasoningModeRef.current = reasoningMode;
+  const reloadLibrarySeqRef = useRef(0);
 
   const scheme: ReaderColorScheme = useMemo(
     () => resolveColorScheme(schemePreference, systemDark),
@@ -699,12 +709,14 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   }, []);
 
   const reloadLibrary = useCallback(async () => {
+    const requestId = ++reloadLibrarySeqRef.current;
     try {
       const knowledgeBackend = getKnowledgeBackend();
       const [nextNotes, nextSessions] = await Promise.all([
         knowledgeBackend.listKnowledge().catch(() => []),
         backend.listSessions().catch(() => []),
       ]);
+      if (requestId !== reloadLibrarySeqRef.current) return;
       setNotes(nextNotes);
       setSessions(nextSessions);
     } catch {
@@ -993,11 +1005,17 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           }
         }
 
-        if (chrome?.tabs?.query) {
-          const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+        const pinnedId = pinnedTabIdRef.current;
+        if (pinnedId !== null || chrome?.tabs?.query) {
+          const tab =
+            pinnedId !== null && chrome?.tabs?.get
+              ? await chrome.tabs.get(pinnedId).catch(() => ({ id: pinnedId }))
+              : pinnedId !== null
+                ? { id: pinnedId }
+                : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []))[0];
           if (!cancelled && Number.isInteger(tab?.id)) {
             activeTabIdRef.current = tab.id;
-            if (boundWindowIdRef.current === null && Number.isInteger(tab?.windowId)) {
+            if ((pinnedId !== null || boundWindowIdRef.current === null) && Number.isInteger(tab?.windowId)) {
               boundWindowIdRef.current = tab.windowId;
             }
             const sessionData = await chrome?.storage?.session
@@ -1150,11 +1168,12 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         'deep-research:image-action',
         'deep-research:page-action',
       ]);
+      const expectedTabId = pinnedTabIdRef.current ?? activeTabIdRef.current;
       if (
         tabScopedTypes.has(message.type) &&
-        activeTabIdRef.current !== null &&
+        expectedTabId !== null &&
         Number.isInteger(message.tabId) &&
-        message.tabId !== activeTabIdRef.current
+        message.tabId !== expectedTabId
       ) {
         return;
       }
@@ -1171,6 +1190,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       }
 
       if (message.type === 'deep-research:clear-page') {
+        if (pinnedTabIdRef.current !== null) return;
         answerDetachRef.current?.abort();
         answerDetachRef.current = null;
         pendingTranslationRef.current = null;
@@ -1676,9 +1696,9 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       const effectiveScopeLabel =
         options.scopeLabel ??
         (scope === 'selection' && activeSel
-          ? `选段 · ${activeSel.selection.quote.slice(0, 18)}`
+          ? t('选段 · {0}', activeSel.selection.quote.slice(0, 18))
           : scope === 'image' && activeImg
-            ? '图示'
+            ? t('图示')
             : undefined);
       try {
         await requestAnswerTask(
@@ -1799,7 +1819,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       const quickAnswer = String(message.quickResult.answer).trim();
       if (quickAnswer) {
         const quote = String(message.context?.selection?.quote || '').trim();
-        const scopeLabel = quote ? `选段 · ${quote.slice(0, 18)}` : undefined;
+        const scopeLabel = quote ? t('选段 · {0}', quote.slice(0, 18)) : undefined;
         const quickId = safeRandomId('quick');
         const userLabel =
           message.quickResult.action === 'translate' ? t('翻译选段') : t('速解选段');

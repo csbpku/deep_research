@@ -170,13 +170,13 @@ try {
         }), 15_000, '选段读取');
         selectedQuote = selectionData.quote || '';
         try {
-          await panel.locator('#selection-section').waitFor({ state: 'visible', timeout: 5_000 });
+          await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 5_000 });
           selectionVisible = true;
         } catch {
           selectionVisible = false;
         }
         if (selectionVisible) {
-          selectedQuote = (await panel.locator('#selection-quote').innerText().catch(() => '')) || selectedQuote;
+          selectedQuote = (await panel.locator('[data-testid="composer-scope-pill"]').innerText().catch(() => '')) || selectedQuote;
         }
         if (selectedQuote) {
           // Anchor verification uses the exact quote selected in the source
@@ -187,7 +187,7 @@ try {
             // The visual outline is intentionally transient.  The side panel
             // receives the content script's explicit resolved event, which is
             // the durable assertion and does not miss a fast 1.8s highlight.
-            await panel.waitForFunction(() => (document.querySelector('#notice')?.textContent || '').includes('已回到原文证据'), null, { timeout: 5_000 });
+            await panel.waitForFunction(() => (document.querySelector('.r-toast')?.textContent || '').includes('已回到原文证据'), null, { timeout: 5_000 });
             anchorResolved = true;
           } catch {
             anchorResolved = false;

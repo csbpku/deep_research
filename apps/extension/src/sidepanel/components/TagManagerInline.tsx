@@ -124,7 +124,7 @@ export function TagManagerInline({
                       type="button"
                       className="r-btn r-btn-primary r-btn-sm"
                       data-testid={`tag-rename-save-${facet.value}`}
-                      disabled={busy || !renameValue.trim()}
+                      disabled={busy || !renameValue.trim() || renameValue.trim() === facet.value}
                       onClick={(e) => void handleRenameSubmit(e, facet.value)}
                     >
                       {t('保存')}

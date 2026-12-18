@@ -272,7 +272,7 @@ export function ContextRibbon() {
                   {relatedNotes.map((note) => (
                     <div key={note.id} className="r-drawer-related-item">
                       <div className="r-drawer-note-title">{note.title}</div>
-                      <span className="r-drawer-match-badge">{note.matchReason}</span>
+                      <span className="r-drawer-match-badge">{t(note.matchReason)}</span>
                     </div>
                   ))}
                 </div>

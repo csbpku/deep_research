@@ -195,8 +195,8 @@ test('each assistant turn retains its own independent evidence drawer across mul
     const toggle1 = container.querySelector('[data-testid="evidence-toggle-a1"]') as HTMLButtonElement;
     const toggle2 = container.querySelector('[data-testid="evidence-toggle-a2"]') as HTMLButtonElement;
     assert.ok(toggle1 && toggle2);
-    assert.match(toggle1.textContent || '', /1 条原文证据 · 1 项边界/);
-    assert.match(toggle2.textContent || '', /1 条原文证据 · 2 项边界/);
+    assert.ok((toggle1.textContent || '').includes(t('{0} 条原文证据 · {1} 项边界', 1, 1)));
+    assert.ok((toggle2.textContent || '').includes(t('{0} 条原文证据 · {1} 项边界', 1, 2)));
 
     // Expand turn 1 only
     await act(async () => {
@@ -427,7 +427,7 @@ test('1-click save persists knowledge optimistically without modal and opens inl
 
     const saveBtn = container.querySelector('[data-testid="save-turn-a1"]') as HTMLButtonElement;
     assert.ok(saveBtn);
-    assert.match(saveBtn.textContent || '', /存为知识卡/);
+    assert.ok((saveBtn.textContent || '').includes(t('存为知识卡')));
 
     await act(async () => {
       saveBtn.click();
@@ -436,7 +436,7 @@ test('1-click save persists knowledge optimistically without modal and opens inl
     // No blocking modal should exist
     assert.equal(container.querySelector('[role="dialog"]'), null);
     // Button transitioned optimistically and inline note editor is open
-    assert.match(saveBtn.textContent || '', /已存 · 补充笔记/);
+    assert.ok((saveBtn.textContent || '').includes(t('已存 · 补充笔记')));
     const noteInput = container.querySelector('[data-testid="inline-note-input-a1"]') as HTMLTextAreaElement;
     const tagsInput = container.querySelector('[data-testid="inline-tags-input-a1"]') as HTMLInputElement;
     const commitBtn = container.querySelector('[data-testid="commit-note-a1"]') as HTMLButtonElement;
@@ -744,7 +744,7 @@ test('App renders full study workspace with ContextRibbon, ChatStream, Composer,
     assert.ok(container.querySelector('[data-testid="composer"]'));
 
     const ribbonBtn = container.querySelector('[data-testid="context-ribbon-btn"]') as HTMLButtonElement;
-    assert.match(ribbonBtn.textContent || '', /雷达 · 精读 · 关联 1/);
+    assert.ok((ribbonBtn.textContent || '').includes(t('雷达 · {0} · 关联 {1}', t('精读'), 1)));
     await act(async () => {
       ribbonBtn.click();
     });
@@ -813,7 +813,7 @@ test('Composer clears selection context synchronously and sends on Enter without
 
     const scopePill = container.querySelector('[data-testid="composer-scope-pill"]');
     assert.ok(scopePill);
-    assert.match(scopePill.textContent || '', /选段 · 32 字/);
+    assert.ok((scopePill.textContent || '').includes(t('选段 · {0} 字', 32)));
 
     const clearBtn = container.querySelector('[data-testid="clear-scope-btn"]') as HTMLButtonElement;
     assert.ok(clearBtn);

@@ -1,8 +1,14 @@
-// Exercise the visible MUI picker, including its actual popup, instead of
-// mutating the controller's hidden select value.
+// Select a model in the React SettingsView via the discovered <select> when
+// available or by filling the explicit model ID input.
 export async function selectSettingsModel(page, id) {
-  const input = page.locator('#provider-model-search');
+  const select = page.locator('[data-testid="settings-model-select"]');
+  if (await select.count()) {
+    const optionCount = await select.locator(`option[value="${id}"]`).count();
+    if (optionCount > 0) {
+      await select.selectOption(id);
+      return;
+    }
+  }
+  const input = page.locator('[data-testid="settings-model-input"]');
   await input.fill(id);
-  const escaped = id.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-  await page.getByRole('listbox').getByRole('option', { name: new RegExp(`(?:^|\\s)${escaped}$`, 'u') }).click();
 }

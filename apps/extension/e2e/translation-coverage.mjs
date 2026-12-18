@@ -20,7 +20,7 @@ try {
     window.__messages = [];
     window.chrome = { runtime: { sendMessage: async message => window.__messages.push(message.payload), onMessage: { addListener: handler => { window.__handler = handler; } } }, storage: { local: { get: async () => ({}) }, onChanged: { addListener() {} } } };
   });
-  await page.addScriptTag({ path: new URL('../content.js', import.meta.url).pathname });
+  await page.addScriptTag({ path: new URL('../public/content.js', import.meta.url).pathname });
   async function snapshot() {
     await page.evaluate(() => { window.__messages = []; window.__handler({ type: 'deep-research:request-full-document' }); });
     await page.waitForFunction(() => window.__messages.some(m => m?.type === 'deep-research:full-document'));

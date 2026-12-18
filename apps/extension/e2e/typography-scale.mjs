@@ -43,12 +43,15 @@ try {
 
   // Render a real markdown paragraph through the panel stylesheet.
   await panel.evaluate(() => {
-    const host = document.querySelector('#answer-output');
+    const shell = document.querySelector('.r-shell') || document.body;
+    const host = document.createElement('div');
+    host.className = 'r-markdown-body';
     const paragraph = document.createElement('p');
     paragraph.className = 'reader-markdown-paragraph';
     paragraph.id = 'type-scale-probe';
     paragraph.textContent = 'Bounded queues keep browser work responsive.';
     host.appendChild(paragraph);
+    shell.appendChild(host);
   });
   const readSize = () => panel.evaluate(() => {
     const paragraph = document.querySelector('#type-scale-probe');

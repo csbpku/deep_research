@@ -96,10 +96,13 @@ try {
   const page = await context.newPage();
   const panel = await context.newPage();
   await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
-  await panel.locator('#settings-button').click();
+  await panel.locator('[data-testid="onboarding-view"], [data-testid="study-view"]').first().waitFor({ state: 'visible', timeout: 10_000 });
   await configureProvider(panel, { url: 'http://127.0.0.1:8801/v1', model: 'fake-reader', key: 'test-key' });
-  await panel.locator('#settings-notice').waitFor({ state: 'visible', timeout: 10_000 });
-  await panel.locator('#close-settings').click();
+  await panel.locator('.r-toast').filter({ hasText: '模型配置已保存' }).waitFor({ state: 'visible', timeout: 10_000 });
+  if (await panel.locator('[data-testid="settings-back-btn"]').count()) {
+    await panel.locator('[data-testid="settings-back-btn"]').click();
+  }
+  await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible', timeout: 10_000 });
 
   const results = [];
   for (const meta of pageKinds) {
@@ -112,16 +115,16 @@ try {
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
       await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' });
     });
-    await panel.locator('#page-view').waitFor({ state: 'visible', timeout: 10_000 });
+    await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible', timeout: 10_000 });
     await translateWholeArticle(panel);
     try {
-      await panel.locator('#notice').filter({ hasText: '全文翻译完成' }).waitFor({ state: 'visible', timeout: 30_000 });
+      await panel.locator('.r-toast').filter({ hasText: '全文翻译完成' }).waitFor({ state: 'visible', timeout: 30_000 });
     } catch (error) {
       const debug = {
         url,
         panelText: (await panel.locator('body').innerText()).slice(-1_500),
-        progress: await panel.locator('#progress-area').innerText().catch(() => ''),
-        notice: await panel.locator('#notice').innerText().catch(() => ''),
+        progress: await panel.locator('[data-testid="translation-progress-panel"]').innerText().catch(() => ''),
+        toast: await panel.locator('.r-toast').innerText().catch(() => ''),
         pageTitle: await page.title(),
         pageBody: (await page.locator('body').innerText()).slice(0, 300),
       };
@@ -166,7 +169,11 @@ try {
       || !result.sourceLink || !result.code || !result.dynamic || !result.dynamicTranslated) {
       throw new Error(`matrix failure for ${meta.kind}${meta.path}: ${JSON.stringify(result)}`);
     }
-    await panel.locator('#restore-page').click();
+    if (!(await panel.locator('[data-testid="translation-popover"]').isVisible().catch(() => false))) {
+      await panel.locator('[data-testid="topchrome-translate-btn"]').click();
+      await panel.locator('[data-testid="translation-popover"]').waitFor({ state: 'visible', timeout: 5_000 });
+    }
+    await panel.locator('[data-trans-mode="off"]').click();
     await page.waitForFunction(() => document.querySelectorAll('[data-deep-research-translation],[data-deep-research-image-wrap]').length === 0, null, { timeout: 10_000 });
     await page.bringToFront();
     await page.evaluate(() => {
@@ -178,10 +185,11 @@ try {
       selection.addRange(range);
       target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     });
-    await panel.locator('#selection-section').waitFor({ state: 'visible', timeout: 10_000 });
-    await panel.locator('#chat-summary').click();
-    await panel.locator('#answer-evidence .evidence-item').waitFor({ state: 'visible', timeout: 20_000 });
-    await panel.locator('#answer-evidence .evidence-item').first().click();
+    await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 10_000 });
+    await panel.locator('[data-testid="topchrome-summary-btn"]').click();
+    await panel.locator('[data-testid^="evidence-toggle-"]').last().waitFor({ state: 'visible', timeout: 20_000 });
+    await panel.locator('[data-testid^="evidence-toggle-"]').last().click();
+    await panel.locator('[data-testid^="evidence-locate-"]').first().click();
     await page.waitForFunction(() => Boolean(document.querySelector('#evidence-target')?.style.outline), null, { timeout: 5_000 });
     results.push({ ...meta, ...result, anchorResolved: true });
   }

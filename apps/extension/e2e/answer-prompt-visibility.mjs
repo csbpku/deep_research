@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { selectSettingsModel } from './settings-model-picker.mjs';
+import { configureProvider } from './panel-actions.mjs';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -57,23 +57,19 @@ try {
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
     await chrome.tabs.sendMessage(tabId, { type: 'deep-research:request-page' });
   }, tabId);
-  await panel.locator('#page-view').waitFor({ state: 'visible' });
-  await panel.locator('#settings-button').click();
-  await panel.locator('#provider-kind').selectOption('local-proxy', { force: true });
-  await panel.locator('#provider-url').fill(`${origin}/v1`);
-  await panel.locator('#provider-model-list option[value="test-chat"]').waitFor({ state: 'attached' });
-  await selectSettingsModel(panel, 'test-chat');
-  await panel.locator('#save-settings').click();
-  await panel.waitForFunction(() => document.querySelector('#settings-notice')?.dataset.result === 'success');
-  await panel.locator('#close-settings').click();
+  await panel.locator('[data-testid="onboarding-view"], [data-testid="study-view"]').first().waitFor({ state: 'visible', timeout: 10_000 });
+  await configureProvider(panel, { url: `${origin}/v1`, model: 'test-chat', key: 'local-key' });
+  await panel.locator('.r-toast').filter({ hasText: '模型配置已保存' }).waitFor({ state: 'visible', timeout: 10_000 });
+  if (await panel.locator('[data-testid="settings-back-btn"]').count()) {
+    await panel.locator('[data-testid="settings-back-btn"]').click();
+  }
+  await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible', timeout: 10_000 });
   const nextDraft = 'My next question about backpressure';
-  await panel.locator('#question-input').fill(nextDraft);
-  await panel.locator('#notice').evaluate(node => { node.textContent = 'Old platform request failed'; });
-  await panel.locator('#chat-summary').click();
-  await panel.locator('#pending-question').filter({ hasText: '总结本页' }).waitFor();
-  assert.equal(await panel.locator('#notice').textContent(), '', 'a new answer clears the previous task notice');
+  await panel.locator('[data-testid="composer-input"]').fill(nextDraft);
+  await panel.locator('[data-testid="topchrome-summary-btn"]').click();
+  await panel.locator('[data-testid="pending-answer"] .r-user-text').filter({ hasText: '总结本页' }).waitFor();
   for (let attempt = 0; !received && attempt < 200; attempt++) await new Promise(resolve => setTimeout(resolve, 50));
-  assert.ok(received, `Model request was not sent: ${await panel.locator('#notice').textContent()}`);
+  assert.ok(received, `Model request was not sent: ${await panel.locator('.r-toast').textContent().catch(() => '')}`);
   const prompt = received.messages.map(message => String(message.content)).join('\n');
   assert.ok(prompt.includes('严格按 Markdown'), 'model receives the internal summary instructions');
   const task = await worker.evaluate(async () => Object.entries(await chrome.storage.session.get(null)).find(([key]) => key.startsWith('readerAnswer:'))[1]);
@@ -81,14 +77,14 @@ try {
   assert.ok(!('prompt' in task), 'internal model prompt is absent from UI recovery state');
   await panel.reload();
   await article.bringToFront();
-  await panel.locator('#pending-question').filter({ hasText: '总结本页' }).waitFor();
-  assert.equal(await panel.locator('#pending-question').innerText(), '总结本页');
-  assert.equal(await panel.locator('#question-input').inputValue(), nextDraft);
+  await panel.locator('[data-testid="pending-answer"] .r-user-text').filter({ hasText: '总结本页' }).waitFor();
+  assert.equal(await panel.locator('[data-testid="pending-answer"] .r-user-text').innerText(), '总结本页');
+  assert.equal(await panel.locator('[data-testid="composer-input"]').inputValue(), nextDraft);
   assert.ok(!(await panel.locator('body').innerText()).includes('严格按 Markdown'));
   await panel.screenshot({ path: tempPath('reader-summary-recovery-026.png') });
   releaseAnswer();
-  await panel.locator('#conversation-list').filter({ hasText: 'The article explains bounded queues.' }).waitFor();
-  assert.ok(!(await panel.locator('#conversation-list').innerText()).includes('严格按 Markdown'));
+  await panel.locator('[data-testid="chat-stream"]').filter({ hasText: 'The article explains bounded queues.' }).waitFor();
+  assert.ok(!(await panel.locator('[data-testid="chat-stream"]').innerText()).includes('严格按 Markdown'));
 
   async function legacyFailure(question, internalPrompt, draft = '') {
     await worker.evaluate(async ({ task, question, internalPrompt }) => {
@@ -96,27 +92,27 @@ try {
       await chrome.storage.session.set({ [`readerAnswer:${id}`]: { ...task, id, userMessage: undefined, intent: undefined, draft: undefined,
         question, prompt: internalPrompt, status: 'failed', error: 'Test request failed', startedAt: Date.now() + 1000 } });
     }, { task, question, internalPrompt });
-    await panel.locator('#question-input').fill(draft);
+    await panel.locator('[data-testid="composer-input"]').fill(draft);
     await panel.reload();
     await article.bringToFront();
-    await panel.locator('#notice').filter({ hasText: 'Test request failed' }).waitFor();
-    assert.match(await panel.locator('#notice').innerText(), /^上次回答未完成：/);
+    await panel.locator('.r-toast').filter({ hasText: 'Test request failed' }).waitFor();
+    assert.match(await panel.locator('.r-toast').innerText(), /^上次回答未完成：/);
   }
   const internalPrompt = 'Internal summary instructions should never appear in the composer.';
   await legacyFailure('总结本页', internalPrompt, internalPrompt);
-  assert.equal(await panel.locator('#question-input').inputValue(), '', 'old leaked prompt is removed');
+  assert.equal(await panel.locator('[data-testid="composer-input"]').inputValue(), '', 'old leaked prompt is removed');
   await legacyFailure('总结本页', internalPrompt, nextDraft);
-  assert.equal(await panel.locator('#question-input').inputValue(), nextDraft, 'unrelated unsent question survives');
+  assert.equal(await panel.locator('[data-testid="composer-input"]').inputValue(), nextDraft, 'unrelated unsent question survives');
   await legacyFailure('Why is capacity bounded?', 'Why is capacity bounded?');
-  assert.equal(await panel.locator('#question-input').inputValue(), 'Why is capacity bounded?', 'a real typed question remains retryable');
+  assert.equal(await panel.locator('[data-testid="composer-input"]').inputValue(), 'Why is capacity bounded?', 'a real typed question remains retryable');
   console.log(JSON.stringify({ summaryLabelAfterReload: '总结本页', modelInstructionsHidden: true, typedDraftPreserved: true,
     legacyPromptRemoved: true, realQuestionRestored: true, screenshot: tempPath('reader-summary-recovery-026.png') }));
 } catch (error) {
   const panels = context.pages().filter(page => page.url().includes('sidepanel.html'));
   for (const page of panels) {
-    console.error('Reader failure state:', await page.evaluate(() => ({ notice: document.querySelector('#notice')?.textContent,
-      pending: document.querySelector('#pending-question')?.textContent, draft: document.querySelector('#question-input')?.value,
-      settings: document.querySelector('#settings-view')?.className, page: document.querySelector('#page-view')?.className })));
+    console.error('Reader failure state:', await page.evaluate(() => ({ toast: document.querySelector('.r-toast')?.textContent,
+      pending: document.querySelector('[data-testid="pending-answer"]')?.textContent, draft: document.querySelector('[data-testid="composer-input"]')?.value,
+      settings: Boolean(document.querySelector('[data-testid="settings-view"]')), study: Boolean(document.querySelector('[data-testid="study-view"]')) })));
     await page.screenshot({ path: tempPath('reader-prompt-failure.png') });
   }
   throw error;

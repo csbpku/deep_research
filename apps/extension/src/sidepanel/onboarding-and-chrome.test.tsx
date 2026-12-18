@@ -523,7 +523,7 @@ test('saveProviderConfig requests chrome.permissions.request for provider origin
           apiKey: 'sk-test-denied',
           model: 'deepseek-chat',
         }),
-      /未允许访问这个服务/,
+      new RegExp(t('未允许访问这个服务，模型配置未保存')),
     );
     assert.deepEqual(permissionRequests[0], { origins: ['https://api.deepseek.com/*'] });
     assert.equal(latestCtx!.onboardingOpen, true);

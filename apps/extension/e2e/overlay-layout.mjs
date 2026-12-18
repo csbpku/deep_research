@@ -168,7 +168,7 @@ try {
   await panel.reload({ waitUntil: 'domcontentloaded' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
   await inject(worker, article);
-  await panel.waitForFunction(() => document.querySelector('#page-context-status')?.textContent === '正文已读取', null, { timeout: 10_000 });
+  await panel.locator('[data-testid="context-ribbon"]').waitFor({ state: 'visible', timeout: 10_000 });
 
   const selection = await article.evaluate(() => {
     const node = document.querySelector('#target');
@@ -183,7 +183,7 @@ try {
     const rect = range.getBoundingClientRect();
     return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
   });
-  await panel.locator('#selection-section').waitFor({ state: 'visible', timeout: 10_000 });
+  await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 10_000 });
   await article.keyboard.press('Alt+Shift+t');
   await article.waitForSelector('[data-deep-research-selection-translation]', { timeout: 30_000 });
   await article.waitForTimeout(300);

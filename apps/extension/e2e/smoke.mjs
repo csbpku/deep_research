@@ -94,12 +94,14 @@ try {
   const pageDockPresent = await fixture.evaluate(() => Boolean(document.querySelector('[data-deep-research-dock]')));
   if (!pageDockPresent) throw new Error('网页右侧 Reader 入口未注入');
 
-  await panel.locator('#settings-button').click();
+  await panel.locator('[data-testid="onboarding-view"], [data-testid="study-view"]').first().waitFor({ state: 'visible', timeout: 10_000 });
   await configureProvider(panel, { url: providerUrl, model: providerModel, key: providerKey });
-  await panel.locator('#settings-notice').waitFor({ state: 'visible', timeout: 10_000 });
-  const settingsNotice = await panel.locator('#settings-notice').innerText();
-  if (!settingsNotice.includes('已保存')) throw new Error(`模型配置失败：${settingsNotice}`);
-  await panel.locator('#close-settings').click();
+  await panel.locator('.r-toast').filter({ hasText: '模型配置已保存' }).waitFor({ state: 'visible', timeout: 10_000 });
+  const settingsNotice = await panel.locator('.r-toast').innerText();
+  if (await panel.locator('[data-testid="settings-back-btn"]').count()) {
+    await panel.locator('[data-testid="settings-back-btn"]').click();
+  }
+  await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible', timeout: 10_000 });
 
   // Verify the local selection/evidence loop before starting the long task:
   // the exact source quote is selected in the page, the side panel receives
@@ -115,16 +117,16 @@ try {
     node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     return (node.textContent || '').trim();
   });
-  await panel.locator('#selection-section').waitFor({ state: 'visible', timeout: 10_000 });
+  await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 10_000 });
   await serviceWorker.evaluate(async ({ tabId, quote }) => {
     await chrome.tabs.sendMessage(tabId, { type: 'deep-research:focus-anchor', anchor: { quote } });
   }, { tabId: activation.tabId, quote: selectedQuote });
-  await panel.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('已回到原文证据'), null, { timeout: 5_000 });
-  // Keyboard navigation is a first-class reading path: Alt+Shift+Q opens
+  await panel.locator('.r-toast').filter({ hasText: '已回到原文证据' }).waitFor({ state: 'visible', timeout: 5_000 });
+  // Keyboard navigation is a first-class reading path: Alt+Shift+Q focuses
   // discussion for the current selection without changing the page scroll.
   await fixture.keyboard.press('Alt+Shift+q');
-  await panel.locator('#discussion-section').waitFor({ state: 'visible', timeout: 5_000 });
-  if (!(await panel.locator('#discussion-context').innerText()).includes('当前选段')) {
+  await panel.locator('[data-testid="composer"]').waitFor({ state: 'visible', timeout: 5_000 });
+  if (!(await panel.locator('[data-testid="composer-scope-pill"]').innerText()).includes('选段')) {
     throw new Error('选段快捷键没有保留当前讨论上下文');
   }
 
@@ -135,10 +137,10 @@ try {
     await fixture.evaluate(() => document.querySelectorAll('img,svg').forEach((node) => node.remove()));
     await translateWholeArticle(panel);
     await panel.waitForFunction(() => {
-      const value = document.querySelector('#text-progress-value')?.textContent || '';
-      return /\d+ \/ \d+/u.test(value) && !value.startsWith('0 /');
+      const value = document.querySelector('[data-testid="translation-progress-panel"]')?.textContent || '';
+      return /\d+\s*\/\s*\d+/u.test(value) && !/\b0\s*\//u.test(value);
     }, null, { timeout: 30_000 });
-    await panel.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('全文翻译完成'), null, { timeout: 60_000 });
+    await panel.locator('.r-toast').filter({ hasText: '全文翻译完成' }).waitFor({ state: 'visible', timeout: 60_000 });
     const textState = await fixture.evaluate(() => ({
       textTranslations: document.querySelectorAll('[data-deep-research-translation]').length,
       codeTranslation: document.querySelector('pre')?.nextElementSibling?.hasAttribute('data-deep-research-translation') || false,
@@ -146,12 +148,16 @@ try {
     if (textState.textTranslations < 1 || textState.codeTranslation) {
       throw new Error(`真实文本翻译断言失败：${JSON.stringify(textState)}`);
     }
-    await panel.locator('#explain-selection').click();
+    await panel.locator('[data-testid="composer-input"]').fill('请用中文简要解释这段原文。');
+    await panel.locator('[data-testid="composer-send-btn"]').click();
     await panel.waitForFunction(() => {
-      const text = document.querySelector('#answer-output')?.textContent?.trim() || '';
-      return text.length > 20 && !text.includes('正在整理回答');
+      const text = document.querySelector('[data-testid="chat-stream"] .r-turn-assistant .r-markdown-body')?.textContent?.trim() || '';
+      return text.length > 20;
     }, null, { timeout: 60_000 });
-    await panel.locator('#restore-page').click();
+    if (!(await panel.locator('[data-testid="translation-popover"]').isVisible().catch(() => false))) {
+      await panel.locator('[data-testid="topchrome-translate-btn"]').click();
+    }
+    await panel.locator('[data-trans-mode="off"]').click();
     await fixture.waitForSelector('[data-deep-research-translation]', { state: 'detached', timeout: 5_000 });
     console.log(JSON.stringify({ mode: 'live-text-provider', extensionId, activation, settingsNotice, textState }, null, 2));
   } else {
@@ -159,7 +165,7 @@ try {
   const imageProgressTimeout = liveMode
     ? Number(process.env.READER_LIVE_IMAGE_TIMEOUT_MS || 120_000)
     : 20_000;
-  await panel.waitForFunction(() => document.querySelector('#image-progress-value')?.textContent === '2 / 2', null, { timeout: imageProgressTimeout });
+  await panel.waitForFunction(() => /图\s*2\s*\/\s*2/u.test(document.querySelector('[data-testid="translation-progress-panel"]')?.textContent || ''), null, { timeout: imageProgressTimeout });
   try {
     await fixture.waitForSelector('[data-deep-research-image-overlay], [data-deep-research-image-fallback], [data-deep-research-image-side-translations] [data-deep-research-image-side-translation]', { timeout: 20_000 });
   } catch (error) {
@@ -171,10 +177,9 @@ try {
       wrappers: document.querySelectorAll('[data-deep-research-image-wrap]').length,
     }));
     const panelDiagnostic = await panel.evaluate(() => ({
-      notice: document.querySelector('#notice')?.textContent || '',
-      settingsNotice: document.querySelector('#settings-notice')?.textContent || '',
-      progress: document.querySelector('#progress-area')?.textContent || '',
-      failures: document.querySelector('#translation-failures')?.textContent || '',
+      toast: document.querySelector('.r-toast')?.textContent || '',
+      progress: document.querySelector('[data-testid="translation-progress-panel"]')?.textContent || '',
+      failures: document.querySelector('[data-testid="translation-failures"]')?.textContent || '',
     }));
     const workerCapabilities = await serviceWorker.evaluate(() => ({
       offscreenCanvas: typeof globalThis.OffscreenCanvas,
@@ -200,9 +205,9 @@ try {
       ? translationState.textTranslations < 1 || validImageResults < expectedLiveImageResults
       : validImageResults !== 2 || !translationState.translatedLabel)) {
     const failureDetails = await panel.evaluate(() => ({
-      notice: document.querySelector('#notice')?.textContent || '',
-      progress: document.querySelector('#progress-area')?.textContent || '',
-      failures: document.querySelector('#translation-failures')?.textContent || '',
+      toast: document.querySelector('.r-toast')?.textContent || '',
+      progress: document.querySelector('[data-testid="translation-progress-panel"]')?.textContent || '',
+      failures: document.querySelector('[data-testid="translation-failures"]')?.textContent || '',
     }));
     throw new Error(`图片/代码翻译断言失败：${JSON.stringify({ translationState, failureDetails })}`);
   }
@@ -226,27 +231,31 @@ try {
 
   const imageControl = fixture.locator('[data-deep-research-image-control]').first();
   await imageControl.locator('button[data-action="explain"]').click();
-  await panel.locator('#image-section').waitFor({ state: 'visible', timeout: 5_000 });
-  await panel.locator('#explain-image').click();
+  await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('图示'), null, { timeout: 5_000 });
+  await panel.locator('[data-testid="composer-input"]').fill('请解读这张图示。');
+  await panel.locator('[data-testid="composer-send-btn"]').click();
   if (liveMode) {
     await panel.waitForFunction(() => {
-      const text = document.querySelector('#answer-output')?.textContent?.trim() || '';
-      return text.length > 20 && !text.includes('正在读取图示');
+      const text = document.querySelector('[data-testid="chat-stream"] .r-turn-assistant:last-of-type .r-markdown-body')?.textContent?.trim() || '';
+      return text.length > 20;
     }, null, { timeout: 30_000 });
   } else {
     try {
-      await panel.waitForFunction(() => document.querySelector('#answer-output')?.textContent?.includes('图示展示了'), null, { timeout: 20_000 });
+      await panel.waitForFunction(() => document.querySelector('[data-testid="chat-stream"]')?.textContent?.includes('图示展示了'), null, { timeout: 20_000 });
     } catch (error) {
       const diagnostic = await panel.evaluate(() => ({
-        answer: document.querySelector('#answer-output')?.textContent || '',
-        notice: document.querySelector('#notice')?.textContent || '',
-        imageVisible: Boolean(document.querySelector('#image-section') && !document.querySelector('#image-section').classList.contains('hidden')),
+        answer: document.querySelector('[data-testid="chat-stream"]')?.textContent || '',
+        toast: document.querySelector('.r-toast')?.textContent || '',
+        scopePill: document.querySelector('[data-testid="composer-scope-pill"]')?.textContent || '',
       }));
       throw new Error(`图示解读断言失败：${JSON.stringify(diagnostic)}; ${error.message}`);
     }
   }
 
-  await panel.locator('#restore-page').click();
+  if (!(await panel.locator('[data-testid="translation-popover"]').isVisible().catch(() => false))) {
+    await panel.locator('[data-testid="topchrome-translate-btn"]').click();
+  }
+  await panel.locator('[data-trans-mode="off"]').click();
   await fixture.waitForSelector('[data-deep-research-image-wrap]', { state: 'detached', timeout: 5_000 });
   const restored = await fixture.evaluate(() => ({
     overlays: document.querySelectorAll('[data-deep-research-image-overlay]').length,

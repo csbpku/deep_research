@@ -1055,8 +1055,8 @@ select {
 
 /* Markdown Output */
 .r-markdown-body {
-  font-size: 13.5px;
-  line-height: 1.68;
+  font-size: var(--reader-reading-size, 15px);
+  line-height: var(--reader-reading-leading, 1.8);
   color: var(--r-ink);
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1076,7 +1076,7 @@ select {
 
 .reader-markdown-heading,
 .reader-markdown-numbered-heading {
-  margin: 12px 0 6px;
+  margin: var(--reader-markdown-heading-gap, 16px) 0 6px;
   font-size: 14px;
   font-weight: 600;
   line-height: 1.45;

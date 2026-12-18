@@ -808,12 +808,11 @@ function addImageControls(
   applyReaderDesignTokens(control);
   const shadow = readerShadow(control, { mode: 'open' });
   const animated = image.tagName?.toLowerCase() !== 'svg' && isLikelyAnimatedImage(image as HTMLImageElement);
-  shadow.innerHTML = localizedMarkup(
-    t(
-      '\n      <style>\n        :host{all:initial} .controls{display:flex;gap:var(--reader-space-1);padding:var(--reader-space-1);border:1px solid var(--reader-color-outline);border-radius:var(--reader-radius-small);background:var(--reader-color-surface-raised);box-shadow:var(--reader-elevation-2);font:var(--reader-type-caption) var(--reader-font-family)}\n        button{min-height:36px;border:0;border-radius:var(--reader-radius-small);padding:8px 12px;background:transparent;color:var(--reader-color-primary);cursor:pointer;white-space:nowrap;font:500 var(--reader-type-label)/1.5 var(--reader-font-family);transition:background-color var(--reader-motion-fast)}button:hover{background:var(--reader-color-primary-container)}button:focus-visible{outline:2px solid var(--reader-color-primary);outline-offset:2px}\n      </style><span class="controls" role="toolbar" aria-label="图片阅读操作"><button type="button" data-action="toggle">原图</button><button type="button" data-action="zoom">放大</button>{0}<button type="button" data-action="explain">解读</button></span>',
-      animated ? '<button type="button" data-action="static-frame">当前帧</button>' : '',
-    ),
-  );
+  shadow.innerHTML = localizedMarkup(`
+      <style>
+        :host{all:initial} .controls{display:flex;gap:var(--reader-space-1);padding:var(--reader-space-1);border:1px solid var(--reader-color-outline);border-radius:var(--reader-radius-small);background:var(--reader-color-surface-raised);box-shadow:var(--reader-elevation-2);font:var(--reader-type-caption) var(--reader-font-family)}
+        button{min-height:36px;border:0;border-radius:var(--reader-radius-small);padding:8px 12px;background:transparent;color:var(--reader-color-primary);cursor:pointer;white-space:nowrap;font:500 var(--reader-type-label)/1.5 var(--reader-font-family);transition:background-color var(--reader-motion-fast)}button:hover{background:var(--reader-color-primary-container)}button:focus-visible{outline:2px solid var(--reader-color-primary);outline-offset:2px}
+      </style><span class="controls" role="toolbar" aria-label="图片阅读操作"><button type="button" data-action="toggle">原图</button><button type="button" data-action="zoom">放大</button>${animated ? '<button type="button" data-action="static-frame">当前帧</button>' : ''}<button type="button" data-action="explain">解读</button></span>`);
   const toggle = shadow.querySelector('[data-action="toggle"]') as HTMLButtonElement | null;
   let showingOriginal = false;
   toggle?.addEventListener('click', () => {

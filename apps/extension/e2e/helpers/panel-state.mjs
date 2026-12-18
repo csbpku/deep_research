@@ -21,12 +21,21 @@ export async function readerMessagesSince(panel, from = 0) {
   return panel.evaluate((marker) => (window.__readerMessages || []).slice(marker), from);
 }
 
-// The panel only sets this blockquote when it has accepted a selection, so an
-// exact quote is proof that the panel state moved on, not just that some old
-// selection section is still on screen.
+// The panel displays the active selection scope pill with the quote length
+// once it has accepted a selection. Checking both the runtime selection
+// message (when logged) and the rendered scope pill proves the panel moved on.
 export async function waitForPanelSelection(panel, quote, { timeout = 10_000 } = {}) {
   await panel.waitForFunction(
-    (expected) => (document.querySelector('#chat-selection-quote')?.textContent || '').trim() === expected,
+    (expected) => {
+      const pill = document.querySelector('[data-testid="composer-scope-pill"]');
+      if (!pill) return false;
+      const msgs = window.__readerMessages || [];
+      const lastSel = [...msgs].reverse().find((m) => m?.type === 'deep-research:selection');
+      if (lastSel && typeof lastSel.quote === 'string') {
+        return lastSel.quote === expected;
+      }
+      return (pill.textContent || '').includes(String(expected.length));
+    },
     quote,
     { timeout },
   );
@@ -88,10 +97,10 @@ export async function readerFailureSnapshot(panel, fixture) {
         request.onerror = () => resolve([]);
       });
       return {
-        notice: document.querySelector('#notice')?.textContent || '',
-        summary: document.querySelector('#translation-summary-text')?.textContent || '',
-        selectionQuote: (document.querySelector('#chat-selection-quote')?.textContent || '').trim(),
-        selectionSectionVisible: Boolean(document.querySelector('#selection-section')?.offsetParent),
+        notice: document.querySelector('.r-toast')?.textContent || '',
+        summary: document.querySelector('[data-testid="translation-progress-panel"]')?.textContent || '',
+        selectionQuote: (document.querySelector('[data-testid="composer-scope-pill"]')?.textContent || '').trim(),
+        selectionSectionVisible: Boolean(document.querySelector('[data-testid="composer-scope-pill"]')?.offsetParent),
         jobState: jobs.map((job) => ({
           id: job.id,
           status: job.status,

@@ -462,9 +462,10 @@ export function LibraryView() {
                           ))}
                         </div>
                       )}
-                      {askResult.warnings.length > 0 && (
-                        <p className="r-muted-text" style={{ margin: '6px 0 0' }}>
-                          {askResult.warnings.join(' ')}
+                      {(askResult.evidenceCount > 0 || askResult.warnings.length > 0) && (
+                        <p className="r-muted-text" data-testid="library-ask-status" style={{ margin: '6px 0 0' }}>
+                          {askResult.evidenceCount > 0 ? t('来自 {0} 条收藏证据。', askResult.evidenceCount) : ''}
+                          {askResult.warnings.length > 0 ? ` ${askResult.warnings.join(' ')}` : ''}
                         </p>
                       )}
                     </>

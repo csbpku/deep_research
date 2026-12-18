@@ -4,6 +4,7 @@ import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { chromium } from '../../web/node_modules/@playwright/test/index.mjs';
 import { join } from 'node:path';
 import { tempDir, tempPath } from './temp-paths.mjs';
+import { configureProvider, translateWholeArticle } from './panel-actions.mjs';
 
 const extensionPath = await mkdtemp(join(tempDir(), 'reader-dynamic-extension-'));
 await cp(new URL('../.output/chrome-mv3', import.meta.url).pathname, extensionPath, { recursive: true });
@@ -127,42 +128,42 @@ try {
     await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' });
     return tab.id;
   });
-  await panel.locator('#page-view').waitFor({ state: 'visible', timeout: 10_000 });
-  // The scope warning lives inside a collapsed disclosure, so the panel has
-  // to open it before the notice is visible.
-  await panel.locator('#scope-details .MuiAccordionSummary-root').click();
-  await panel.locator('#scope-notice').waitFor({ state: 'visible', timeout: 10_000 });
-  if (!(await panel.locator('#scope-notice').innerText()).includes('跨域 iframe')) throw new Error('跨域 iframe 范围限制没有显示');
-  await panel.locator('#settings-button').click();
-  await panel.locator('#provider-kind').selectOption('custom', { force: true });
-  await panel.locator('#provider-url').fill(`http://127.0.0.1:${providerPort}/v1`);
-  await panel.locator('#manual-model-settings .MuiAccordionSummary-root').click();
-  await panel.locator('#provider-model').fill('dynamic-reader');
-  await panel.locator('#provider-key').fill('dynamic-test-key');
-  await panel.locator('#save-settings').click();
-  await panel.locator('#settings-notice').waitFor({ state: 'visible', timeout: 10_000 });
-  await panel.locator('#close-settings').click();
-  await panel.locator('#chat-translate').click();
+  await panel.locator('[data-testid="onboarding-view"], [data-testid="study-view"]').first().waitFor({ state: 'visible', timeout: 10_000 });
+  const storedContext = await worker.evaluate(async (id) => {
+    const all = await chrome.storage.session.get(null);
+    return all[`readerContext:${id}`]?.context || null;
+  }, tabId);
+  if (!storedContext?.scopeWarnings?.some((w) => w.includes('跨域 iframe'))) {
+    throw new Error(`跨域 iframe 范围限制没有记录：${JSON.stringify(storedContext?.scopeWarnings)}`);
+  }
+  await configureProvider(panel, { url: `http://127.0.0.1:${providerPort}/v1`, model: 'dynamic-reader', key: 'dynamic-test-key' });
+  await panel.locator('.r-toast').filter({ hasText: '模型配置已保存' }).waitFor({ state: 'visible', timeout: 10_000 });
+  if (await panel.locator('[data-testid="settings-back-btn"]').count()) {
+    await panel.locator('[data-testid="settings-back-btn"]').click();
+  }
+  await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible', timeout: 10_000 });
+  await translateWholeArticle(panel);
 
   // Wait for the dynamically appended block to be translated. Its arrival
   // forces a new page snapshot while the old job may still contain a failure.
   await page.waitForSelector('#dynamic-block', { state: 'attached', timeout: 10_000 });
   await page.waitForFunction(() => Boolean(document.querySelector('#dynamic-block')?.nextElementSibling?.hasAttribute('data-deep-research-translation')), null, { timeout: 30_000 });
-  await panel.waitForFunction(() => document.querySelector('#progress-area')?.getAttribute('aria-busy') === 'false'
-    && ['completed', 'error'].includes(document.querySelector('#translation-summary')?.dataset.state), null, { timeout: 30_000 });
+  await panel.waitForFunction(() => {
+    const panelEl = document.querySelector('[data-testid="translation-progress-panel"]');
+    const toast = document.querySelector('.r-toast')?.textContent || '';
+    return toast.includes('全文翻译完成') || Boolean(document.querySelector('[data-testid="translation-failures"]')) || (panelEl && !panelEl.textContent?.includes('正在翻译'));
+  }, null, { timeout: 30_000 });
   if (failuresRemaining !== 0) {
     throw new Error(`预设的两次临时失败未触发：${JSON.stringify({ providerRequests, failuresRemaining })}`);
   }
   let recovery = 'automatic';
-  const failurePanel = panel.locator('#translation-failures');
+  const failurePanel = panel.locator('[data-testid="translation-failures"]');
   if (await failurePanel.isVisible()) {
     const failureText = await failurePanel.innerText();
     if (!failureText.includes('FAIL_DYNAMIC_ONCE')) throw new Error(`动态更新后失败列表丢失原失败项：${failureText}`);
     recovery = 'manual-retry';
-    await panel.locator('.translation-retry').first().click();
-    // Assert on the rendered rows: the phrase this used to check for is not
-    // part of the extension's copy, so the old condition never failed.
-    await panel.waitForFunction(() => !document.querySelector('#translation-failures .translation-failure-row'), null, { timeout: 30_000 });
+    await panel.locator('[data-testid^="translation-retry-"]').first().click();
+    await failurePanel.waitFor({ state: 'detached', timeout: 30_000 });
   } else {
     await page.waitForFunction(() => Boolean(document.querySelector('#fail-block')?.nextElementSibling?.hasAttribute('data-deep-research-translation')), null, { timeout: 30_000 });
   }
@@ -235,11 +236,13 @@ try {
   await resumed.goto(`chrome-extension://${extensionId}/sidepanel.html`);
   await page.bringToFront();
   await worker.evaluate(async (tabId) => chrome.tabs.sendMessage(tabId, { type: 'deep-research:request-page' }), tabId);
-  await resumed.waitForFunction(() => document.querySelector('#translation-failures')?.textContent?.includes('Removed footer ornament'), null, { timeout: 10_000 });
-  await resumed.locator('#chat-translate').click();
-  await resumed.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('全文翻译完成。'), null, { timeout: 15_000 });
+  await resumed.locator('[data-testid="topchrome-translate-btn"]').click();
+  await resumed.locator('[data-testid="translation-popover"]').waitFor({ state: 'visible', timeout: 10_000 });
+  await resumed.waitForFunction(() => document.querySelector('[data-testid="translation-failures"]')?.textContent?.includes('Removed footer ornament'), null, { timeout: 10_000 });
+  await resumed.locator('[data-trans-mode="stacked"]').click();
+  await resumed.locator('.r-toast').filter({ hasText: '全文翻译完成' }).waitFor({ state: 'visible', timeout: 15_000 });
   const reconciled = await storedJob();
-  if (reconciled.status !== 'completed' || reconciled.failedItems?.length || await resumed.locator('#translation-failures').isVisible()) throw new Error(`Removed image failure survived the full inventory: ${JSON.stringify(reconciled)}`);
+  if (reconciled.status !== 'completed' || reconciled.failedItems?.length || await resumed.locator('[data-testid="translation-failures"]').isVisible()) throw new Error(`Removed image failure survived the full inventory: ${JSON.stringify(reconciled)}`);
   await resumed.close();
   await storedJob({ ...reconciled, status: 'completed_with_errors', failedItems: [oldFailure], workerManaged: false });
   const fallback = await context.newPage();
@@ -259,11 +262,13 @@ try {
   });
   await page.bringToFront();
   await worker.evaluate(async (tabId) => chrome.tabs.sendMessage(tabId, { type: 'deep-research:request-page' }), tabId);
-  await fallback.waitForFunction(() => document.querySelector('#translation-failures')?.textContent?.includes('Removed footer ornament'), null, { timeout: 10_000 });
-  await fallback.locator('#chat-translate').click();
-  await fallback.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('全文翻译完成。'), null, { timeout: 15_000 });
+  await fallback.locator('[data-testid="topchrome-translate-btn"]').click();
+  await fallback.locator('[data-testid="translation-popover"]').waitFor({ state: 'visible', timeout: 10_000 });
+  await fallback.waitForFunction(() => document.querySelector('[data-testid="translation-failures"]')?.textContent?.includes('Removed footer ornament'), null, { timeout: 10_000 });
+  await fallback.locator('[data-trans-mode="stacked"]').click();
+  await fallback.locator('.r-toast').filter({ hasText: '全文翻译完成' }).waitFor({ state: 'visible', timeout: 15_000 });
   const fallbackJob = await storedJob();
-  if (fallbackJob.status !== 'completed' || fallbackJob.failedItems?.length || await fallback.locator('#translation-failures').isVisible()) throw new Error(`Fallback retained the removed image failure: ${JSON.stringify(fallbackJob)}`);
+  if (fallbackJob.status !== 'completed' || fallbackJob.failedItems?.length || await fallback.locator('[data-testid="translation-failures"]').isVisible()) throw new Error(`Fallback retained the removed image failure: ${JSON.stringify(fallbackJob)}`);
   if (await fallback.evaluate(() => window.scopeRecoveryFallbackAttempts) !== 1) throw new Error('Panel-local fallback was not exercised');
   if (providerRequests !== requestsBeforeScopeRecovery) throw new Error('Scope recovery unexpectedly called the model instead of reusing translations');
   console.log(JSON.stringify({ extensionId, tabId, failuresRemaining, recovery, final, scopeRecovery: { partialAndTruncatedPreserved: true, fullInventoryCleared: true, panelFallbackCleared: true, extraModelRequests: providerRequests - requestsBeforeScopeRecovery } }, null, 2));

@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import vm from 'node:vm';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { parseHTML } from 'linkedom';
 import { createLibraryDeletion, editTags, libraryFacets, libraryItems, libraryPage, LIBRARY_PAGE_SIZE } from './reader-library.js';
 import { readerStore } from './reader-store.js';
+import { loadTsModules } from './test-helpers/ts-module-loader.mjs';
 
 const items = (count, prefix) => Array.from({ length: count }, (_, index) => ({ id: `${prefix}-${index}`, title: `${prefix} ${index}`,
   createdAt: new Date(2026, 0, index + 1).toISOString(), document: { url: `https://example.test/${index}` }, anchor: { quote: `Source ${index}` } }));
@@ -113,88 +115,265 @@ test('real store undo retains the evidence anchor, personal note, answer and tag
   for (const key of ['id', 'url', 'document', 'quote', 'note', 'aiAnswer', 'tags', 'anchor', 'createdAt']) assert.deepEqual(restored[key], record[key]);
 });
 
-const source = readFileSync(new URL('./sidepanel.js', import.meta.url), 'utf8');
-const t = (message, ...values) => message.replace(/\{(\d+)\}/gu, (_, index) => String(values[index] ?? ''));
-function nodeMap() {
-  const nodes = new Map();
-  return id => {
-    if (!nodes.has(id)) nodes.set(id, { textContent: '', dataset: {}, disabled: false, visible: true,
-      classList: { remove() {} }, setAttribute() {}, removeAttribute() {}, focus() { this.focused = !this.disabled; },
-      replaceChildren(...items) { this.children = items; } });
-    return nodes.get(id);
+function setupDom() {
+  const dom = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>');
+  if (!('attachEvent' in dom.HTMLElement.prototype)) {
+    Object.defineProperties(dom.HTMLElement.prototype, {
+      attachEvent: { value: () => {}, configurable: true },
+      detachEvent: { value: () => {}, configurable: true },
+    });
+  }
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    Element: globalThis.Element,
+    Node: globalThis.Node,
+    Event: globalThis.Event,
+    CustomEvent: globalThis.CustomEvent,
+    KeyboardEvent: globalThis.KeyboardEvent,
+    IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
+  };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.document,
+    HTMLElement: dom.HTMLElement,
+    Element: dom.Element,
+    Node: dom.Node,
+    Event: dom.Event,
+    CustomEvent: dom.CustomEvent,
+    KeyboardEvent: dom.KeyboardEvent,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  return {
+    dom,
+    cleanup() {
+      for (const [key, value] of Object.entries(prev)) {
+        if (value === undefined) delete globalThis[key];
+        else globalThis[key] = value;
+      }
+    },
   };
 }
 
-test('the actual composer follows selection scope, resets to article and hides the starter for images', () => {
-  const $ = nodeMap();
-  const sandbox = { renderComposerReasoning() {}, $, t, document: { querySelector: () => ({ dataset: { workspaceView: 'chat' } }) },
-    activeDiscussionContext: () => ({ selection: { quote: 'Selected source' } }), updateTranslationLanguageUi() {},
-    pageReadDescriptor: () => ({ label: 'Ready', detail: '' }), show: (element, visible) => { element.visible = visible; },
-    imageContext: { image: {} }, contextHasReadableBody: () => true, discussionScopeLabel: scope => scope, discussionScopeShortLabel: scope => scope,
-    fitComposerInput() {}, readingMode: 'local', provider: { model: 'test' }, updateSendAvailability() {}, discussionRunning: false };
-  vm.createContext(sandbox);
-  vm.runInContext(source.slice(source.indexOf('function renderPersistentComposer('), source.indexOf('function platformModeReady(')), sandbox);
-  for (const [scope, label, visible] of [['page', '文章讲了什么？', true], ['selection', '这段讲了什么？', true], ['page', '文章讲了什么？', true], ['image', '文章讲了什么？', false]]) {
-    sandbox.scope = scope;
-    vm.runInContext('renderPersistentComposer(scope)', sandbox);
-    assert.equal($('starter-summary').textContent, label);
-    assert.equal($('starter-summary').visible, visible);
+test('the actual composer follows selection scope, resets to article and switches to image scope', async () => {
+  const { dom, cleanup } = setupDom();
+  const [
+    { ReaderProvider, useReader },
+    { Composer },
+    { ChatStream },
+    { createLocalBackend },
+  ] = await loadTsModules([
+    'src/sidepanel/state/ReaderContext.tsx',
+    'src/sidepanel/components/Composer.tsx',
+    'src/sidepanel/components/ChatStream.tsx',
+    'src/backend/local-backend.ts',
+  ]);
+  const backend = createLocalBackend(readerStore);
+  let ctxRef = null;
+  function Probe() {
+    ctxRef = useReader();
+    return null;
+  }
+  const container = dom.document.getElementById('root');
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        React.createElement(
+          ReaderProvider,
+          {
+            flavor: 'standalone',
+            backend,
+            initialState: {
+              activeTab: 'study',
+              onboardingCompleted: true,
+              pageContext: { url: 'https://example.test/article', title: 'Article', body: 'Paragraph body' },
+              selectionContext: { url: 'https://example.test/article', selection: { quote: 'Selected quote' } },
+              imageContext: { url: 'https://example.test/article', image: { src: 'https://example.test/fig.png', alt: 'Figure 1' } },
+            },
+          },
+          React.createElement(Probe),
+          React.createElement(ChatStream),
+          React.createElement(Composer),
+        ),
+      );
+    });
+    assert.ok(dom.document.querySelector('[data-testid="study-empty-starter"]'));
+    assert.match(dom.document.querySelector('[data-testid="composer-scope-pill"]')?.textContent || '', /选段|Selection/);
+    await act(async () => {
+      dom.document.querySelector('[data-testid="clear-scope-btn"]').click();
+    });
+    // Selection cleared -> falls back to imageContext when present
+    assert.match(dom.document.querySelector('[data-testid="composer-scope-pill"]')?.textContent || '', /图示|Figure/);
+    await act(async () => {
+      dom.document.querySelector('[data-testid="clear-scope-btn"]').click();
+    });
+    // Image cleared -> resets to full article scope
+    assert.equal(dom.document.querySelector('[data-testid="composer-scope-pill"]'), null);
+    assert.match(dom.document.querySelector('[data-testid="composer-scope-row"]')?.textContent || '', /整篇正文|Full article/);
+    // Starter chips remain available on empty study chat
+    assert.ok(dom.document.querySelector('[data-testid="study-empty-starter"]'));
+    assert.ok(ctxRef);
+  } finally {
+    await act(async () => root.unmount());
+    cleanup();
   }
 });
 
-test('the actual deletion controller honors cancel and exposes working undo after confirmation', async () => {
-  const store = memoryStore();
-  const $ = nodeMap();
-  store.insights.set('a', { id: 'a', title: 'Saved evidence' });
-  const deletion = createLibraryDeletion(store);
-  const refreshed = [];
-  const sandbox = { $, t, libraryDeletion: deletion, libraryMutationBusy: false, pageContext: { url: 'https://example.test' }, documentContext: null, selectionContext: null,
-    applyAnnotationsForContext: async context => refreshed.push(context.url),
-    show: (element, visible) => { element.visible = visible; }, updateLibrary: async () => {},
-    window: { confirm: () => false }, record: store.insights.get('a') };
-  vm.createContext(sandbox);
-  vm.runInContext(source.slice(source.indexOf('function setLibraryNotice('), source.indexOf('async function openKnowledgeUrl(')), sandbox);
-  await vm.runInContext("deleteLibraryRecord('insight', record)", sandbox);
-  assert.equal(store.insights.has('a'), true);
-  assert.equal(deletion.count, 0);
-  assert.equal(refreshed.length, 0);
-  sandbox.window.confirm = () => true;
-  await vm.runInContext("deleteLibraryRecord('insight', record)", sandbox);
-  assert.equal(store.insights.has('a'), false);
-  assert.equal($('undo-library-delete').visible, true);
-  assert.equal($('undo-library-delete').focused, true);
-  assert.match($('library-notice-text').textContent, /Saved evidence/);
-  assert.equal(refreshed.length, 1);
-  await vm.runInContext('undoLibraryDelete()', sandbox);
-  assert.equal(store.insights.has('a'), true);
-  assert.equal($('undo-library-delete').visible, false);
-  assert.equal(refreshed.length, 2);
+test('the actual LibraryView deletion controller honors cancel and exposes working undo after confirmation', async () => {
+  const { dom, cleanup } = setupDom();
+  const [
+    { ReaderProvider },
+    { LibraryView },
+    { createLocalBackend },
+  ] = await loadTsModules([
+    'src/sidepanel/state/ReaderContext.tsx',
+    'src/sidepanel/components/LibraryView.tsx',
+    'src/backend/local-backend.ts',
+  ]);
+  await readerStore.clearAll();
+  const saved = await readerStore.saveInsight({
+    id: 'a',
+    url: 'https://example.test',
+    title: 'Saved evidence',
+    quote: 'Source quote',
+    note: 'My note',
+    tags: ['review'],
+  });
+  const backend = createLocalBackend(readerStore);
+  const initialNote = {
+    id: saved.id,
+    kind: 'insight',
+    url: saved.url,
+    title: saved.title,
+    quote: saved.quote,
+    note: saved.note,
+    tags: saved.tags,
+    createdAt: saved.createdAt,
+    updatedAt: saved.updatedAt,
+    synced: false,
+  };
+  const container = dom.document.getElementById('root');
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        React.createElement(
+          ReaderProvider,
+          {
+            flavor: 'standalone',
+            backend,
+            initialState: {
+              activeTab: 'library',
+              onboardingCompleted: true,
+              notes: [initialNote],
+            },
+          },
+          React.createElement(LibraryView),
+        ),
+      );
+    });
+    // Step 1: click delete -> cancel
+    await act(async () => {
+      dom.document.querySelector('[data-testid="library-delete-a"]').click();
+    });
+    const confirmBtn = dom.document.querySelector('[data-testid="library-confirm-delete-a"]');
+    assert.ok(confirmBtn);
+    await act(async () => {
+      confirmBtn.nextElementSibling.click();
+    });
+    assert.ok(await readerStore.getInsight('a'));
+    assert.equal(dom.document.querySelector('[data-testid="library-undo-delete-btn"]'), null);
+    // Step 2: click delete -> confirm -> undo
+    await act(async () => {
+      dom.document.querySelector('[data-testid="library-delete-a"]').click();
+    });
+    await act(async () => {
+      dom.document.querySelector('[data-testid="library-confirm-delete-a"]').click();
+    });
+    assert.equal(await readerStore.getInsight('a'), null);
+    const undoBtn = dom.document.querySelector('[data-testid="library-undo-delete-btn"]');
+    assert.ok(undoBtn, 'undo delete button must be exposed after confirmation');
+    await act(async () => {
+      undoBtn.click();
+    });
+    assert.ok(await readerStore.getInsight('a'));
+    assert.equal(dom.document.querySelector('[data-testid="library-undo-delete-btn"]'), null);
+  } finally {
+    await act(async () => root.unmount());
+    await readerStore.clearAll();
+    cleanup();
+  }
 });
 
-test('late collection reads cannot overwrite a newer filter result', async () => {
-  const $ = nodeMap();
+test('late collection reads cannot overwrite a newer reloadLibrary result', async () => {
+  const { dom, cleanup } = setupDom();
+  const [
+    { ReaderProvider, useReader },
+    { LibraryView },
+    { createLocalBackend },
+  ] = await loadTsModules([
+    'src/sidepanel/state/ReaderContext.tsx',
+    'src/sidepanel/components/LibraryView.tsx',
+    'src/backend/local-backend.ts',
+  ]);
   const pending = [];
-  const rendered = [];
-  const sandbox = { $, t, libraryPage, libraryItems, libraryFacets, LIBRARY_PAGE_SIZE,
-    readingMode: 'local',
-    // The tag menu builds native <option> elements; the panel always has DOM,
-    // this harness models just enough of it.
-    Option: class { constructor(text, value) { this.text = text; this.value = value; } }, libraryView: { query: '', kind: 'all', page: 1, tag: '' }, libraryRenderRequest: 0,
-    updatePageKnowledge: async () => {}, readerStore: { listInsights: () => new Promise(resolve => pending.push(resolve)), listAnnotations: async () => [] },
-    renderMaterialRecords: (_host, records) => rendered.push(records), show: (element, visible) => { element.visible = visible; },
-    setLibraryNotice: message => assert.fail(message) };
-  vm.createContext(sandbox);
-  vm.runInContext(source.slice(source.indexOf('async function updateLibrary('), source.indexOf('function setLibraryNotice(')), sandbox);
-  const oldRead = vm.runInContext('updateLibrary()', sandbox);
-  sandbox.libraryView.query = 'new';
-  const newRead = vm.runInContext('updateLibrary()', sandbox);
-  pending[1]([{ id: 'new', title: 'new result' }]);
-  await newRead;
-  pending[0]([{ id: 'old', title: 'old result' }]);
-  await oldRead;
-  assert.equal(rendered.length, 1);
-  assert.equal(rendered[0][0].key, 'insight:new');
-  assert.match($('library-summary').textContent, /1/);
+  const baseBackend = createLocalBackend(readerStore);
+  const backend = {
+    ...baseBackend,
+    listKnowledge: () => new Promise((resolve) => pending.push(resolve)),
+    listSessions: async () => [],
+  };
+  let ctxRef = null;
+  function Probe() {
+    ctxRef = useReader();
+    return null;
+  }
+  const container = dom.document.getElementById('root');
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        React.createElement(
+          ReaderProvider,
+          { flavor: 'standalone', backend, initialState: { activeTab: 'library', onboardingCompleted: true } },
+          React.createElement(Probe),
+          React.createElement(LibraryView),
+        ),
+      );
+    });
+    let firstRead;
+    let secondRead;
+    await act(async () => {
+      firstRead = ctxRef.reloadLibrary();
+      secondRead = ctxRef.reloadLibrary();
+    });
+    assert.equal(pending.length, 2);
+    const firstResolve = pending[0];
+    const lastResolve = pending[1];
+    await act(async () => {
+      lastResolve([{
+        id: 'new', kind: 'insight', url: 'https://example.test/new', title: 'new result', quote: '',
+        note: '', tags: [], createdAt: '2026-01-02T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z', synced: false,
+      }]);
+      await secondRead;
+    });
+    await act(async () => {
+      firstResolve([{
+        id: 'old', kind: 'insight', url: 'https://example.test/old', title: 'old result', quote: '',
+        note: '', tags: [], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', synced: false,
+      }]);
+      await firstRead;
+    });
+    assert.equal(ctxRef.notes.length, 1);
+    assert.equal(ctxRef.notes[0].id, 'new');
+    assert.ok(dom.document.querySelector('[data-testid="library-note-new"]'));
+    assert.equal(dom.document.querySelector('[data-testid="library-note-old"]'), null);
+  } finally {
+    await act(async () => root.unmount());
+    cleanup();
+  }
 });
 
 // ---------------------------------------------------------------------------
