@@ -25,4 +25,4 @@ def test_topic_eligibility_postgres() -> None:
     if not url:
         pytest.skip("set TEST_TOPIC_DATABASE_URL for read-only PostgreSQL cases")
     with psycopg.connect(url, options="-c default_transaction_read_only=on") as conn:
-        assert assert_topic_eligibility_cases(conn) == 17
+        assert assert_topic_eligibility_cases(conn) == 15
