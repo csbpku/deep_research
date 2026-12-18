@@ -1806,3 +1806,72 @@ test('cold selection-action preserves readerPendingSelectionAction until hydrati
     cleanup();
   }
 });
+
+test('saveTurnKnowledge with selection anchor sets highlight=false and updateKnowledgeNote preserves highlight=false', async () => {
+  await readerStore.clearAll();
+  const prevChrome = (globalThis as any).chrome;
+  const { dom, cleanup } = setupDom();
+  (globalThis as any).chrome = {
+    runtime: { sendMessage: async () => ({ ok: true }), onMessage: { addListener() {}, removeListener() {} } },
+    storage: {
+      local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+  };
+  let latestCtx: any = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+  const backend = createLocalBackend({ flavor: 'standalone', store: readerStore });
+  const root = createRoot(dom.document.getElementById('root')!);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={backend}
+          initialState={{
+            flavor: 'standalone',
+            onboardingOpen: false,
+            activeTab: 'study',
+            pageContext: { url: 'https://example.com/turn-hl', title: 'Turn HL', contentHash: 'h-turn' },
+            selectionContext: {
+              url: 'https://example.com/turn-hl',
+              title: 'Turn HL',
+              contentHash: 'h-turn',
+              selection: { quote: 'Bounded queue', contentHash: 'h-turn' },
+            },
+            turns: [
+              { id: 'u-hl', role: 'user', content: 'Why?' },
+              { id: 'a-hl', role: 'assistant', content: 'Because queues bound work.' },
+            ],
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+    let savedRecord: any = null;
+    await act(async () => {
+      savedRecord = await latestCtx.saveTurnKnowledge('a-hl');
+    });
+    assert.ok(savedRecord?.id);
+    assert.equal(savedRecord.highlight, false, 'saving a chat turn must not mark highlight=true even with anchor + contentHash');
+
+    let updatedRecord: any = null;
+    await act(async () => {
+      updatedRecord = await latestCtx.updateKnowledgeNote(savedRecord.id, 'Edited card note', ['tag-a']);
+    });
+    assert.equal(updatedRecord?.highlight, false, 'updating note/tags on a saved turn must preserve highlight=false');
+
+    const stored = await readerStore.getInsight(savedRecord.id);
+    assert.equal(stored?.highlight, false);
+  } finally {
+    await act(async () => root.unmount());
+    await readerStore.clearAll();
+    if (prevChrome === undefined) delete (globalThis as any).chrome;
+    else (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});

@@ -2779,11 +2779,11 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           ...(existing?.aiAnswer ? { aiAnswer: existing.aiAnswer } : {}),
           ...(existing?.anchor ? { anchor: existing.anchor } : {}),
           documentVersion: existing ? (existing.documentVersion ?? null) : (ctx?.contentHash ?? null),
+          highlight: typeof existing?.highlight === 'boolean' ? existing.highlight : false,
         });
-        setNotes((prev) => {
-          const rest = prev.filter((item) => item.id !== saved.id);
-          return [saved, ...rest];
-        });
+        const nextNotes = [saved, ...notesRef.current.filter((item) => item.id !== saved.id)];
+        notesRef.current = nextNotes;
+        setNotes(nextNotes);
         showToast(t('笔记已更新'), 'success');
         return saved;
       } catch (error) {
@@ -2849,6 +2849,11 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       turnsRef.current = nextOptimisticTurns;
       setTurns(nextOptimisticTurns);
 
+      const existingSaved =
+        prevSavedId && !prevSavedId.startsWith('pending-')
+          ? notesRef.current.find((item) => item.id === prevSavedId)
+          : undefined;
+
       const savePromise = (async (): Promise<KnowledgeRecord | null> => {
         try {
           const saved = await getKnowledgeBackend().saveKnowledge({
@@ -2861,6 +2866,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
             tags: overrides?.tags ?? [],
             ...(anchor ? { anchor } : {}),
             documentVersion: ctx.contentHash ?? null,
+            highlight: typeof existingSaved?.highlight === 'boolean' ? existingSaved.highlight : false,
             ...(pageBriefRef.current?.radar?.summaryId
               ? { radarSummaryId: pageBriefRef.current.radar.summaryId }
               : ctx.radarSummaryId || ctx.entrySummaryId
@@ -2873,10 +2879,9 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           );
           turnsRef.current = finalizedTurns;
           setTurns(finalizedTurns);
-          setNotes((prev) => {
-            const rest = prev.filter((item) => item.id !== saved.id);
-            return [saved, ...rest];
-          });
+          const nextNotes = [saved, ...notesRef.current.filter((item) => item.id !== saved.id)];
+          notesRef.current = nextNotes;
+          setNotes(nextNotes);
           showToast(
             saved.source === 'synced' ? t('已存为知识卡并同步至研究库') : t('已保存到本地知识库'),
             'success',

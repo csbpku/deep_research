@@ -205,7 +205,11 @@ export function createLocalBackend(options: LocalBackendOptions = {}): ReaderBac
             title: input.title,
             version,
           },
-          highlight: input.highlight ?? Boolean(input.anchor && version),
+          highlight:
+            input.highlight ??
+            (typeof existing?.highlight === 'boolean'
+              ? existing.highlight
+              : Boolean(input.anchor && version)),
           ...(radarSummaryId ? { radarSummaryId } : {}),
           ...(existing?.createdAt ? { createdAt: existing.createdAt } : {}),
           ...(existing?.platformResearchId ? { platformResearchId: existing.platformResearchId } : {}),
