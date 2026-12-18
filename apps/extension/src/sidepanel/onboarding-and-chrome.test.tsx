@@ -1990,3 +1990,122 @@ test('sendQuestion preserves explain action and syncs session to platform backen
     cleanup();
   }
 });
+
+test('follow-up sendQuestion is not blocked while previous turn post-answer syncSession is still pending', async () => {
+  await readerStore.clearAll();
+  const pageUrl = 'https://example.com/non-blocking-sync';
+  await readerStore.saveSession({
+    id: 'sess-nb-1',
+    url: pageUrl,
+    title: 'Non-blocking Sync',
+    version: 'h-nb-1',
+    discussion: [
+      { id: 't1', role: 'user', content: 'Q1' },
+      { id: 't2', role: 'assistant', content: 'A1' },
+    ],
+  });
+
+  const { dom, cleanup } = setupDom();
+  const prevChrome = (globalThis as any).chrome;
+  const startedInputs: any[] = [];
+  (globalThis as any).chrome = {
+    storage: {
+      local: { get: async () => ({ readerToken: 'tok-nb', readerPlatformUrl: 'http://127.0.0.1:41999' }), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+    },
+    runtime: {
+      sendMessage: async (msg: any) => {
+        if (msg?.type === 'deep-research:answer-start') {
+          startedInputs.push(msg.input);
+          return { ok: true, id: msg.input.id };
+        }
+        if (msg?.type === 'deep-research:answer-state') {
+          return { id: msg.id, status: 'completed', result: { answer: 'Answer ready.' } };
+        }
+        return { ok: true };
+      },
+      onMessage: { addListener() {}, removeListener() {} },
+    },
+    tabs: { query: async () => [] },
+  };
+
+  let releaseFirstSync: () => void = () => {};
+  let syncCalls = 0;
+  const baseBackend = createLocalBackend({ flavor: 'full', store: readerStore });
+  const slowSyncBackend: ReaderBackend = {
+    ...baseBackend,
+    flavor: 'full',
+    getCapabilities() {
+      return {
+        ...baseBackend.getCapabilities(),
+        canConnectPlatform: true,
+        crossDeviceSession: true,
+      };
+    },
+    async syncSession(session) {
+      syncCalls += 1;
+      if (syncCalls === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirstSync = resolve;
+        });
+      }
+      return baseBackend.syncSession(session);
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={slowSyncBackend}
+          initialState={{
+            onboardingOpen: false,
+            readingMode: 'platform',
+            account: { connected: true, origin: 'http://127.0.0.1:41999' },
+            pageContext: {
+              url: pageUrl,
+              title: 'Non-blocking Sync',
+              contentHash: 'h-nb-1',
+            },
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    await act(async () => {
+      void latestCtx!.sendQuestion('First question', { scope: 'page', intent: 'summary' });
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    // While Turn 1 syncSession is still pending, activeAnswerTask must be cleared
+    // and Turn 2 must start immediately without blocking.
+    assert.equal(latestCtx!.activeAnswerTask, null);
+
+    await act(async () => {
+      await latestCtx!.sendQuestion('Follow-up explain', { scope: 'selection', intent: 'explain' });
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    assert.equal(startedInputs.length, 2);
+    assert.equal(startedInputs[1].action, 'explain');
+  } finally {
+    releaseFirstSync();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+      root.unmount();
+    });
+    await readerStore.clearAll();
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});

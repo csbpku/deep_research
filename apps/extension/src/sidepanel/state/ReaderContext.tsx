@@ -2344,6 +2344,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           : scope === 'image' && activeImg
             ? t('图示')
             : undefined);
+      let answerSucceeded = false;
+      let completedLocalSession: any = null;
       try {
         await requestAnswerTask(
           {
@@ -2390,42 +2392,19 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
             },
           },
         );
-        await hydratePageSession(ctx);
+        completedLocalSession = await getStoreReadingSession(
+          ctx.url,
+          ctx.contentHash || null,
+        ).catch(() => null);
         if (
-          readingModeRef.current === 'platform' &&
-          capabilities.crossDeviceSession &&
-          syncPrefsRef.current.crossDeviceSession
+          completedLocalSession?.discussion &&
+          pageContextRef.current?.url === ctx.url
         ) {
-          const localSession = await getStoreReadingSession(
-            ctx.url,
-            ctx.contentHash || null,
-          ).catch(() => null);
-          const syncedTurns = localSession?.discussion
-            ? normalizeReadingTurns(localSession.discussion)
-            : turnsRef.current;
-          await backend
-            .syncSession({
-              id:
-                localSession?.id ||
-                `${readerStore.pageKey(ctx.url)}::${ctx.contentHash || 'latest'}`,
-              url: ctx.url,
-              title: localSession?.title || ctx.title || ctx.url,
-              version: ctx.contentHash ?? localSession?.version ?? null,
-              stale: Boolean(localSession?.stale),
-              turns: syncedTurns,
-              discussionScope: scope,
-              selection: activeSel?.selection ?? localSession?.selection ?? null,
-              radarSummaryId:
-                pageBriefRef.current?.radar?.summaryId ||
-                ctx.radarSummaryId ||
-                ctx.entrySummaryId ||
-                localSession?.radarSummaryId ||
-                null,
-              updatedAt: localSession?.updatedAt || new Date().toISOString(),
-            })
-            .catch(() => {});
+          const nextTurns = normalizeReadingTurns(completedLocalSession.discussion);
+          turnsRef.current = nextTurns;
+          setTurns(nextTurns);
         }
-        await reloadLibrary();
+        answerSucceeded = true;
       } catch (error: any) {
         if (error?.name !== 'AbortError') {
           showToast(error instanceof Error ? error.message : t('回答未完成，请重试'), 'error');
@@ -2437,6 +2416,40 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           setActiveAnswerTask(null);
         }
       }
+
+      if (!answerSucceeded) return;
+      if (
+        readingModeRef.current === 'platform' &&
+        capabilities.crossDeviceSession &&
+        syncPrefsRef.current.crossDeviceSession
+      ) {
+        const syncedTurns = completedLocalSession?.discussion
+          ? normalizeReadingTurns(completedLocalSession.discussion)
+          : turnsRef.current;
+        void backend
+          .syncSession({
+            id:
+              completedLocalSession?.id ||
+              `${readerStore.pageKey(ctx.url)}::${ctx.contentHash || 'latest'}`,
+            url: ctx.url,
+            title: completedLocalSession?.title || ctx.title || ctx.url,
+            version: ctx.contentHash ?? completedLocalSession?.version ?? null,
+            stale: Boolean(completedLocalSession?.stale),
+            turns: syncedTurns,
+            discussionScope: scope,
+            selection: activeSel?.selection ?? completedLocalSession?.selection ?? null,
+            radarSummaryId:
+              pageBriefRef.current?.radar?.summaryId ||
+              ctx.radarSummaryId ||
+              ctx.entrySummaryId ||
+              completedLocalSession?.radarSummaryId ||
+              null,
+            updatedAt: completedLocalSession?.updatedAt || new Date().toISOString(),
+          })
+          .catch(() => {});
+      }
+      void hydratePageSession(ctx);
+      void reloadLibrary();
     },
     [
       readingMode,
