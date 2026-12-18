@@ -497,9 +497,9 @@ export function initContentScript(): void {
         return;
       }
       const schedule =
-        typeof requestAnimationFrame === 'function'
+        typeof requestAnimationFrame === 'function' && !document.hidden
           ? requestAnimationFrame
-          : (cb: () => void) => queueMicrotask(cb);
+          : (cb: () => void) => setTimeout(cb, 0);
       schedule(() => {
         const result = applyTextTranslations(translations);
         sendResponse?.(result);

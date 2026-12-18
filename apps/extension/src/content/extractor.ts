@@ -715,13 +715,31 @@ export function extractPageContext({
   };
 }
 
+function fallbackHexDigest(text: string): string {
+  const seeds = [
+    0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35,
+    0x27d4eb2f, 0x165667b1, 0x94d049bb, 0xbf58476d,
+  ];
+  const state = seeds.slice();
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    for (let lane = 0; lane < state.length; lane += 1) {
+      let h = (state[lane] ?? 0) ^ (code + lane * 31 + i);
+      h = Math.imul(h, 0x01000193);
+      h ^= h >>> 13;
+      state[lane] = h >>> 0;
+    }
+  }
+  return state.map((n) => n.toString(16).padStart(8, '0')).join('');
+}
+
 export async function contentHash(text: string): Promise<string | undefined> {
   try {
-    if (!globalThis.crypto?.subtle) return undefined;
+    if (!globalThis.crypto?.subtle) return fallbackHexDigest(text);
     const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
     return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
   } catch {
-    return undefined;
+    return fallbackHexDigest(text);
   }
 }
 

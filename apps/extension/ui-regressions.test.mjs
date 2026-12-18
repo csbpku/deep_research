@@ -1669,3 +1669,95 @@ test('a model list that resolves after a newer settings action keeps consistent 
     cleanup();
   }
 });
+
+test('executeTranslationJob skips cancelled status/event when aborted for a pending dynamic snapshot and translates new blocks', async () => {
+  const background = readFileSync(new URL('./background.js', import.meta.url), 'utf8');
+  const fnSource = extract(background, 'async function executeTranslationJob(', '\nfunction cancelTranslationJob(');
+  const translationJobs = new Map();
+  let savedJob = null;
+  let deletedInputs = 0;
+  const commits = [];
+  const events = [];
+  const appliedIds = [];
+  let releaseFirst;
+  const firstInFlight = new Promise((resolve) => { releaseFirst = resolve; });
+  let translateCall = 0;
+
+  const sandbox = {
+    translationJobs,
+    AbortController,
+    DOMException,
+    Map,
+    Set,
+    Math,
+    Date,
+    Promise,
+    JSON,
+    Number,
+    Array,
+    queueMicrotask,
+    translationConfiguration: async () => ({ glossaryPrompt: '', translationModel: '' }),
+    boundTaskContext: (context) => context,
+    mergeTranslationFailures,
+    mergeProcessedIds: (prev = [], next = []) => [...new Set([...prev, ...next])],
+    loadProvider: async () => ({ providerKind: 'custom', baseUrl: 'http://127.0.0.1:41999/v1', model: 'm1', apiKey: '' }),
+    providerReady: () => true,
+    makeDocument: (ctx) => ({ url: ctx.url, title: ctx.title || '', blocks: ctx.blocks || [] }),
+    createResultBatcher: () => ({ add: async () => {}, flush: async () => {} }),
+    applyTextTranslations: async (items) => {
+      items.forEach((item) => appliedIds.push(item.id));
+      return items.map((item) => ({ id: item.id, text: item.text }));
+    },
+    sendToTab: async () => ({ ok: true }),
+    estimateTranslation: () => ({ requests: 0, chars: 0, tokens: 0 }),
+    recordReaderUsage: async () => {},
+    summarizeFailure: (item, kind) => ({ id: item.id, kind, error: item.error || 'err' }),
+    commitJob: async (job, patch) => {
+      Object.assign(job, patch);
+      savedJob = { ...job };
+      commits.push({ ...job });
+    },
+    patchJob: (job, patch) => {
+      Object.assign(job, patch);
+      savedJob = { ...job };
+    },
+    sendWorkerEvent: async (event) => { events.push(event); },
+    readerStore: {
+      getJob: async () => savedJob,
+      saveJob: async (job) => { savedJob = { ...job }; },
+      saveTaskInput: async () => {},
+      deleteTaskInput: async () => { deletedInputs += 1; },
+    },
+    translateBlocks: async (_provider, _doc, blocks, opts) => {
+      translateCall += 1;
+      if (translateCall === 1) {
+        await firstInFlight;
+        if (opts.signal?.aborted) throw new DOMException('Aborted for pending snapshot', 'AbortError');
+      }
+      return blocks.map((b) => ({ id: b.id, text: `译：${b.text}` }));
+    },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(fnSource, sandbox);
+
+  const firstRun = vm.runInContext(
+    "executeTranslationJob({ jobId: 'dyn-job', tabId: 7, context: { url: 'https://example.com/dyn', contentHash: 'h1', full: true, blocks: [{ id: 'b1', text: 'One', kind: 'paragraph' }], images: [] } })",
+    sandbox,
+  );
+  await new Promise((r) => setTimeout(r, 15));
+  await vm.runInContext(
+    "executeTranslationJob({ jobId: 'dyn-job', tabId: 7, context: { url: 'https://example.com/dyn', contentHash: 'h2', full: true, blocks: [{ id: 'b1', text: 'One', kind: 'paragraph' }, { id: 'b2', text: 'Dynamic', kind: 'paragraph' }], images: [] } })",
+    sandbox,
+  );
+  releaseFirst();
+  await firstRun;
+  await new Promise((r) => setTimeout(r, 30));
+
+  const completeEvents = events.filter((e) => e.type === 'deep-research:translation-complete');
+  assert.equal(commits.some((c) => c.status === 'cancelled'), false, 'pending handoff must not commit cancelled status');
+  assert.equal(deletedInputs, 1, 'task input must only be deleted once the replacement run finishes');
+  assert.equal(completeEvents.length, 1);
+  assert.equal(completeEvents[0].cancelled, undefined);
+  assert.equal(completeEvents[0].job.status, 'completed');
+  assert.equal(appliedIds.includes('b2'), true, 'dynamic block b2 must be translated');
+});

@@ -160,11 +160,16 @@ try {
 
   // 3. A short selection translation must not reserve a half-screen panel.
   const panel = await context.newPage();
-  await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
+  await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'load' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
-  await panel.evaluate(async () => {
+  await panel.evaluate(async (providerBaseUrl) => {
     await new Promise((resolve, reject) => {
       const request = indexedDB.open('deep-research-reader');
+      globalThis.__e2eSeedRefs = { request };
+      const done = (fn, arg) => {
+        delete globalThis.__e2eSeedRefs;
+        fn(arg);
+      };
       request.onupgradeneeded = () => {
         const database = request.result;
         ['sessions', 'insights', 'annotations', 'settings', 'cache', 'jobs', 'taskInputs']
@@ -173,18 +178,19 @@ try {
       request.onsuccess = () => {
         const database = request.result;
         const transaction = database.transaction('settings', 'readwrite');
+        globalThis.__e2eSeedRefs = { request, database, transaction };
         transaction.objectStore('settings').put({
           id: 'provider',
-          value: { providerKind: 'custom', baseUrl: `http://127.0.0.1:${port}/v1`, model: 'gpt-4o-mini', apiKey: '' },
+          value: { providerKind: 'custom', baseUrl: providerBaseUrl, model: 'gpt-4o-mini', apiKey: '' },
           updatedAt: new Date().toISOString(),
         });
-        transaction.oncomplete = () => { database.close(); resolve(); };
-        transaction.onerror = () => reject(transaction.error);
+        transaction.oncomplete = () => { database.close(); done(resolve); };
+        transaction.onerror = () => { database.close(); done(reject, transaction.error); };
       };
-      request.onerror = () => reject(request.error);
+      request.onerror = () => done(reject, request.error);
     });
-  });
-  await panel.reload({ waitUntil: 'domcontentloaded' });
+  }, `http://127.0.0.1:${port}/v1`);
+  await panel.reload({ waitUntil: 'load' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
   await inject(worker, article);
   await panel.locator('[data-testid="context-ribbon"]').waitFor({ state: 'visible', timeout: 10_000 });

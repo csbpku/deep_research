@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createRoot } from 'react-dom/client';
 import { parseHTML } from 'linkedom';
 
-import { t } from '../../i18n.js';
+import { initializeLocale, setUiLanguage, t } from '../../i18n.js';
 import { readerStore } from '../../reader-store.js';
 import { ReaderProvider, useReader } from './state/ReaderContext.tsx';
 import { TopChrome } from './components/TopChrome.tsx';
@@ -1462,6 +1462,162 @@ test('TranslationPopover keeps completed progress panel visible with image tally
     await act(async () => {
       root.unmount();
     });
+    cleanup();
+  }
+});
+
+test('updateKnowledgeNote preserves existing documentVersion null without borrowing current page contentHash', async () => {
+  await readerStore.clearAll();
+  const { dom, cleanup } = setupDom();
+  const baseBackend = createLocalBackend({ flavor: 'standalone', store: readerStore });
+  const savedPayloads: any[] = [];
+  const spyBackend: ReaderBackend = {
+    ...baseBackend,
+    async saveKnowledge(payload) {
+      savedPayloads.push(payload);
+      return baseBackend.saveKnowledge(payload);
+    },
+  };
+  await baseBackend.saveKnowledge({
+    id: 'note-null-ver',
+    url: 'https://example.com/article',
+    title: 'Article Title',
+    quote: 'Original quote',
+    note: 'Initial note',
+    tags: ['v0'],
+    documentVersion: null,
+  });
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={spyBackend}
+          initialState={{
+            onboardingOpen: false,
+            pageContext: {
+              url: 'https://example.com/article',
+              title: 'Article Title',
+              contentHash: 'new-page-hash',
+            },
+            notes: await baseBackend.listKnowledge(),
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    await act(async () => {
+      await latestCtx!.updateKnowledgeNote('note-null-ver', 'Updated note text', ['v1']);
+    });
+
+    assert.equal(savedPayloads.length, 1);
+    assert.equal(savedPayloads[0].documentVersion, null);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    await readerStore.clearAll();
+    cleanup();
+  }
+});
+
+test('summary prompt uses localized Chinese/English copy containing 核心结论 in zh-CN', async () => {
+  const { dom, cleanup } = setupDom();
+  const prevChrome = (globalThis as any).chrome;
+  const sentRuntimeMsgs: any[] = [];
+  const storageState: Record<string, unknown> = {};
+  (globalThis as any).chrome = {
+    storage: {
+      local: {
+        get: async (key: string) =>
+          typeof key === 'string' ? { [key]: storageState[key] } : { ...storageState },
+        set: async (patch: Record<string, unknown>) => {
+          Object.assign(storageState, patch);
+        },
+      },
+      session: { get: async () => ({}), set: async () => {} },
+    },
+    runtime: {
+      sendMessage: async (msg: any) => {
+        sentRuntimeMsgs.push(msg);
+        if (msg?.type === 'deep-research:answer-start') {
+          return { ok: false, error: 'captured-by-test' };
+        }
+        return { ok: true, taskId: msg?.input?.id || 't1' };
+      },
+      onMessage: { addListener() {}, removeListener() {} },
+    },
+  };
+  const prevLang = await readerStore.getSetting('uiLanguage').catch(() => null);
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await setUiLanguage('zh-CN');
+    await initializeLocale();
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          initialState={{
+            onboardingOpen: false,
+            provider: {
+              providerKind: 'custom',
+              baseUrl: 'http://127.0.0.1:41999/v1',
+              model: 'gpt-test',
+              apiKey: 'sk-test',
+            },
+            pageContext: {
+              url: 'https://example.com/summary',
+              title: 'Summary Page',
+              text: 'Article body text for summary.',
+              body: 'Article body text for summary.',
+              contentHash: 'sum-1',
+            },
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    await act(async () => {
+      await latestCtx!.sendQuestion('', { intent: 'summary' });
+    });
+
+    const zhStart = sentRuntimeMsgs.find((m) => m?.type === 'deep-research:answer-start');
+    assert.match(String(zhStart?.input?.question || ''), /核心结论/);
+
+    sentRuntimeMsgs.length = 0;
+    await setUiLanguage('en');
+    await initializeLocale();
+    await act(async () => {
+      await latestCtx!.sendQuestion('', { intent: 'summary' });
+    });
+    const enStart = sentRuntimeMsgs.find((m) => m?.type === 'deep-research:answer-start');
+    assert.match(String(enStart?.input?.question || ''), /Summarize/i);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    storageState.readerUiLanguage = typeof prevLang === 'string' && prevLang ? prevLang : 'system';
+    await initializeLocale();
+    (globalThis as any).chrome = prevChrome;
     cleanup();
   }
 });

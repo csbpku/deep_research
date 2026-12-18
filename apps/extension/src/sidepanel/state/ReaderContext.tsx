@@ -1438,12 +1438,18 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         const nextCtx = message.context as PageContextData;
         const prevUrl = pageContextRef.current?.url;
         const prevHash = pageContextRef.current?.contentHash;
+        const prevBody = pageContextRef.current?.body;
+        const prevBlockCount = pageContextRef.current?.blockCount;
         const urlChanged = Boolean(prevUrl && prevUrl !== nextCtx.url);
+        const contentChanged =
+          (Boolean(prevHash) && Boolean(nextCtx.contentHash) && prevHash !== nextCtx.contentHash) ||
+          (Boolean(prevBody) && Boolean(nextCtx.body) && prevBody !== nextCtx.body) ||
+          (typeof prevBlockCount === 'number' &&
+            typeof nextCtx.blockCount === 'number' &&
+            prevBlockCount !== nextCtx.blockCount);
         const hashChangedOnActiveTranslation =
           !urlChanged &&
-          Boolean(prevHash) &&
-          Boolean(nextCtx.contentHash) &&
-          prevHash !== nextCtx.contentHash &&
+          contentChanged &&
           translationModeRef.current !== 'off' &&
           translationProgressRef.current?.status !== 'paused';
         pageContextRef.current = nextCtx;
@@ -2055,7 +2061,11 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           {
             id: taskId,
             context: scope === 'selection' && activeSel ? { ...ctx, ...activeSel, scope } : { ...ctx, scope },
-            question: trimmed || (intent === 'summary' ? 'Summarize this article clearly with citations.' : 'Explain this.'),
+            question:
+              trimmed ||
+              (intent === 'summary'
+                ? t('请总结这页的核心结论，给出清晰要点与引用。')
+                : 'Explain this.'),
             history: turnsRef.current,
             userMessage,
             scope,
@@ -2551,7 +2561,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           tags: tags ?? existing?.tags ?? [],
           ...(existing?.aiAnswer ? { aiAnswer: existing.aiAnswer } : {}),
           ...(existing?.anchor ? { anchor: existing.anchor } : {}),
-          documentVersion: existing?.documentVersion ?? ctx?.contentHash ?? null,
+          documentVersion: existing ? (existing.documentVersion ?? null) : (ctx?.contentHash ?? null),
         });
         setNotes((prev) => {
           const rest = prev.filter((item) => item.id !== saved.id);

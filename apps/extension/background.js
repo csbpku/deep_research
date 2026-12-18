@@ -405,7 +405,9 @@ async function executeTranslationJob({ jobId, tabId, context, reapply = false, g
     emit('deep-research:translation-complete', { job: { ...job }, failures, warnings });
   } catch (error) {
     const recoverForNewPage = Boolean(translationJobs.get(jobId)?.preserveForRecovery);
+    const hasPending = Boolean(translationJobs.get(jobId)?.pending);
     const cancelled = error instanceof DOMException && error.name === 'AbortError';
+    if (hasPending && cancelled) return;
     await commitJob(job, {
       status: recoverForNewPage ? 'queued' : (cancelled ? 'cancelled' : 'failed'),
       error: recoverForNewPage ? '原网页标签页已关闭，重新打开同一页面后将继续翻译' : (error instanceof Error ? error.message : '全文翻译失败'),

@@ -637,3 +637,26 @@ test('restoreTranslations also removes standalone [data-deep-research-selection-
     cleanup();
   }
 });
+
+test('contentHash falls back to a deterministic 64-hex digest when crypto.subtle is unavailable', async () => {
+  const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', {
+    value: undefined,
+    configurable: true,
+    writable: true,
+  });
+  try {
+    const hashA = await contentHash('Article body first snapshot');
+    const hashASame = await contentHash('Article body first snapshot');
+    const hashB = await contentHash('Article body first snapshot\n\nDynamic block');
+    assert.match(String(hashA), /^[a-f0-9]{64}$/);
+    assert.equal(hashA, hashASame);
+    assert.notEqual(hashA, hashB);
+  } finally {
+    if (originalCrypto) {
+      Object.defineProperty(globalThis, 'crypto', originalCrypto);
+    } else {
+      delete (globalThis as any).crypto;
+    }
+  }
+});
