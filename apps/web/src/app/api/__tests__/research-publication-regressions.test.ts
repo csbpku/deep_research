@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { hashResearchRevision } from '../../../lib/research-revision';
+import { hashResearchRevision } from '../../../lib/research/revision';
 import { buildResearchMarkdown } from '../../../lib/export-research-markdown';
 
 const mocks = vi.hoisted(() => ({

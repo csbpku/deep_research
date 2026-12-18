@@ -31,12 +31,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ai_engine.fetcher.safe_fetch import raise_for_document_status, safe_fetch
-from ai_engine.radar.enrichment_access import (
-    DEFAULT_ENRICHMENT_KINDS,
-    request_enrichment_run,
-    run_enrichment_for_pending,
-)
-from ai_engine.radar.runtime_flags import radar_enrichment_enabled
 
 logger = logging.getLogger("ai_engine.radar.submission_worker")
 
@@ -426,41 +420,6 @@ async def _process_one(pool: Any, row: dict[str, Any]) -> bool:
         await _update_status(
             pool, sid, status="completed", summary_id=summary_id, clear_lease=True,
         )
-
-        # Persist the request before running source-specific enrichment. This
-        # keeps user submissions recoverable across an engine restart and
-        # routes them through the same claim/lease/failure state machine as
-        # scheduled radar rows.
-        try:
-            if radar_enrichment_enabled() and original_kind in DEFAULT_ENRICHMENT_KINDS:
-                run_id, _ = await request_enrichment_run(
-                    pool,
-                    summary_ids=(summary_id,),
-                    force=True,
-                )
-                completed_ids: list[str] = []
-                await run_enrichment_for_pending(
-                    pool,
-                    limit=1,
-                    summary_ids=(summary_id,),
-                    force=True,
-                    run_id=run_id,
-                    completed_ids=completed_ids,
-                )
-                if completed_ids:
-                    from ai_engine.radar.candidate_postprocessor import score_missing_candidates
-
-                    await score_missing_candidates(
-                        pool,
-                        limit=len(completed_ids),
-                        summary_ids=tuple(completed_ids),
-                        rescore=True,
-                    )
-        except Exception as exc:
-            logger.warning(
-                "ai-engine.radar.submission.enrich_failed",
-                extra={"submission_id": sid, "summary_id": summary_id, "error": type(exc).__name__},
-            )
         return True
     except Exception as exc:
         attempts = int(row.get("attempts") or 0)

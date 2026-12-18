@@ -51,7 +51,7 @@ import { DraftActionsMenu } from '@/components/research/DraftActionsMenu';
 import { ExportResearchBundleButton, type ExportQuery } from '@/components/research/ExportResearchBundleButton';
 import { ResearchStatusActionButton } from '@/components/research/ResearchStatusActionButton';
 import styles from './researches.module.css';
-import { cleanResearchText } from '@/lib/research-markdown-cleanup';
+import { cleanResearchText } from '@/lib/research/markdown-cleanup';
 import { ApiHttpError, toApiHttpError } from '@/lib/errors/api-error';
 import { retryOnceAi } from '@/lib/errors/friendly';
 import {
@@ -60,7 +60,7 @@ import {
   researchTabHref,
   researchViewForTab,
   type ResearchView,
-} from '@/lib/research-tabs';
+} from '@/lib/research/tabs';
 import type { ResearchListInitialData } from './initial-data';
 
 export interface ResearchItem {

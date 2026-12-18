@@ -5,18 +5,18 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
-from ai_engine.radar.arxiv_fetcher import fetch_arxiv_candidates
-from ai_engine.radar.github import fetch_github
-from ai_engine.radar.github_trending import fetch_github_trending
+from ai_engine.radar.fetchers.arxiv_fetcher import fetch_arxiv_candidates
+from ai_engine.radar.fetchers.github import fetch_github
+from ai_engine.radar.fetchers.github_trending import fetch_github_trending
 from ai_engine.radar.models import RadarCandidate, RadarSource, SourceType
-from ai_engine.radar.rss_fetcher import fetch_rss_candidates
-from ai_engine.radar.vendor_news_fetcher import check_and_fetch_vendor_news
+from ai_engine.radar.fetchers.rss_fetcher import fetch_rss_candidates
+from ai_engine.radar.fetchers.vendor_news_fetcher import check_and_fetch_vendor_news
 
 # Optional fetchers — not all may be present in the deployed environment.
 # Missing modules are caught at handler registration time so sources that
 # depend on them fail fast instead of breaking the entire sync runner.
 try:
-    from ai_engine.radar.community_fetcher import (
+    from ai_engine.radar.fetchers.community_fetcher import (
         fetch_hackernews_candidates,
         fetch_reddit_candidates,
         fetch_lobsters_candidates,
@@ -31,49 +31,49 @@ except ModuleNotFoundError:
     fetch_devto_candidates = None  # type: ignore[assignment]
 
 try:
-    from ai_engine.radar.producthunt_fetcher import fetch_producthunt_candidates
+    from ai_engine.radar.fetchers.producthunt_fetcher import fetch_producthunt_candidates
     _HAVE_PRODUCTHUNT = True
 except ModuleNotFoundError:
     _HAVE_PRODUCTHUNT = False
     fetch_producthunt_candidates = None  # type: ignore[assignment]
 
 try:
-    from ai_engine.radar.github_topic_search import fetch_github_topic_search
+    from ai_engine.radar.fetchers.github_topic_search import fetch_github_topic_search
     _HAVE_TOPIC_SEARCH = True
 except ModuleNotFoundError:
     _HAVE_TOPIC_SEARCH = False
     fetch_github_topic_search = None  # type: ignore[assignment]
 
 try:
-    from ai_engine.radar.huggingface_fetcher import fetch_huggingface_models
+    from ai_engine.radar.fetchers.huggingface_fetcher import fetch_huggingface_models
     _HAVE_HF = True
 except ModuleNotFoundError:
     _HAVE_HF = False
     fetch_huggingface_models = None  # type: ignore[assignment]
 
 try:
-    from ai_engine.radar.huggingface_papers_fetcher import fetch_huggingface_papers
+    from ai_engine.radar.fetchers.huggingface_papers_fetcher import fetch_huggingface_papers
     _HAVE_HF_PAPERS = True
 except ModuleNotFoundError:
     _HAVE_HF_PAPERS = False
     fetch_huggingface_papers = None  # type: ignore[assignment]
 
 try:
-    from ai_engine.radar.openreview_fetcher import fetch_openreview
+    from ai_engine.radar.fetchers.openreview_fetcher import fetch_openreview
     _HAVE_OPENREVIEW = True
 except ModuleNotFoundError:
     _HAVE_OPENREVIEW = False
     fetch_openreview = None  # type: ignore[assignment]
 
 try:
-    from ai_engine.radar.hn_algolia_fetcher import fetch_hn_algolia
+    from ai_engine.radar.fetchers.hn_algolia_fetcher import fetch_hn_algolia
     _HAVE_HN_ALGOLIA = True
 except ModuleNotFoundError:
     _HAVE_HN_ALGOLIA = False
     fetch_hn_algolia = None  # type: ignore[assignment]
 
 try:
-    from ai_engine.radar.vendor_changelog_fetcher import fetch_vendor_changelog
+    from ai_engine.radar.fetchers.vendor_changelog_fetcher import fetch_vendor_changelog
     _HAVE_VENDOR_CHANGELOG = True
 except ModuleNotFoundError:
     _HAVE_VENDOR_CHANGELOG = False

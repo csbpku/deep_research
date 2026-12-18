@@ -1,5 +1,5 @@
 import React from 'react';
-import { t } from '../../../i18n.js';
+import { t } from '../../lib/i18n.js';
 import type { SourceAnchor, TurnStructuredMeta } from '../../backend/types.ts';
 
 export interface EvidenceDrawerProps {

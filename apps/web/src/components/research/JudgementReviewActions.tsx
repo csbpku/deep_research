@@ -1,6 +1,6 @@
 'use client';
 
-import { DEFAULT_JUDGEMENT_REVIEW_DAYS, JUDGEMENT_REVIEW_PRESETS, reviewDateFromNow } from '@/lib/research-review-policy';
+import { DEFAULT_JUDGEMENT_REVIEW_DAYS, JUDGEMENT_REVIEW_PRESETS, reviewDateFromNow } from '@/lib/research/review-policy';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';

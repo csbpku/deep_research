@@ -30,7 +30,7 @@ vi.mock('../../../lib/db.js', () => ({
 }));
 
 import { POST as decisionPost } from '../researches/[id]/review/decisions/route';
-import { hashResearchRevision } from '../../../lib/research-revision';
+import { hashResearchRevision } from '../../../lib/research/revision';
 
 function params(id = RESEARCH_ID) {
   return { params: Promise.resolve({ id }) };

@@ -11,7 +11,7 @@
 // 不连真实 DB；纯函数测试 + 类型契约。
 
 import { describe, expect, it } from 'vitest';
-import { resolveResearchSourceLink } from '../../../lib/research-source-link';
+import { resolveResearchSourceLink } from '../../../lib/research/source-link';
 import { RESEARCH_STATUS, RESEARCH_TYPE } from '@deep-research/shared/states';
 
 // ──────────────────────────────────────────────────────────────────────

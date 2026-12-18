@@ -7,15 +7,15 @@ from typing import Any
 
 import pytest
 
-from ai_engine.radar.topic_aggregation_worker import ALLOWED_TIERS, _topic_slug
-from ai_engine.radar.topic_clustering import (
+from ai_engine.radar.topics.topic_aggregation_worker import ALLOWED_TIERS, _topic_slug
+from ai_engine.radar.topics.topic_clustering import (
     build_candidate_clusters,
     is_metadata_tag,
     title_concepts,
 )
-from ai_engine.radar.topic_proposal_worker import _clean_json, _prompt, _source_key
-from ai_engine.radar.topic_synthesis_worker import _build_prompt, _generate_for_topic, _parse_payload
-from ai_engine.radar.topic_refresh_worker import (
+from ai_engine.radar.topics.topic_proposal_worker import _clean_json, _prompt, _source_key
+from ai_engine.radar.topics.topic_synthesis_worker import _build_prompt, _generate_for_topic, _parse_payload
+from ai_engine.radar.topics.topic_refresh_worker import (
     _matches_topic,
     _source_key as _refresh_source_key,
     _tier,
@@ -248,7 +248,7 @@ async def test_topic_synthesis_failure_keeps_previous_payload(monkeypatch: pytes
         raise RuntimeError("provider unavailable")
 
     pool = Pool()
-    monkeypatch.setattr("ai_engine.radar.topic_synthesis_worker.generate_text", fail_generate)
+    monkeypatch.setattr("ai_engine.radar.topics.topic_synthesis_worker.generate_text", fail_generate)
     assert await _generate_for_topic(pool, "topic-1") is False
     failure_updates = [sql for sql in pool.conn.sql if 'UPDATE "topics"' in sql]
     assert failure_updates
@@ -289,7 +289,7 @@ async def test_topic_synthesis_failure_preserves_last_success_timestamp(
         raise RuntimeError("provider unavailable")
 
     pool = Pool()
-    monkeypatch.setattr("ai_engine.radar.topic_synthesis_worker.generate_text", fail_generate)
+    monkeypatch.setattr("ai_engine.radar.topics.topic_synthesis_worker.generate_text", fail_generate)
     assert await _generate_for_topic(pool, "topic-1") is False
     failure_updates = [sql for sql in pool.conn.sql if 'UPDATE "topics"' in sql]
     assert failure_updates
@@ -319,7 +319,7 @@ def test_topic_matching_uses_saved_evidence_with_term_boundaries(
 async def test_refresh_invalidates_synthesis_when_membership_changes_at_same_count(
     replace_candidate: bool,
 ) -> None:
-    from ai_engine.radar.topic_refresh_worker import refresh_existing_topics
+    from ai_engine.radar.topics.topic_refresh_worker import refresh_existing_topics
 
     class Cursor:
         def __init__(self, rows: list[dict[str, Any]]) -> None:

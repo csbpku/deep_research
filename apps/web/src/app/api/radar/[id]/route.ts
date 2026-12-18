@@ -18,7 +18,6 @@ import { withRequestId } from '../../../../lib/log';
 import { RadarIdParam } from '../../../../lib/schemas';
 import { aggregateFeedbacks, shapeCandidate } from '../../../../lib/radar/shape';
 import { hasPublicRadarScore } from '../../../../lib/radar/score-validity';
-import { hasPublicRadarReview } from '../../../../lib/radar/visibility';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 
 type SourceOutlineItem = { heading: string; level: number };
@@ -45,20 +44,6 @@ function sourceOutlineFromMarkdown(markdown: string | null, title: string): Sour
   return result.slice(0, 64);
 }
 
-function sourceOutlineFromSections(value: unknown, title: string): SourceOutlineItem[] {
-  if (!Array.isArray(value)) return [];
-  const result: SourceOutlineItem[] = [];
-  for (const item of value) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const raw = item as Record<string, unknown>;
-    const heading = typeof raw.title === 'string' ? raw.title.trim() : '';
-    const level = typeof raw.level === 'number' ? Math.max(2, Math.min(6, raw.level)) : 2;
-    if (!heading || heading === title.trim() || result.some((entry) => entry.heading === heading)) continue;
-    result.push({ heading, level });
-  }
-  return result.slice(0, 64);
-}
-
 function sourceOutlineFromRepoMeta(value: unknown): SourceOutlineItem[] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
   const zread = (value as Record<string, unknown>).zread;
@@ -81,10 +66,7 @@ function buildSourceOutline(summary: {
   originalKind?: string | null;
   originalMarkdown?: string | null;
   originalMeta?: unknown;
-  sections?: unknown;
 }): SourceOutlineItem[] {
-  const fromSections = sourceOutlineFromSections(summary.sections, summary.title);
-  if (fromSections.length) return fromSections;
   const fromRepo = summary.originalKind === 'github_repo'
     ? sourceOutlineFromRepoMeta(summary.originalMeta)
     : [];
@@ -110,24 +92,10 @@ const radarDetailSummarySelect = {
   sourceQualityScore: true,
   distilledScore: true,
   distilledTier: true,
-  selectionReason: true,
-  sortOrder: true,
   syncRunId: true,
   source: true,
-  enrichmentStatus: true,
   shareSource: { select: { status: true } },
   originalKind: true,
-  readerQualityStatus: true,
-  readerQualityDetails: true,
-  contentReviewStatus: true,
-  contentReviewRound: true,
-  contentReviewDetails: true,
-  renderReviewStatus: true,
-  renderReviewRound: true,
-  repoSummary: true,
-  highlights: true,
-  tldr: true,
-  sections: true,
   sharedBy: { select: { id: true, name: true } },
   topicLinks: {
     select: {
@@ -148,8 +116,6 @@ const radarDetailContentSelect = {
   body: true,
   originalMarkdown: true,
   originalMeta: true,
-  arxivAnalysis: true,
-  figures: true,
   authors: true,
 } as const satisfies Prisma.SummarySelect;
 
@@ -221,7 +187,6 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ id: string }> }]
     includeBody: !isSummarySurface,
   });
   const tier = summary.distilledTier ?? shaped.distilledScore?.tier ?? null;
-  const externalReading = summary.tags.includes('external_reading');
   if ((tier === 'noise' || tier === null) && u?.role !== 'admin') {
     return toApiErrorResponse({
       code: ERROR_CODES.DRAFT_NOT_FOUND,
@@ -229,39 +194,16 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ id: string }> }]
       requestId,
     });
   }
-  const isPublicAutomaticHighValue =
-    isAutomaticRadar && tier !== 'skim' && tier !== 'noise' && tier !== null;
-  if (
-    isPublicAutomaticHighValue &&
-    u?.role !== 'admin' &&
-    !externalReading &&
-    !hasPublicRadarReview(summary)
-  ) {
-    return toApiErrorResponse({
-      code: ERROR_CODES.DRAFT_NOT_FOUND,
-      message: '雷达候选不存在',
-      requestId,
-    });
-  }
 
-  // shapeCandidate redacts external/unreviewed cached content for every API
+  // shapeCandidate redacts external/non-skim cached content for every API
   // surface. Skim keeps its historical outline-only reading contract here.
   const responseCandidate = tier === 'skim'
     ? {
         ...shaped,
         body: null,
-        // Keep the content kind for the detail header.  Redacting the
-        // enrichment payload must not turn an arXiv paper into a generic
-        // webpage label.
         originalMarkdown: null,
         originalMeta: null,
         githubItemMeta: null,
-        repoSummary: null,
-        highlights: null,
-        arxivAnalysis: null,
-        tldr: null,
-        sections: null,
-        figures: null,
         authors: [],
       }
     : shaped;
@@ -274,12 +216,6 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ id: string }> }]
       originalMarkdown: responseCandidate.originalMarkdown,
       originalMeta: responseCandidate.originalMeta,
       githubItemMeta: responseCandidate.githubItemMeta,
-      repoSummary: responseCandidate.repoSummary,
-      highlights: responseCandidate.highlights,
-      arxivAnalysis: responseCandidate.arxivAnalysis,
-      tldr: responseCandidate.tldr,
-      sections: responseCandidate.sections,
-      figures: responseCandidate.figures,
       authors: responseCandidate.authors,
     });
   }
@@ -291,18 +227,14 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ id: string }> }]
           originalKind: shaped.originalKind,
           originalMarkdown: shaped.originalMarkdown,
           originalMeta: shaped.originalMeta,
-          sections: shaped.sections,
         })
       : null;
     return NextResponse.json({
       ...responseCandidate,
-      renderReviewEnabled: process.env.RADAR_RENDER_REVIEW_ENABLED === '1',
       body: null,
       originalMarkdown: null,
       originalMeta: null,
       githubItemMeta: null,
-      sections: null,
-      figures: null,
       sourceOutline,
       canManage: u?.role === 'admin',
       isAuthenticated: Boolean(u),
@@ -311,14 +243,12 @@ export const GET = apiHandler<[NextRequest, { params: Promise<{ id: string }> }]
 
   return NextResponse.json({
     ...responseCandidate,
-    renderReviewEnabled: process.env.RADAR_RENDER_REVIEW_ENABLED === '1',
     sourceOutline: tier === 'skim'
       ? buildSourceOutline({
           title: shaped.title,
           originalKind: shaped.originalKind,
           originalMarkdown: shaped.originalMarkdown,
           originalMeta: shaped.originalMeta,
-          sections: shaped.sections,
         })
       : null,
     sourceName: responseCandidate.sourceName,

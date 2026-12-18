@@ -1,15 +1,14 @@
 # @deep-research/shared
 
-> 双方共用的类型、Zod schema、错误码、状态枚举。
-> 工程师 A / 工程师 B 都**只读**这个包。
-> 修改必须开 `[shared]` PR，并由主会话 review。
+> Web（TypeScript）与 AI Engine（Python）共用的业务契约：错误码、状态枚举、Zod 请求校验、研究产物定义与产品事件。
 
-## 包含
+## 模块
 
-- `errors.ts` —— 错误码与 HTTP 状态常量、ApiError 类型
-- `states.ts` —— 业务状态枚举（job / import / summary / research / promote / role）
-- `schemas.ts` —— Zod 输入校验（API 入口）
-- `metrics.ts` —— Week 13 产品事件名与管理动作类型
+- `errors.ts` —— 稳定错误码、HTTP 状态映射与 `ApiError` 类型
+- `states.ts` —— 业务状态枚举（AI job / import / summary / research / review / submission / role）
+- `schemas.ts` —— Zod 输入校验（含 `reportType` 七种 AI 调研产物枚举）
+- `artifacts.ts` —— 跨端产物渲染载荷契约（`ARTIFACT_TYPES`: `markdown | slides | table | chart`）
+- `metrics.ts` —— 产品埋点事件名与 Admin 操作审计类型
 
 ## 使用
 
@@ -18,9 +17,8 @@ import { ERROR_CODES, AI_JOB_STATUS } from '@deep-research/shared';
 import { CreateAiJobInput } from '@deep-research/shared/schemas';
 ```
 
-## 修改流程
+## 修改与跨语言同步规则
 
-1. 改 `docs/contracts/error-codes.md` / `docs/contracts/state-machines.md` / `docs/contracts/api-schemas.md`
-2. 同步改 `packages/shared/src/...`
-3. PR 标题：`[shared] <改动简介>`
-4. 影响 `apps/web` 或 `packages/ai-engine` 时，必须同时改对应子包，并在 PR 描述里给出影响面
+1. 错误码、状态或产物契约变动时，必须同步更新 Python 镜像：`packages/ai-engine/ai_engine/contracts/{errors,states,artifacts}.py`（以及相关 `reading.py`）。
+2. 同步核对 [`docs/contracts/README.md`](../../docs/contracts/README.md) 下的现役契约文档。
+3. 修改后执行 `pnpm typecheck`、`pnpm test` 与 `cd packages/ai-engine && uv run pytest -q && uv run mypy ai_engine tools` 验证两端一致。

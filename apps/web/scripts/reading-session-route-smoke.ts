@@ -10,7 +10,7 @@ async function main() {
   // by tsx in this smoke-test context, where top-level await is unavailable.
   const { prisma } = await import('../src/lib/db');
   const { GET, POST } = await import('../src/app/api/reading/session/route');
-  const { issueReadingToken, revokeReadingToken } = await import('../src/lib/reading-auth');
+  const { issueReadingToken, revokeReadingToken } = await import('../src/lib/reading/auth');
 
   const clientId = randomUUID();
   const user = await prisma.user.create({ data: { email: `reader-session-${randomUUID()}@example.com`, name: 'Reader Session Smoke' } });

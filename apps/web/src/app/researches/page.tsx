@@ -4,7 +4,7 @@ import {
   parseResearchTab,
   researchTypeForTab,
   researchViewForTab,
-} from '@/lib/research-tabs';
+} from '@/lib/research/tabs';
 
 export const dynamic = 'force-dynamic';
 

@@ -5,14 +5,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createRoot } from 'react-dom/client';
 import { parseHTML } from 'linkedom';
 
-import { initializeLocale, setUiLanguage, t } from '../../i18n.js';
-import { readerStore } from '../../reader-store.js';
+import { initializeLocale, setUiLanguage, t } from '../lib/i18n.js';
+import { readerStore } from '../lib/reader-store.js';
 import { ReaderProvider, useReader } from './state/ReaderContext.tsx';
 import { TopChrome } from './components/TopChrome.tsx';
 import { TranslationPopover } from './components/TranslationPopover.tsx';
 import { OnboardingView } from './components/OnboardingView.tsx';
 import { App } from './App.tsx';
-import { makeDocument, translateBlocks } from '../../reader-core.js';
+import { makeDocument, translateBlocks } from '../lib/reader-core.js';
 import { createLocalBackend } from '../backend/local-backend.ts';
 import type { ProductFlavor, ReaderBackend, ReadingTurn } from '../backend/types.ts';
 

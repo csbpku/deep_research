@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ai_engine.radar.content_kind import effective_kind, kind_from_url
+from ai_engine.radar.scoring.content_kind import effective_kind, kind_from_url
 
 
 def test_kind_from_url_recognises_repository_roots() -> None:

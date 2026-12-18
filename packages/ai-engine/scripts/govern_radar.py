@@ -12,7 +12,7 @@ import os
 from urllib.parse import urlsplit, urlunsplit
 
 from ai_engine.job_runner.db_store import DbJobStore
-from ai_engine.radar import governance
+from ai_engine.radar.governance import governance
 
 
 async def main() -> None:

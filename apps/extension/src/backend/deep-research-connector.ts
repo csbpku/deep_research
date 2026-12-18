@@ -1,5 +1,5 @@
-import { DEFAULT_WEB_APP_URL, normalizePlatformOrigin, tokenBoundToOrigin } from '../../platform-config.js';
-import { readerStore } from '../../reader-store.js';
+import { DEFAULT_WEB_APP_URL, normalizePlatformOrigin, tokenBoundToOrigin } from '../lib/platform-config.js';
+import { readerStore } from '../lib/reader-store.js';
 import {
   createLocalBackend,
   filterKnowledgeRecords,

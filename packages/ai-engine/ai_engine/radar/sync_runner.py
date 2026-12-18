@@ -24,26 +24,26 @@ import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date
 from typing import Any, cast
 from urllib.parse import urlsplit
 
-from ai_engine.radar.diagnostic_policy import (
+from ai_engine.radar.governance.diagnostic_policy import (
     close_scored_pending, deleted_publication, deterministic_retry_blocked, retire_duplicate_pending,
     record_noise_disposition, skipped_noise_publication,
     close_excerpt_pending, excerpt_publication_decided, lock_excerpt_publication,
     publication_identity,
 )
-from ai_engine.radar.noise_policy import confirmed_noise
-from ai_engine.radar.admin_alerts import emit_admin_alert
-from ai_engine.radar.brief_kind import TYPED_BRIEF_TAG, radar_brief_kind
-from ai_engine.radar.brief_quality import is_unavailable_brief
+from ai_engine.radar.scoring.noise_policy import confirmed_noise
+from ai_engine.radar.governance.admin_alerts import emit_admin_alert
+from ai_engine.radar.scoring.brief_kind import TYPED_BRIEF_TAG, radar_brief_kind
+from ai_engine.radar.scoring.brief_quality import is_unavailable_brief
 from ai_engine.adapters.base import AdapterStatus, CostMetrics, ResearchEngineAdapter, build_adapter
 from ai_engine.contracts.errors import ERROR_CODES
 from ai_engine.contracts.states import AI_JOB_STATUS
 from ai_engine.llm.client import is_quota_exhausted_error
 from ai_engine.llm.work_budget import WorkBudgetExceeded, budgeted, current_work_budget
-from ai_engine.radar.shared_evidence import prepare_shared_evidence
+from ai_engine.radar.scoring.shared_evidence import prepare_shared_evidence
 from ai_engine.fetcher.safe_fetch import (
     FetchedDocument,
     SafeFetchError,
@@ -55,17 +55,8 @@ from ai_engine.ingestion.pipeline import _generate_brief, canonicalize_url
 from ai_engine.markdown_pipeline import normalize_markdown
 from ai_engine.text_chunking import count_text_tokens
 from ai_engine.radar.models import RadarCandidate, RadarSource
-from ai_engine.radar.candidate_filter import filter_candidate
+from ai_engine.radar.scoring.candidate_filter import filter_candidate
 from ai_engine.radar.pipeline import normalize_candidate, score_candidate
-from ai_engine.radar.enrichment_contract import (
-    effective_tier,
-    enrichment_review_reset_assignments,
-    initial_enrichment_status,
-)
-from ai_engine.radar.runtime_flags import (
-    browser_reading_mode_enabled,
-    radar_enrichment_enabled,
-)
 from ai_engine.radar.source_manager import SourceFetcher, fetch_source, load_enabled_sources
 from ai_engine.fetcher.html_markdown import _infer_title, html_to_markdown
 
@@ -120,9 +111,6 @@ RADAR_SOURCE_RETRY_BACKOFF_SECONDS = max(
 )
 RADAR_RATE_LIMIT_RETRY_BACKOFF_SECONDS = max(
     0.0, float(os.environ.get("RADAR_RATE_LIMIT_RETRY_BACKOFF_SECONDS", "60"))
-)
-RADAR_ENRICHMENT_RETRIES = max(
-    0, int(os.environ.get("RADAR_ENRICHMENT_RETRIES", "2"))
 )
 RADAR_RUN_LEASE_SECONDS = max(
     60, int(os.environ.get("RADAR_RUN_LEASE_SECONDS", "900"))
@@ -943,8 +931,7 @@ async def _existing_candidate(
     legacy_entry_url: str | None = None,
 ) -> dict[str, Any] | None:
     async with pool.connection() as conn:
-        fields = 'id,status,tags' if browser_reading_mode_enabled() else 'id,status,body,"originalMarkdown",tags'
-        query = f'SELECT {fields} FROM "summaries" WHERE "canonicalUrl" = %s'
+        query = 'SELECT id,status,tags FROM "summaries" WHERE "canonicalUrl" = %s'
         params: tuple[str, ...] = (canonical_url,)
         if legacy_page_url and legacy_entry_url:
             query += ' OR ("canonicalUrl" = %s AND "url" = %s)'
@@ -981,78 +968,10 @@ async def _prefetch_browser_candidates(pool: Any, source: RadarSource, candidate
     return result
 
 
-def _needs_content_retry(row: dict[str, Any]) -> bool:
-    content = str(row.get("originalMarkdown") or row.get("body") or "")
-    return _is_low_quality_content(content)
-
-
-async def _retry_existing_summary_content(
-    pool: Any,
-    *,
-    summary_id: str,
-    candidate: RadarCandidate,
-    canonical_url: str,
-    source: RadarSource,
-    run_id: str,
-    document_fetcher: SafeFetcher,
-    generate_brief: BriefGenerator,
-    adapter: ResearchEngineAdapter,
-    timeout_seconds: float,
-) -> bool:
-    """Replace a bot-check placeholder when a later fetch gets real content."""
-    try:
-        fetched, markdown = await _fetch_document_with_content_retries(
-            document_fetcher,
-            url=candidate.url,
-            source_type=source.source_type,
-            run_id=run_id,
-            source_id=source.id,
-            domain=_host(candidate.url),
-        )
-    except Exception:
-        return False
-    if _is_low_quality_content(markdown):
-        return False
-    interpretation = ""
-    try:
-        brief = await _generate_brief_with_retry(
-            generate_brief,
-            adapter,
-            {"title": candidate.title, "snippet": markdown},
-            canonical_url,
-            timeout_seconds=timeout_seconds,
-        )
-        if brief.status == AI_JOB_STATUS["SUCCEEDED"] and brief.output_text:
-            interpretation = _strip_reasoning_markup(brief.output_text)[:2000]
-    except Exception:
-        pass
-    body = _best_content_body(interpretation, markdown, candidate.snippet)
-    stored_markdown, stored_bytes, stored_sha256 = _stored_original(markdown)
-    async with pool.connection() as conn:
-        await conn.execute(
-            'UPDATE "summaries" SET "title" = %s, "body" = %s, '
-            '"interpretation" = %s, "originalMarkdown" = %s, '
-            '"originalFetchedAt" = now(), "originalBytes" = %s, '
-            '"originalSha256" = %s, "summaryDate" = CURRENT_DATE, '
-            '"publishedAt" = %s, "syncRunId" = %s, '
-            f'{enrichment_review_reset_assignments()}, '
-            '"updatedAt" = now() '
-            'WHERE "id" = %s',
-            (
-                candidate.title[:300], body, interpretation or None,
-                stored_markdown, stored_bytes, stored_sha256,
-                candidate.published_at or datetime.now(timezone.utc),
-                run_id, summary_id,
-            ),
-        )
-        await conn.commit()
-    return True
-
-
 async def _noise_has_references(pool: Any, canonical_url: str) -> bool:
     # Research/chat URLs and manually pinned repositories can predate a radar
     # row. Preserve those discoveries even if their initial score is noise.
-    from ai_engine.radar.governance import protected_ids
+    from ai_engine.radar.governance.governance import protected_ids
 
     async with pool.connection() as conn:
         return bool(await protected_ids(conn, [{'id': str(uuid.uuid5(uuid.NAMESPACE_URL, canonical_url)),
@@ -1103,12 +1022,8 @@ async def _record_sync_diagnostic(
         # Feed evidence is deliberately transient in *both* reader modes.
         # Diagnostics store a short metadata field only, never this content.
         markdown = None
-        body = ""
     original_markdown = None
     original_kind = None
-    if markdown and DEEPDIVE_ENABLED and not browser_reading_mode_enabled():
-        original_kind = _classify_original_kind(source.source_type, candidate.url)
-        original_markdown = _truncate_utf8(markdown, ORIGINAL_MARKDOWN_MAX_BYTES)
     distilled_payload = None
     distilled_tier = None
     if distilled is not None and not getattr(distilled, "is_default", False):
@@ -1120,13 +1035,9 @@ async def _record_sync_diagnostic(
         distilled_payload = json.dumps({
             "publicationIdentity": publication_identity(candidate.title, candidate.published_at)
         })
-    diagnostic_body = "" if redact_feed_excerpt else (
-        (candidate.snippet or "")[:2000]
-        if browser_reading_mode_enabled()
-        else (body if body is not None else candidate.snippet or "")[:64_000]
-    )
+    diagnostic_body = "" if redact_feed_excerpt else (candidate.snippet or "")[:2000]
     diagnostic_tags = list(candidate.tags)
-    if browser_reading_mode_enabled() and "external_reading" not in diagnostic_tags:
+    if "external_reading" not in diagnostic_tags:
         diagnostic_tags.append("external_reading")
     try:
         async with pool.connection() as conn:
@@ -1210,13 +1121,6 @@ async def _insert_candidate(
     title = candidate_title or _infer_title(fetched, markdown)
 
     merged_tags = list(candidate.tags) + list(extra_tags)
-    external_reading = browser_reading_mode_enabled()
-    if not external_reading and _is_fetch_failure_shell(
-        markdown,
-        source_type=source.source_type,
-        url=stored_url,
-    ):
-        merged_tags.append("fetch_failed_shell")
     # HN-aggregator / Reddit-news stubs are a known source of fetch-partial
     # noise (the upstream article is paywalled). Tag them here so the scorer
     # and admin queue can short-circuit to the noise tier without a brief LLM
@@ -1226,16 +1130,11 @@ async def _insert_candidate(
     persisted_distilled = (
         distilled if distilled is not None and not distilled.is_default else None
     )
-    durable_enrichment_status = None if browser_reading_mode_enabled() else initial_enrichment_status(
-        persisted_distilled.tier if persisted_distilled is not None else None
-    )
     scored_target_tier = (
         persisted_distilled.tier if persisted_distilled is not None else None
     )
-    deliverable_tier = effective_tier(
-        scored_target_tier,
-        enrichment_ready=False,
-        external_reading=browser_reading_mode_enabled(),
+    deliverable_tier = (
+        "deep_read" if scored_target_tier == "collection" else scored_target_tier
     )
     if persisted_distilled is not None:
         if deliverable_tier:
@@ -1247,41 +1146,19 @@ async def _insert_candidate(
         if persisted_distilled.suspected_repost:
             merged_tags.append("risk_suspected_repost")
         merged_tags.append(f"profile_{persisted_distilled.profile_id}")
-    # Prefer a substantive AI brief, but never hide a fetched article behind a
-    # terse one-line model response when the configured mode caches originals.
-    body = (
-        (interpretation or candidate.title).strip()[:2000]
-        if external_reading
-        else (interpretation or candidate.title).strip()[:2000]
-        if feed_excerpt_fallback
-        else _best_content_body(
-            interpretation, markdown, candidate.snippet
-        )
-    )
+    body = (interpretation or candidate.title).strip()[:2000]
     content_sha256 = hashlib.sha256(markdown.encode("utf-8")).hexdigest()
     published_at = candidate.published_at
 
-    # Phase 0 deep-dive: persist original markdown + classifier metadata.
-    # 64KB cap keeps the Postgres row under TOAST threshold and the chat
-    # seed snapshot (50KB cap) safely bounded. Skipped entirely when the
-    # feature flag is off (Week 9 parity).
     original_markdown: str | None = None
     original_kind: str | None = None
     original_bytes: int | None = None
     original_sha256: str | None = None
     if DEEPDIVE_ENABLED:
-        # ``originalKind`` describes the shape of the source (repository,
-        # paper, issue, article).  It is not a cache marker: browser reading
-        # mode only decides whether the full text stays on this side, so the
-        # kind must still be recorded or the platform cannot tell a
-        # repository from a web page and hides repository-only entry points.
         original_kind = (
             original_kind_override
             or _classify_original_kind(source.source_type, stored_url)
         )
-        if not browser_reading_mode_enabled() and not feed_excerpt_fallback:
-            # Truncate on a UTF-8 boundary and describe exactly what is stored.
-            original_markdown, original_bytes, original_sha256 = _stored_original(markdown)
 
     async with pool.connection() as conn:
         async with conn.transaction():
@@ -1296,16 +1173,13 @@ async def _insert_candidate(
                     '"ingestionTokenCount", "tags", "status", "relevanceScore", '
                     '"timelinessScore", "sourceQualityScore", "scoreVersion", '
                     '"scoreReason", "distilledScore", "distilledTotal", "distilledTier", '
-                    '"distilledTargetTier", '
                     '"distilledProfile", "interpretation", "syncRunId", '
                     '"originalMarkdown", "originalKind", "originalFetchedAt", '
                     '"originalBytes", "originalSha256", '
-                    '"createdAt", "updatedAt", "enrichmentStatus", '
-                    '"enrichmentNextRetryAt") '
+                    '"createdAt", "updatedAt") '
                     "VALUES (%s, %s, %s, %s, %s, 'daily', %s, %s, %s, %s, %s, %s::text[], "
-                    "'candidate', %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, "
-                    "%s, CASE WHEN %s THEN now() ELSE NULL END, %s, %s, now(), now(), %s, "
-                    "CASE WHEN %s = 'pending' THEN now() ELSE NULL END) "
+                    "'candidate', %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, "
+                    "%s, NULL, %s, %s, now(), now()) "
                     'ON CONFLICT ("canonicalUrl") DO NOTHING RETURNING "id"',
                     (
                         str(uuid.uuid4()),
@@ -1330,7 +1204,7 @@ async def _insert_candidate(
                             markdown=markdown,
                             source_type=source.source_type,
                             url=stored_url,
-                            external_reading=external_reading,
+                            external_reading=True,
                             metadata_only_fallback=metadata_only_fallback,
                             feed_excerpt_fallback=feed_excerpt_fallback,
                         ),
@@ -1348,19 +1222,13 @@ async def _insert_candidate(
                             else None
                         ),
                         deliverable_tier,
-                        scored_target_tier
-                        if scored_target_tier in {"collection", "deep_read"}
-                        else None,
                         persisted_distilled.profile if persisted_distilled is not None else None,
                         interpretation[:2000],
                         run_id,
                         original_markdown,
                         original_kind,
-                        original_markdown is not None,
                         original_bytes,
                         original_sha256,
-                        durable_enrichment_status,
-                        durable_enrichment_status,
                     ),
                 )
             ).fetchone()
@@ -1390,7 +1258,7 @@ def _build_score_reason(
     """Return the reason for the score that the UI actually displays."""
     reason = ""
     if distilled is not None and not distilled.is_default:
-        from ai_engine.radar.distilled_scorer import build_distilled_score_reason
+        from ai_engine.radar.scoring.distilled_scorer import build_distilled_score_reason
 
         reason = build_distilled_score_reason(distilled)
     else:
@@ -2031,7 +1899,7 @@ async def _run_source(
                 None,
             )
         )
-        prefetched = await _prefetch_browser_candidates(pool, source, candidates) if browser_reading_mode_enabled() else {}
+        prefetched = await _prefetch_browser_candidates(pool, source, candidates)
         candidate_semaphore = asyncio.Semaphore(
             max(1, candidate_concurrency or RADAR_CANDIDATE_CONCURRENCY)
         )
@@ -2066,34 +1934,12 @@ async def _run_source(
                             legacy_entry_url=raw_candidate.url if legacy_page_url else None,
                         )
                     if existing is not None:
-                        existing_id = str(existing["id"])
                         if str(existing.get("status") or "") == "archived":
                             # Archived rows are tombstones: never re-fetch, re-brief,
                             # re-score or resurrect them (INSERT would DO NOTHING anyway).
                             total_skipped += 1
                             skipped_existing += 1
                             return
-                        # In browser mode the URL is the reading source. An
-                        # old candidate that still has a pending enrichment
-                        # state must not cause the new sync to fetch its body
-                        # as a side effect of merely rediscovering it.
-                        if (
-                            not browser_reading_mode_enabled()
-                            and _needs_content_retry(existing)
-                            and not quota_circuit.tripped
-                        ):
-                            await _retry_existing_summary_content(
-                                pool,
-                                summary_id=existing_id,
-                                candidate=raw_candidate,
-                                canonical_url=normalized.canonical_url,
-                                source=source,
-                                run_id=run_id,
-                                document_fetcher=document_fetcher,
-                                generate_brief=generate_brief,
-                                adapter=adapter,
-                                timeout_seconds=generation_timeout_seconds,
-                            )
                         total_skipped += 1
                         skipped_existing += 1
                         return
@@ -2148,7 +1994,7 @@ async def _run_source(
                         total_skipped += 1
                         return
                     abstract_first = (
-                        browser_reading_mode_enabled() and source.source_type == "arxiv"
+                        source.source_type == "arxiv"
                         and len(raw_candidate.snippet.strip()) >= MIN_LIMITED_SCORE_CONTENT_CHARS
                     )
                     metadata_only_fallback = entry_snapshot or abstract_first
@@ -2382,8 +2228,8 @@ async def _run_source(
                     else:
                         brief_context = markdown or normalized.snippet
 
-                    if (metadata_only_fallback or (browser_reading_mode_enabled()
-                            and count_text_tokens(brief_context) > 18000)) and await _source_excerpt_noise_pending(
+                    if (metadata_only_fallback
+                            or count_text_tokens(brief_context) > 18000) and await _source_excerpt_noise_pending(
                         pool, source, raw_candidate, normalized.canonical_url,
                     ):
                         # Keep retrying the original on later syncs without
@@ -2424,7 +2270,7 @@ async def _run_source(
                         persisted_candidate_url,
                         github_repo_candidate=github_repo_candidate,
                     )
-                    from ai_engine.radar.distilled_scorer import score_and_brief_with_llm, score_with_llm
+                    from ai_engine.radar.scoring.distilled_scorer import score_and_brief_with_llm, score_with_llm
                     fusion_content = _clean_content(raw_content)
                     fusion_candidate = (
                         os.environ.get("RADAR_FUSED_SCORE_BRIEF", "0").lower() in {"1", "true"}
@@ -2622,11 +2468,7 @@ async def _run_source(
                         if fused_score is not None:
                             distilled_result = fused_score
                         elif github_repo_candidate or scoreability is not None:
-                            if (
-                                browser_reading_mode_enabled()
-                                and not low_quality
-                                and not short_entry
-                            ):
+                            if not low_quality and not short_entry:
                                 prepared = await prepare_shared_evidence(
                                     normalized.title,
                                     cleaned,
@@ -2679,7 +2521,7 @@ async def _run_source(
                                 )
                                 item["context_is_source_snapshot"] = True
                         else:
-                            from ai_engine.radar.distilled_scorer import default_score
+                            from ai_engine.radar.scoring.distilled_scorer import default_score
                             distilled_result = default_score(profile)
                         if getattr(distilled_result, "quota_exhausted", False):
                             quota_tripped_here = True
@@ -2705,8 +2547,7 @@ async def _run_source(
                                 feed_excerpt_fallback=feed_excerpt_fallback,
                             )
                     extra_tags_list = ["pr_soft"] if filter_result.is_pr else []
-                    if browser_reading_mode_enabled():
-                        extra_tags_list.append("external_reading")
+                    extra_tags_list.append("external_reading")
                     if abstract_first:
                         extra_tags_list.append("evidence_source_abstract")
                     elif shared is not None and shared.is_excerpt:
@@ -2716,10 +2557,6 @@ async def _run_source(
                     if brief_kind is not None and brief_generated and interpretation:
                         # Records which prompt shape produced the persisted 导读.
                         extra_tags_list.append(TYPED_BRIEF_TAG)
-                    if metadata_only_fallback and not browser_reading_mode_enabled():
-                        extra_tags_list.append("content_pending")
-                        if source.source_type in {"github", "github_trending"}:
-                            extra_tags_list.append("github_content_pending")
                     # Confirmed noise never enters summaries. A minimal identity
                     # receipt prevents rediscovery from paying for the same work.
                     if ((feed_excerpt_fallback or abstract_first
@@ -3222,7 +3059,6 @@ async def run_radar_pipeline(
         )
     all_runs = list(sync_result.runs)
     quota_stopped = False
-    triggered_by = str(sync_kwargs.get("triggered_by", "cron"))
     # Retry only the sources that failed or were partial. Successful sources
     # are never re-fetched, so a flaky upstream cannot duplicate the whole
     # daily batch. The retry creates its own run record for observability.
@@ -3257,68 +3093,11 @@ async def run_radar_pipeline(
         runs=tuple(all_runs),
         quota_stopped=quota_stopped,
     )
-    if sync_result.quota_stopped or not radar_enrichment_enabled():
-        # A retry can exhaust the allowance too. Keep the stop signal for
-        # operator alerts and skip all remaining model-dependent stages.
-        # Browser mode deliberately stops after discovery and metadata-based
-        # ordering. The original URL remains the reading source; no automatic
-        # article/Zread fetch, enrichment, or post-enrichment review is queued.
-        return RadarPipelineResult(
-            sync=sync_result,
-            enriched_count=0,
-            enrichment_elapsed_ms=0,
-            enrichment_error=None,
-        )
-
-    started = time.monotonic()
-    try:
-        from ai_engine.radar.candidate_postprocessor import (
-            score_missing_candidates,
-        )
-        from ai_engine.radar.enrichment_worker import run_enrichment_for_pending
-
-        total_new = sum(run.total_new for run in sync_result.runs)
-        await score_missing_candidates(
-            pool,
-            limit=max(20, total_new),
-        )
-        enriched_count = 0
-        enrichment_attempts = RADAR_ENRICHMENT_RETRIES if triggered_by == "cron" else 0
-        enrichment_limit = max(50, total_new) if triggered_by == "cron" else max(1, total_new)
-        enrichment_started_at = datetime.now(timezone.utc)
-        for attempt in range(enrichment_attempts + 1):
-            enriched_count += await run_enrichment_for_pending(
-                pool,
-                limit=enrichment_limit,
-                sync_run_ids=tuple(run.run_id for run in sync_result.runs),
-            )
-            if attempt < RADAR_ENRICHMENT_RETRIES:
-                await asyncio.sleep(2.0 * (attempt + 1))
-        # Enrichment can replace a pending/short source capture with the real
-        # article. Only score after that replacement; otherwise the fallback
-        # snippet can be incorrectly persisted as tier=noise.
-        if enriched_count > 0:
-            await score_missing_candidates(
-                pool,
-                limit=max(20, enriched_count),
-                sync_run_ids=tuple(run.run_id for run in sync_result.runs),
-                original_fetched_since=enrichment_started_at,
-                rescore=True,
-            )
-        enrichment_error = None
-    except Exception as exc:
-        enriched_count = 0
-        enrichment_error = f"{type(exc).__name__}: {str(exc)[:200]}"
-        logger.warning(
-            "ai-engine.radar.enrichment_stage_failed",
-            extra={"error_type": type(exc).__name__},
-        )
-    enrichment_elapsed_ms = int((time.monotonic() - started) * 1000)
     return RadarPipelineResult(
         sync=sync_result,
-        enriched_count=enriched_count,
-        enrichment_elapsed_ms=enrichment_elapsed_ms,
-        enrichment_error=enrichment_error,
+        enriched_count=0,
+        enrichment_elapsed_ms=0,
+        enrichment_error=None,
     )
 
 

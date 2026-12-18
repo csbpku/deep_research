@@ -39,7 +39,6 @@ const detail: ExternalReadingDetail = {
     version: '1',
   },
   tier: 'deep_read',
-  selectionReason: 'It contains a reusable implementation pattern.',
   url: 'https://example.com/article',
   sourceType: 'rss',
   sourceName: 'Engineering Feed',
@@ -57,11 +56,6 @@ const detail: ExternalReadingDetail = {
     suggest_research: 0,
   },
   myFeedbacks: ['read', 'favorite'],
-  highlights: {
-    summary: 'A shared summary',
-    highlights: ['A key point that both surfaces must show.'],
-    keyQuote: null,
-  },
 };
 
 function count(html: string, needle: string): number {
@@ -95,7 +89,6 @@ describe('RadarReadingOverview', () => {
     expect(html).toContain('data-radar-overview=');
     expect(html).toContain('为什么值得看');
     expect(html).toContain('一句话判断：这是同一份阅读概览。');
-    expect(html).toContain('A key point that both surfaces must show.');
     expect(html).toContain('精读');
     expect(html).toContain('#ai');
     expect(html).toContain('#architecture');

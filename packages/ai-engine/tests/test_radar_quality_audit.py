@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from ai_engine.radar import quality_audit as q
+from ai_engine.radar.governance import quality_audit as q
 
 NOW = datetime(2026, 10, 15, 5, tzinfo=timezone.utc)
 
@@ -30,9 +30,8 @@ def audit(r: dict[str, Any], **kw: Any) -> dict[str, Any]:
                        checkpoint_stable=kw.get('stable', True), duplicate_ids=[])
 
 
-def test_legacy_external_score_without_body_cache_or_old_review_is_supported() -> None:
+def test_legacy_external_score_without_body_cache_is_supported() -> None:
     r = row()
-    r['contentReviewStatus'] = 'needs_manual_review'
     result = audit(r)
     assert result['basicComplete']
     assert result['checks']['reading_path']['state'] == 'passed'
@@ -93,13 +92,16 @@ def test_invalid_score_cannot_count_as_complete(change: str) -> None:
     assert not result['checks']['lifecycle']['evidence']['defaultListGateEligible']
 
 
-def test_delivered_skim_downgrade_is_valid_but_missing_reader_is_explicit() -> None:
+def test_collection_score_delivers_deep_read_and_invalidates_stale_skim() -> None:
     r = row()
-    r.update(tags=[], distilledTier='skim')
+    r.update(tags=['external_reading'], distilledTier='skim')
     result = audit(r)
-    assert result['checks']['score_fields']['state'] == 'passed'
-    assert result['checks']['reading_path']['state'] == 'missing'
-    assert result['checks']['lifecycle']['evidence']['defaultListGateEligible']
+    assert result['checks']['score_fields']['state'] == 'invalid'
+    r['distilledTier'] = 'deep_read'
+    passed = audit(r)
+    assert passed['checks']['score_fields']['state'] == 'passed'
+    assert passed['checks']['reading_path']['state'] == 'passed'
+    assert passed['checks']['lifecycle']['evidence']['defaultListGateEligible']
 
 
 def test_missing_score_with_grade_and_placeholder_summary_is_not_success() -> None:

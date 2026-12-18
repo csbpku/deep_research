@@ -5,7 +5,7 @@ from dataclasses import replace
 from typing import Any
 
 from ai_engine.radar.candidate_postprocessor import score_missing_candidates
-from ai_engine.radar.distilled_scorer import default_score
+from ai_engine.radar.scoring.distilled_scorer import default_score
 from ai_engine.scoring.scoring_profiles import get_profile
 
 
@@ -75,8 +75,7 @@ async def test_score_missing_candidates_scores_approved_share_content() -> None:
     assert '"share_submissions"' in select_sql
     update_sql, update_params = pool.connection_value.executions[1]
     assert '"distilledScore"' in update_sql
-    assert 'WHEN %s::text IS NULL THEN NULL' in update_sql
-    assert 'WHEN %s OR %s::text IS NULL OR %s THEN NULL' in update_sql
+    assert '"distilledTier" = %s' in update_sql
     assert update_params[1] == 58.0
 
 
@@ -264,12 +263,8 @@ async def test_external_reading_rescore_preserves_high_tier_without_enrichment()
 
     assert scored == 1
     update_sql, update_params = pool.connection_value.executions[1]
-    assert 'WHEN %s THEN NULL' in update_sql
     assert update_params[2] == "deep_read"
-    assert str(update_params[5]).startswith("补评分：全文未缓存")
-    assert update_params[6] is False
-    assert update_params[7] is True
-    assert update_params[9] is False
+    assert str(update_params[4]).startswith("补评分：全文未缓存")
     assert update_params[-1] == "summary-external"
 
 
@@ -302,7 +297,7 @@ async def test_transient_external_uses_source_even_when_generated_brief_is_long(
     assert calls == ["external"]
     updates = [params for sql, params in pool.connection_value.executions if sql.startswith("UPDATE")]
     assert len(updates) == 1
-    assert "临时读取的来源正文" in updates[0][5]
+    assert "临时读取的来源正文" in updates[0][4]
     assert source not in str(updates[0])
 
 
@@ -329,7 +324,7 @@ async def test_transient_external_unavailable_leaves_row_unscored_and_untouched(
     assert len(pool.connection_value.executions) == 1
 
 
-async def test_suppressed_enrichment_rescore_keeps_high_tier_for_legacy_row() -> None:
+async def test_rescore_persists_deliverable_tier_without_enrichment_columns() -> None:
     pool = _Pool([{
         "id": "summary-legacy",
         "title": "Legacy radar item",
@@ -340,8 +335,6 @@ async def test_suppressed_enrichment_rescore_keeps_high_tier_for_legacy_row() ->
         "tags": [],
         "originalKind": "article",
         "originalMeta": None,
-        "enrichmentStatus": "manual",
-        "readerQualityStatus": None,
         "sourceType": "rss",
     }])
 
@@ -359,21 +352,14 @@ async def test_suppressed_enrichment_rescore_keeps_high_tier_for_legacy_row() ->
     scored = await score_missing_candidates(
         pool,
         rescore=True,
-        suppress_enrichment=True,
         scorer=fake_scorer,
     )
 
     assert scored == 1
     update_sql, update_params = pool.connection_value.executions[1]
-    assert '"enrichmentStatus" = CASE ' in update_sql
-    assert 'WHEN %s THEN "enrichmentStatus"' in update_sql
-    assert 'WHEN %s THEN "enrichmentNextRetryAt"' in update_sql
-    assert update_sql.count('WHEN %s THEN NULL') == 1
+    assert '"enrichmentStatus"' not in update_sql
+    assert '"distilledTargetTier"' not in update_sql
     assert update_params[2] == "deep_read"
-    assert update_params[6] is True
-    assert update_params[7] is True
-    assert update_params[10] is True
-    assert update_params[11] is True
     assert update_params[-1] == "summary-legacy"
 
 
@@ -459,40 +445,6 @@ async def test_score_missing_candidates_allows_limited_abstract_for_triage() -> 
     assert "content_pending" in update_sql
 
 
-async def test_limited_content_cannot_persist_high_value_deliverable_tier() -> None:
-    pool = _Pool([{
-        "id": "summary-limited-high",
-        "title": "Limited source",
-        "body": "abstract",
-        "url": "https://example.com/limited",
-        "publishedAt": None,
-        "originalMarkdown": "A limited but scoreable abstract. " * 18,
-        "tags": ["content_pending"],
-        "sourceType": "rss",
-    }])
-
-    async def fake_scorer(*args: Any, **kwargs: Any):  # type: ignore[no-untyped-def]
-        return replace(
-            default_score(get_profile("news")),
-            total=80.0,
-            effective_total=80.0,
-            ranking_score=80.0,
-            tier_score=80.0,
-            tier="deep_read",
-            is_default=False,
-        )
-
-    scored = await score_missing_candidates(pool, scorer=fake_scorer)
-
-    assert scored == 1
-    update_sql, update_params = pool.connection_value.executions[1]
-    assert '"distilledTier" = %s' in update_sql
-    assert '"distilledTargetTier" = %s' in update_sql
-    assert update_params[2] == "skim"
-    assert update_params[3] == "deep_read"
-    assert update_params[7] is False
-
-
 async def test_score_missing_candidates_retries_complete_content_pending_row() -> None:
     content = (
         "Complete repository documentation with architecture and tests. " * 50
@@ -536,7 +488,7 @@ async def test_score_missing_candidates_retries_complete_content_pending_row() -
     ) in update_sql
     assert "content_pending" in update_sql
     update_params = pool.connection_value.executions[1][1]
-    assert not str(update_params[5]).startswith("抓取失败:")
+    assert not str(update_params[4]).startswith("抓取失败:")
 
 
 async def test_score_missing_candidates_tags_scored_shell_as_fetch_failure() -> None:
@@ -568,4 +520,4 @@ async def test_score_missing_candidates_tags_scored_shell_as_fetch_failure() -> 
     update_sql, update_params = pool.connection_value.executions[1]
     assert "fetch_failed_shell" in update_sql
     assert "ARRAY['fetch_failed_shell', 'tier_' || %s]" in update_sql
-    assert "抓取失败: 推广/重定向页" in str(update_params[5])
+    assert "抓取失败: 推广/重定向页" in str(update_params[4])

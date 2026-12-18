@@ -1,4 +1,4 @@
-import { readerStore } from '../../reader-store.js';
+import { readerStore } from '../lib/reader-store.js';
 import type {
   ConnectorAccount,
   ConnectorCapabilities,

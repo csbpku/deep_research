@@ -166,8 +166,8 @@ export const ReadingContextSchema = z.object({
   title: z.string().max(300).default('当前网页'),
   language: z.string().max(20).default('zh-CN'),
   scope: ReadingContextScopeSchema.default('selection'),
-  body: z.string().min(1),
-  section: z.string().optional(),
+  body: z.string().min(1).max(256_000),
+  section: z.string().max(80_000).optional(),
   selection: SourceAnchorSchema.optional(),
 }).strict().superRefine((value, ctx) => {
   // A selection scoped request without an anchor would silently fall back to

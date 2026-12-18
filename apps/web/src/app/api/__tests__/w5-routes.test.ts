@@ -159,7 +159,6 @@ beforeEach(() => {
   mocks.summaryUpdate.mockImplementation(({ data }) => Promise.resolve({
     id: SUM_ID, status: data.status, summaryDate: new Date('2026-07-21'),
     publishedAt: null,
-    sortOrder: 0,
     syncRunId: 'r',
   }));
   mocks.summaryCreate.mockResolvedValue({ id: SUM_ID });
@@ -291,22 +290,19 @@ describe('GET /api/admin/radar/runs', () => {
 
 describe('GET /api/radar', () => {
   it.each([
-    { contentReviewStatus: null, renderReviewStatus: null },
-    { contentReviewStatus: 'needs_manual_review', renderReviewStatus: 'approved' },
-  ])('redacts unreviewed cached text on every public surface: %j', async (review) => {
+    { distilledTier: 'deep_read', tags: [] },
+    { distilledTier: 'skim', tags: ['external_reading'] },
+  ])('redacts cached body on every public surface for summary-only or external rows: %j', async (tierCase) => {
     const summary = {
       id: SUM_ID, title: 'Readable summary', body: 'PRIVATE-CACHED-TEXT'.repeat(100),
-      url: 'https://example.com/article', tags: [], status: 'candidate', source: 'daily',
+      url: 'https://example.com/article', status: 'candidate', source: 'daily',
       summaryDate: new Date('2026-11-11'), publishedAt: null, createdAt: new Date(),
       interpretation: 'Public editorial interpretation', scoreReason: null, scoreVersion: null,
       relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
-      distilledTier: 'deep_read', distilledScore: validRadarScore,
-      enrichmentStatus: 'ready', readerQualityStatus: 'ready', ...review,
-      selectionReason: null, sortOrder: null, syncRunId: 'r', syncRun: null, shareSource: null,
-      originalMarkdown: 'PRIVATE-CACHED-TEXT', highlights: { summary: 'PRIVATE-CACHED-TEXT' },
-      contentReviewDetails: {
-        rounds: [{ findings: [{ code: 'duplicate_block', evidence: 'PRIVATE-CACHED-TEXT' }] }],
-      },
+      distilledScore: { ...validRadarScore, tier: tierCase.distilledTier },
+      ...tierCase,
+      syncRunId: 'r', syncRun: null, shareSource: null,
+      originalMarkdown: 'PRIVATE-CACHED-TEXT',
     };
     mocks.getCurrentUser.mockResolvedValue(null);
     mocks.summaryFindMany.mockResolvedValue([summary]);
@@ -314,7 +310,7 @@ describe('GET /api/radar', () => {
     mocks.summaryCount.mockResolvedValue(1);
     const listBody = await (await radarList(new Request('http://localhost/api/radar?quality=deep_read') as never)).json();
     expect(listBody.items[0]).toMatchObject({
-      body: null, excerpt: summary.interpretation, contentReviewDetails: null,
+      body: null, excerpt: summary.interpretation,
     });
     expect(JSON.stringify(listBody)).not.toContain('PRIVATE-CACHED-TEXT');
     for (const surface of ['', '?surface=summary', '?surface=content']) {
@@ -340,13 +336,13 @@ describe('GET /api/radar', () => {
     ]);
   });
 
-  it('keeps presentation-only review failures in the public quality gate', async () => {
+  it('restricts public radar list items to valid non-noise tiers', async () => {
     mocks.summaryFindMany.mockResolvedValue([]);
     mocks.summaryCount.mockResolvedValue(0);
     await radarList(new Request('http://localhost/api/radar?per_page=100') as never);
     const where = JSON.stringify(mocks.summaryFindMany.mock.calls[0][0].where);
-    expect(where).toContain('"contentReviewStatus":"needs_manual_review"');
-    expect(where).toContain('"renderReviewStatus":"approved"');
+    expect(where).toContain('"isPublicScoreValid":true');
+    expect(where).toContain('"distilledTier":{"in":["skim","collection","deep_read"]}');
   });
 
   it('filters on stored score validity before bounded pagination without a score scan', async () => {
@@ -425,7 +421,7 @@ describe('GET /api/radar', () => {
       }),
     }));
     expect(JSON.stringify(mocks.summaryFindMany.mock.calls[0]?.[0]?.where))
-      .toContain('external_reading');
+      .toContain('"distilledTier":{"in":["skim","collection","deep_read"]}');
     expect(mocks.summaryFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         AND: expect.arrayContaining([
@@ -597,12 +593,7 @@ describe('GET /api/radar', () => {
       relevanceScore: 0.91,
       timelinessScore: 0.83,
       sourceQualityScore: 0.76,
-      distilledTier: 'deep_read',
-      enrichmentStatus: 'ready',
-      readerQualityStatus: 'ready',
-      contentReviewStatus: 'approved',
-      selectionReason: null,
-      sortOrder: null,
+      distilledTier: 'deep_read', distilledScore: validRadarScore,
       syncRunId: 'run-1',
       sharedBy: null,
       syncRun: { id: 'run-1', completedAt: new Date('2026-07-21T07:00:00Z'), source: { sourceType: 'github', name: 'GH' } },
@@ -636,14 +627,14 @@ describe('GET /api/radar', () => {
               summaryDate: new Date(), publishedAt: null, createdAt: new Date(),
               interpretation: null, scoreReason: null, scoreVersion: null,
               relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
-              selectionReason: null, sortOrder: null, syncRunId: 'r',
+              syncRunId: 'r',
               sharedBy: null,
               syncRun: { id: 'r', completedAt: null, source: { sourceType: 'rss', name: 'X' } } },
             { id: 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb', title: 'B', body: 'b', url: 'u',
               tags: [], status: 'candidate', summaryDate: new Date(), publishedAt: null,
               createdAt: new Date(), interpretation: null, scoreReason: null,
               scoreVersion: null, relevanceScore: null, timelinessScore: null,
-              sourceQualityScore: null, selectionReason: null, sortOrder: null,
+              sourceQualityScore: null,
               syncRunId: 'r', sharedBy: null,
               syncRun: { id: 'r', completedAt: null, source: { sourceType: 'rss', name: 'X' } } },
           ];
@@ -713,7 +704,7 @@ describe('GET /api/radar/[id]', () => {
       summaryDate: new Date(), publishedAt: null, createdAt: new Date(),
       interpretation: null, scoreReason: null, scoreVersion: null,
       relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
-      selectionReason: null, sortOrder: null, syncRunId: null, source: 'user',
+      syncRunId: null, source: 'user',
       sharedBy: null, syncRun: null, shareSource: null,
     });
     const r = await radarDetail(
@@ -730,8 +721,8 @@ describe('GET /api/radar/[id]', () => {
       tags: [], status: 'candidate', summaryDate: new Date('2026-08-04'),
       publishedAt: null, createdAt: new Date(), interpretation: null,
       scoreReason: null, scoreVersion: null, relevanceScore: null,
-      timelinessScore: null, sourceQualityScore: null, selectionReason: null,
-      sortOrder: null, syncRunId: null, source: 'user', sharedBy: { id: MEMBER.id, name: 'M' },
+      timelinessScore: null, sourceQualityScore: null,
+      syncRunId: null, source: 'user', sharedBy: { id: MEMBER.id, name: 'M' },
       distilledTier: 'deep_read', distilledScore: validRadarScore,
       syncRun: null, shareSource: { status: 'approved' },
     });
@@ -757,8 +748,7 @@ describe('GET /api/radar/[id]', () => {
       interpretation: 'cover', scoreReason: 'high', scoreVersion: 'v1',
       relevanceScore: 0.9, timelinessScore: 0.8, sourceQualityScore: 0.7,
       distilledTier: 'deep_read', distilledScore: validRadarScore,
-      enrichmentStatus: 'ready', readerQualityStatus: 'ready', contentReviewStatus: 'approved',
-      selectionReason: null, sortOrder: null, syncRunId: 'r',
+      syncRunId: 'r',
       source: 'daily', sharedBy: null,
       syncRun: { id: 'r', completedAt: new Date(), source: { sourceType: 'arxiv', name: 'arXiv' } },
     });
@@ -770,22 +760,23 @@ describe('GET /api/radar/[id]', () => {
     );
     const body = await r.json();
     expect(r.status).toBe(200);
-    expect(body.body).toBe('long body');
+    expect(body.body).toBeNull();
+    expect(body.excerpt).toBe('cover');
     expect(body.canManage).toBe(false); // MEMBER role
     expect(body.sourceType).toBe('arxiv');
   });
 
-  it('allows external-reading candidates without enrichment and redacts cached source content', async () => {
+  it('allows external-reading candidates and redacts cached source content', async () => {
     mocks.summaryFindUnique.mockResolvedValue({
       id: SUM_ID, title: 'External repo', body: 'source snippet', url: 'https://github.com/acme/repo',
       tags: ['external_reading', 'tier_deep_read'], status: 'candidate',
       summaryDate: new Date('2026-09-24'), publishedAt: null, createdAt: new Date(),
       interpretation: 'A useful repository', scoreReason: 'strong project signals', scoreVersion: 'v1',
       relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
-      distilledTier: 'deep_read', distilledScore: validRadarScore, enrichmentStatus: null, readerQualityStatus: null,
-      contentReviewStatus: null, originalKind: 'github_repo', originalMarkdown: '# Cached README',
-      originalMeta: { zread: { pages: [{ title: 'Overview' }] } }, repoSummary: 'Cached repo summary',
-      selectionReason: null, sortOrder: null, syncRunId: 'r', source: 'daily', sharedBy: null,
+      distilledTier: 'deep_read', distilledScore: validRadarScore,
+      originalKind: 'github_repo', originalMarkdown: '# Cached README',
+      originalMeta: { zread: { pages: [{ title: 'Overview' }] } },
+      syncRunId: 'r', source: 'daily', sharedBy: null,
       syncRun: { id: 'r', completedAt: null, source: { sourceType: 'github', name: 'GitHub' } },
       shareSource: null,
     });
@@ -805,20 +796,17 @@ describe('GET /api/radar/[id]', () => {
     expect(body.excerpt).not.toContain('source snippet');
     expect(body.originalMarkdown).toBeNull();
     expect(body.originalMeta).toBeNull();
-    expect(body.repoSummary).toBeNull();
   });
 
-  it('surfaces presentation-only review failures without exposing cached body', async () => {
+  it('exposes skim body when not marked external_reading and keeps deep_read summary-only', async () => {
     mocks.summaryFindUnique.mockResolvedValue({
-      id: SUM_ID, title: 'Needs content review', body: 'private body', url: 'u', tags: [],
+      id: SUM_ID, title: 'Summary-only article', body: 'private body', url: 'u', tags: [],
       status: 'candidate', summaryDate: new Date('2026-07-21'),
       publishedAt: null, createdAt: new Date(),
       interpretation: 'cover', scoreReason: null, scoreVersion: null,
       relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
       distilledTier: 'deep_read', distilledScore: validRadarScore,
-      enrichmentStatus: 'ready', readerQualityStatus: 'ready',
-      contentReviewStatus: 'needs_manual_review', renderReviewStatus: 'approved',
-      selectionReason: null, sortOrder: null, syncRunId: 'r',
+      syncRunId: 'r',
       source: 'daily', sharedBy: null,
       syncRun: { id: 'r', completedAt: null, source: { sourceType: 'rss', name: 'RSS' } },
       shareSource: null,
@@ -845,9 +833,8 @@ describe('GET /api/radar/[id]', () => {
       publishedAt: null, createdAt: new Date(),
       interpretation: 'cover', scoreReason: null, scoreVersion: null,
       relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
-      distilledTier: 'deep_read', distilledScore: validRadarScore,
-      enrichmentStatus: 'ready', readerQualityStatus: 'ready', contentReviewStatus: 'approved',
-      selectionReason: null, sortOrder: null, syncRunId: 'r',
+      distilledTier: 'skim', distilledScore: { ...validRadarScore, tier: 'skim' },
+      syncRunId: 'r',
       source: 'daily', sharedBy: null,
       syncRun: { id: 'r', completedAt: null, source: { sourceType: 'rss', name: 'RSS' } },
       shareSource: null,
@@ -862,27 +849,26 @@ describe('GET /api/radar/[id]', () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body.body).toBe('public body');
+    expect(body.body).toBeNull();
+    expect(body.excerpt).toBe('public body');
     expect(body.myFeedbacks).toEqual([]);
     expect(body.isAuthenticated).toBe(false);
     expect(mocks.radarFeedbackFindMany).not.toHaveBeenCalled();
   });
 
-  it('redacts deep enrichment from skim detail responses', async () => {
+  it('redacts cached markdown and derives repo outline from skim detail responses', async () => {
     mocks.getCurrentUser.mockResolvedValueOnce(MEMBER);
     mocks.summaryFindUnique.mockResolvedValue({
-      id: SUM_ID, title: 'Skim article', body: 'summary body', url: 'u', tags: [],
+      id: SUM_ID, title: 'Skim repo', body: 'summary body', url: 'u', tags: [],
       status: 'candidate', summaryDate: new Date(), publishedAt: null, createdAt: new Date(),
       interpretation: 'short AI summary', scoreReason: 'skim', scoreVersion: 'v4',
       relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
-      selectionReason: null, sortOrder: null, syncRunId: 'r', source: 'daily',
+      syncRunId: 'r', source: 'daily',
       distilledTier: 'skim', distilledScore: { ...validRadarScore, tier: 'skim' },
-      originalKind: 'arxiv', originalMarkdown: '# Full paper',
-      originalMeta: { enrichmentVersion: '2.0' }, repoSummary: 'deep repo summary',
-      highlights: { summary: 'deep highlights' }, arxivAnalysis: { tldr: 'deep analysis' },
-      tldr: 'paper tldr', sections: [{ title: 'Intro', level: 1, startOffset: 0 }],
-      figures: [{ page: 1 }], authors: ['Author'], sharedBy: null,
-      syncRun: { id: 'r', completedAt: null, source: { sourceType: 'arxiv', name: 'arXiv' } },
+      originalKind: 'github_repo', originalMarkdown: '# Full repo',
+      originalMeta: { zread: { pages: [{ title: 'Intro' }] } },
+      authors: ['Author'], sharedBy: null,
+      syncRun: { id: 'r', completedAt: null, source: { sourceType: 'github', name: 'GH' } },
       shareSource: null,
     });
     mocks.radarFeedbackGroupBy.mockResolvedValue([]);
@@ -896,13 +882,8 @@ describe('GET /api/radar/[id]', () => {
     expect(response.status).toBe(200);
     expect(body.interpretation).toBe('short AI summary');
     expect(body.body).toBeNull();
-    expect(body.originalKind).toBe('arxiv');
+    expect(body.originalKind).toBe('github_repo');
     expect(body.originalMarkdown).toBeNull();
-    expect(body.repoSummary).toBeNull();
-    expect(body.highlights).toBeNull();
-    expect(body.arxivAnalysis).toBeNull();
-    expect(body.sections).toBeNull();
-    expect(body.figures).toBeNull();
     expect(body.authors).toEqual([]);
     expect(body.sourceOutline).toEqual([{ heading: 'Intro', level: 2 }]);
   });
@@ -913,11 +894,8 @@ describe('GET /api/radar/[id]', () => {
       status: 'candidate', summaryDate: new Date('2026-08-31'), publishedAt: null,
       createdAt: new Date(), interpretation: 'quick read', scoreReason: null,
       scoreVersion: null, relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
-      distilledTier: 'deep_read', distilledScore: validRadarScore, selectionReason: null, sortOrder: null, syncRunId: 'r',
-      enrichmentStatus: 'ready', readerQualityStatus: 'ready', contentReviewStatus: 'approved',
-      source: 'daily', originalKind: 'arxiv', repoSummary: null,
-      highlights: { summary: 'highlights', highlights: [], keyQuote: null },
-      tldr: 'paper tldr', sections: [{ title: 'Intro', level: 2, startOffset: 0 }],
+      distilledTier: 'deep_read', distilledScore: validRadarScore, syncRunId: 'r',
+      source: 'daily', originalKind: 'arxiv',
       sharedBy: null,
       syncRun: { id: 'r', completedAt: null, source: { sourceType: 'arxiv', name: 'arXiv' } },
       shareSource: null,
@@ -942,8 +920,7 @@ describe('GET /api/radar/[id]', () => {
     expect(body.sourceOutline).toBeNull();
     expect(select.originalMarkdown).toBeUndefined();
     expect(select.originalMeta).toBeUndefined();
-    expect(select.arxivAnalysis).toBeUndefined();
-    expect(select.sections).toBe(true);
+    expect(select.distilledTier).toBe(true);
   });
 
   it('returns only content fields for the content surface and skips feedback queries', async () => {
@@ -952,11 +929,9 @@ describe('GET /api/radar/[id]', () => {
       status: 'candidate', summaryDate: new Date('2026-08-31'), publishedAt: null,
       createdAt: new Date(), interpretation: 'quick read', scoreReason: null,
       scoreVersion: null, relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
-      distilledTier: 'deep_read', distilledScore: validRadarScore, selectionReason: null, sortOrder: null, syncRunId: 'r',
-      enrichmentStatus: 'ready', readerQualityStatus: 'ready', contentReviewStatus: 'approved',
+      distilledTier: 'deep_read', distilledScore: validRadarScore, syncRunId: 'r',
       source: 'daily', originalKind: 'rss', originalMarkdown: '# Full article',
-      originalMeta: { provider: 'rss' }, arxivAnalysis: null, figures: null, authors: [],
-      repoSummary: null, highlights: null, tldr: null, sections: null,
+      originalMeta: { provider: 'rss' }, authors: [],
       sharedBy: null,
       syncRun: { id: 'r', completedAt: null, source: { sourceType: 'rss', name: 'RSS' } },
       shareSource: null,
@@ -972,14 +947,13 @@ describe('GET /api/radar/[id]', () => {
     expect(response.status).toBe(200);
     expect(body).toEqual(expect.objectContaining({
       id: SUM_ID,
-      body: 'excerpt',
-      originalMarkdown: '# Full article',
-      originalMeta: { provider: 'rss' },
+      body: null,
+      originalMarkdown: null,
+      originalMeta: null,
     }));
     expect(body.canManage).toBeUndefined();
     expect(select.originalMarkdown).toBe(true);
     expect(select.originalMeta).toBe(true);
-    expect(select.arxivAnalysis).toBe(true);
     expect(mocks.radarFeedbackGroupBy).not.toHaveBeenCalled();
     expect(mocks.radarFeedbackFindMany).not.toHaveBeenCalled();
   });
@@ -991,7 +965,7 @@ describe('GET /api/radar/[id]', () => {
       status: 'candidate', summaryDate: new Date(), publishedAt: null, createdAt: new Date(),
       interpretation: 'pending summary', scoreReason: null, scoreVersion: null,
       relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
-      distilledTier: null, selectionReason: null, sortOrder: null, syncRunId: 'r', source: 'daily',
+      distilledTier: null, syncRunId: 'r', source: 'daily',
       sharedBy: null,
       syncRun: { id: 'r', completedAt: null, source: { sourceType: 'rss', name: 'RSS' } },
       shareSource: null,
@@ -1012,7 +986,7 @@ describe('GET /api/radar/[id]', () => {
       status: 'candidate', summaryDate: new Date(), publishedAt: null, createdAt: new Date(),
       interpretation: 'noise summary', scoreReason: null, scoreVersion: null,
       relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
-      selectionReason: null, sortOrder: null, syncRunId: 'r', source: 'daily',
+      syncRunId: 'r', source: 'daily',
       distilledTier: 'noise', sharedBy: null,
       syncRun: { id: 'r', completedAt: null, source: { sourceType: 'rss', name: 'RSS' } },
       shareSource: null,
@@ -1032,7 +1006,7 @@ describe('GET /api/radar/[id]', () => {
       interpretation: null, scoreReason: null, scoreVersion: null,
       relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
       distilledTier: 'deep_read', distilledScore: validRadarScore,
-      selectionReason: null, sortOrder: null, syncRunId: 'r',
+      syncRunId: 'r',
       source: 'daily', sharedBy: null,
       syncRun: { id: 'r', completedAt: null, source: { sourceType: 'rss', name: 'R' } },
     });
@@ -1060,10 +1034,6 @@ const visibleFeedbackSummary = {
   distilledScore: validRadarScore,
   distilledTier: 'deep_read',
   tags: [],
-  enrichmentStatus: 'ready',
-  readerQualityStatus: 'ready',
-  contentReviewStatus: 'approved',
-  renderReviewStatus: 'approved',
 };
 
 describe('POST /api/radar-feedback', () => {
@@ -1091,8 +1061,7 @@ describe('POST /api/radar-feedback', () => {
   it('returns 404 for a radar candidate the viewer cannot see', async () => {
     mocks.summaryFindUnique.mockResolvedValue({
       ...visibleFeedbackSummary,
-      contentReviewStatus: 'reviewing',
-      renderReviewStatus: null,
+      distilledTier: 'noise',
     });
     const req = new Request('http://localhost/api/radar-feedback', {
       method: 'POST', headers: { 'content-type': 'application/json' },

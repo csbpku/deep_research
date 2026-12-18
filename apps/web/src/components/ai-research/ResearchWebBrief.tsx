@@ -22,9 +22,9 @@ import {
   extractSections,
   type ResearchOutputSource,
 } from '@/components/ai-research/ResearchOutputViews';
-import { extractResearchTitle, cleanEvidenceSnippet } from '@/lib/research-report';
-import { compactResearchCitations } from '@/lib/research-citations';
-import { researchUserStatus } from '@/lib/research-user-status';
+import { extractResearchTitle, cleanEvidenceSnippet } from '@/lib/research/report';
+import { compactResearchCitations } from '@/lib/research/citations';
+import { researchUserStatus } from '@/lib/research/user-status';
 import { externalContentLabel, hasExternalInstructionSignal } from '@/lib/external-content-safety';
 import { domainAppearance } from '@/components/domain/appearance';
 import Box from '@mui/material/Box';

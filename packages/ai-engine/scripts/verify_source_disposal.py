@@ -11,9 +11,9 @@ from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 from ai_engine.job_runner.db_store import DbJobStore
-from ai_engine.radar import governance as g, repair as r
-from ai_engine.radar.diagnostic_policy import deleted_publication
-from ai_engine.radar.source_disposal import SOURCE_DISPOSAL_ACTION, SOURCE_DISPOSAL_POLICY
+from ai_engine.radar.governance import governance as g, repair as r
+from ai_engine.radar.governance.diagnostic_policy import deleted_publication
+from ai_engine.radar.governance.source_disposal import SOURCE_DISPOSAL_ACTION, SOURCE_DISPOSAL_POLICY
 from scripts.purge_scored_noise import apply
 
 

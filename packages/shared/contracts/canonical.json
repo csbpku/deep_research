@@ -1,0 +1,153 @@
+{
+  "enums": {
+    "AI_JOB_STATUS": {
+      "QUEUED": "queued",
+      "RUNNING": "running",
+      "PARTIAL": "partial",
+      "SUCCEEDED": "succeeded",
+      "FAILED": "failed",
+      "CANCELLED": "cancelled"
+    },
+    "AI_JOB_STEP": {
+      "PLAN": "plan",
+      "SEARCH": "search",
+      "COMPRESS": "compress",
+      "ANALYZE": "analyze",
+      "WRITE": "write"
+    },
+    "IMPORT_STATUS": {
+      "QUEUED": "queued",
+      "RUNNING": "running",
+      "SUCCEEDED": "succeeded",
+      "FAILED": "failed",
+      "CANCELLED": "cancelled"
+    },
+    "SUMMARY_STATUS": {
+      "CANDIDATE": "candidate",
+      "PENDING_REVIEW": "pending_review",
+      "PUBLISHED": "published",
+      "REJECTED": "rejected",
+      "ARCHIVED": "archived"
+    },
+    "RESEARCH_STATUS": {
+      "DRAFT": "draft",
+      "PUBLISHED": "published",
+      "ARCHIVED": "archived"
+    },
+    "RESEARCH_TYPE": {
+      "RESEARCH": "research",
+      "KNOWLEDGE": "knowledge"
+    },
+    "CREATION_METHOD": {
+      "MANUAL": "manual",
+      "AI_RESEARCH": "ai_research",
+      "FILE_IMPORT": "file_import",
+      "CONFLUENCE_IMPORT": "confluence_import"
+    },
+    "PROMOTE_STATUS": {
+      "NONE": "none",
+      "NOMINATED": "nominated",
+      "APPROVED": "approved",
+      "REJECTED": "rejected"
+    },
+    "SOURCE_POLICY": {
+      "PREFER_USER_SOURCES": "prefer_user_sources",
+      "ONLY_USER_SOURCES": "only_user_sources"
+    },
+    "USER_ROLE": {
+      "MEMBER": "member",
+      "ADMIN": "admin"
+    },
+    "RESEARCH_OBJECTIVE": {
+      "EXPLORE": "explore",
+      "LEARN": "learn",
+      "INVESTIGATE": "investigate",
+      "DECIDE": "decide"
+    },
+    "RESEARCH_OUTPUT_TYPE": {
+      "MARKDOWN": "markdown",
+      "SLIDES": "slides",
+      "WEB": "web"
+    },
+    "TOPIC_ISSUE_KIND": {
+      "EVENT": "event",
+      "PROBLEM": "problem"
+    },
+    "TOPIC_ISSUE_STATUS": {
+      "ACTIVE": "active",
+      "RESOLVED": "resolved",
+      "ARCHIVED": "archived"
+    },
+    "RESEARCH_TOPIC_RELATION": {
+      "AUTO": "auto",
+      "MANUAL": "manual"
+    }
+  },
+  "publicReportTypes": [
+    "decision_memo",
+    "comparison_matrix",
+    "learning_path",
+    "research_report",
+    "summary_brief",
+    "slides",
+    "web_brief"
+  ],
+  "internalReportTypes": [
+    "evidence_search"
+  ],
+  "errorCodes": [
+    "AUTH_NOT_AUTHENTICATED",
+    "AUTH_DOMAIN_NOT_ALLOWED",
+    "AUTH_ACCOUNT_DISABLED",
+    "AUTH_ACCOUNT_EXISTS",
+    "AUTH_INVITE_INVALID",
+    "AUTH_REGISTRATION_DISABLED",
+    "AUTH_VERIFICATION_INVALID",
+    "AUTH_VERIFICATION_EXPIRED",
+    "AUTH_VERIFICATION_RATE_LIMITED",
+    "AUTH_EMAIL_DELIVERY_FAILED",
+    "AUTH_REQUIRES_HTTPS",
+    "PERMISSION_DENIED",
+    "CSRF_ORIGIN_MISMATCH",
+    "DRAFT_NOT_FOUND",
+    "DRAFT_NOT_OWNER",
+    "DRAFT_ALREADY_PUBLISHED",
+    "AI_ENGINE_UNAVAILABLE",
+    "DATABASE_UNAVAILABLE",
+    "AI_QUOTA_EXCEEDED",
+    "AI_SEARCH_UNAVAILABLE",
+    "AI_INVALID_SOURCE_POLICY",
+    "AI_SOURCE_NOT_VISIBLE",
+    "AI_IDEMPOTENCY_MISMATCH",
+    "AI_JOB_NOT_FOUND",
+    "AI_JOB_NOT_CANCELLABLE",
+    "AI_REVIEW_CONFLICT",
+    "AI_PUBLISHED_IMMUTABLE",
+    "IMPORT_FILE_TOO_LARGE",
+    "IMPORT_INVALID_MIME",
+    "IMPORT_NOT_UTF8",
+    "IMPORT_HTML_UNSAFE",
+    "IMPORT_HASH_DUPLICATE",
+    "URL_FETCH_BLOCKED",
+    "URL_FETCH_DNS",
+    "URL_FETCH_NETWORK",
+    "URL_FETCH_TIMEOUT",
+    "URL_FETCH_TOO_LARGE",
+    "URL_REDIRECT_LIMIT",
+    "UPSTREAM_RATE_LIMITED",
+    "UPSTREAM_HTTP_ERROR",
+    "COMMENT_TARGET_INVALID",
+    "COMMENT_SELF_STAR_FORBIDDEN",
+    "COMMENT_ALREADY_NOMINATED",
+    "ADMIN_QUEUE_EMPTY",
+    "ADMIN_NOT_ENOUGH_ADMINS",
+    "ADMIN_ACTION_REQUIRES_CONFIRM",
+    "WORKER_LEASE_LOST",
+    "WORKER_TIMEOUT",
+    "WORKER_RETRY_EXHAUSTED",
+    "VALIDATION_FAILED",
+    "INTERNAL",
+    "NOT_FOUND",
+    "NOT_IMPLEMENTED"
+  ]
+}

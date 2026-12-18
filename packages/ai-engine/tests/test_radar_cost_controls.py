@@ -18,8 +18,8 @@ from ai_engine.llm.work_budget import (
     budgeted,
     reserve_attempt,
 )
-from ai_engine.radar.shared_evidence import prepare_shared_evidence
-from ai_engine.radar.distilled_scorer import _anthropic_scorer_impl, score_with_llm
+from ai_engine.radar.scoring.shared_evidence import prepare_shared_evidence
+from ai_engine.radar.scoring.distilled_scorer import _anthropic_scorer_impl, score_with_llm
 from ai_engine.text_chunking import split_text_by_token_budget
 
 
@@ -222,7 +222,7 @@ async def test_shared_evidence_bounds_verbose_cjk_packets_without_dropping_risks
 async def test_failed_reducer_cancels_and_awaits_paid_siblings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ai_engine.radar import distilled_scorer as scoring
+    from ai_engine.radar.scoring import distilled_scorer as scoring
 
     entered = 0
     both_started = asyncio.Event()

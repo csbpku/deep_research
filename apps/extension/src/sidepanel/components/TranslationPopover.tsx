@@ -1,6 +1,6 @@
 import React from 'react';
-import { TRANSLATION_LANGUAGES } from '../../../translation-language.js';
-import { t } from '../../../i18n.js';
+import { TRANSLATION_LANGUAGES } from '../../lib/translation-language.js';
+import { t } from '../../lib/i18n.js';
 import { useReader, type TranslationMode } from '../state/ReaderContext.tsx';
 
 export interface TranslationPopoverProps {

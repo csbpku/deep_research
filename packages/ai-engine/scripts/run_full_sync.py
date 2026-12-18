@@ -12,7 +12,7 @@ load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env"))
 from ai_engine.adapters.base import build_adapter
 from ai_engine.job_runner.db_store import DbJobStore
 from ai_engine.radar.sync_runner import run_radar_pipeline
-from ai_engine.radar.distilled_scorer import ScoringMonitor, score_with_llm
+from ai_engine.radar.scoring.distilled_scorer import ScoringMonitor, score_with_llm
 from datetime import datetime, timezone
 
 async def main() -> int:

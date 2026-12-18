@@ -8,7 +8,7 @@ import { apiHandler, parseBody } from '../../../../lib/api-handler';
 import { prisma } from '../../../../lib/db';
 import { toApiErrorResponse } from '../../../../lib/errors';
 import { withRequestId } from '../../../../lib/log';
-import { requireReadingUser } from '../../../../lib/reading-auth';
+import { requireReadingUser } from '../../../../lib/reading/auth';
 import { readingKnowledgeIndexText, queuePersonalKnowledgeIndex } from '../../../../lib/personal-knowledge-index';
 import { attachRadarTopics, knowledgePageUrl, previousReadingJudgments, readingRadarOrigin } from '../../../../lib/knowledge-provenance';
 

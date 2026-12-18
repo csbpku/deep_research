@@ -119,7 +119,7 @@ async def generate_summary_brief(
     llm_spec: str | None = None,
     on_delta: Callable[[str], Awaitable[None]] | None = None,
 ) -> SummaryBriefResult:
-    from ai_engine.radar.brief_kind import TYPED_BRIEF_QUESTIONS
+    from ai_engine.radar.scoring.brief_kind import TYPED_BRIEF_QUESTIONS
 
     readable = await run_blocking(model_readable_text, context)
     sanitized, _ = sanitize_external_instruction_text(readable)

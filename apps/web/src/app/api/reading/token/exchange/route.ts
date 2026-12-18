@@ -3,7 +3,7 @@ import type { NextRequest } from 'next/server';
 import { z } from 'zod';
 
 import { apiHandler, parseBody } from '../../../../../lib/api-handler';
-import { exchangeReadingAuthorizationCode, isAllowedReadingRedirect } from '../../../../../lib/reading-auth';
+import { exchangeReadingAuthorizationCode, isAllowedReadingRedirect } from '../../../../../lib/reading/auth';
 import { withRequestId } from '../../../../../lib/log';
 
 const ExchangeInput = z.object({

@@ -10,7 +10,7 @@ import { toApiErrorResponse } from '@/lib/errors';
 import { knowledgePageUrl, previousReadingJudgments, readingRadarOrigin } from '@/lib/knowledge-provenance';
 import { withRequestId } from '@/lib/log';
 import { hasPublicRadarScore } from '@/lib/radar/score-validity';
-import { requireReadingUser } from '@/lib/reading-auth';
+import { requireReadingUser } from '@/lib/reading/auth';
 
 export const dynamic = 'force-dynamic';
 

@@ -7,9 +7,9 @@ import httpx
 import pytest
 
 from ai_engine.llm.client import TextGenerationResult
-from ai_engine.radar.community_fetcher import fetch_hackernews_candidates
-from ai_engine.radar.github import fetch_github
-from ai_engine.radar.distilled_scorer import (
+from ai_engine.radar.fetchers.community_fetcher import fetch_hackernews_candidates
+from ai_engine.radar.fetchers.github import fetch_github
+from ai_engine.radar.scoring.distilled_scorer import (
     DIMENSIONS,
     build_user_prompt,
     score_and_brief_with_llm,
@@ -66,7 +66,7 @@ async def test_score_and_brief_preserves_scoring_prompt_and_uses_one_call(
     monkeypatch.setattr('ai_engine.llm.client.generate_text', generate)
     result = await score_and_brief_with_llm('文档', '可验证的工程机制、条件和使用限制。' * 50, brief_kind='engineering')
     assert len(calls) == 1
-    from ai_engine.radar.distilled_scorer import SYSTEM_PROMPT
+    from ai_engine.radar.scoring.distilled_scorer import SYSTEM_PROMPT
     assert calls[0]['system_prompt'] == SYSTEM_PROMPT  # Preserve the 5.1 instruction role.
     expected = build_user_prompt(
         '文档',

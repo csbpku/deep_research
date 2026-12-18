@@ -5,8 +5,8 @@ import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import TextField from '@mui/material/TextField';
 import MenuItem from '@mui/material/MenuItem';
-import { JUDGEMENT_CONFIDENCES, JUDGEMENT_CONFIDENCE_LABELS, type JudgementConfidence } from '@/lib/research-knowledge-judgement';
-import { DEFAULT_JUDGEMENT_REVIEW_DAYS, reviewDateFromNow } from '@/lib/research-review-policy';
+import { JUDGEMENT_CONFIDENCES, JUDGEMENT_CONFIDENCE_LABELS, type JudgementConfidence } from '@/lib/research/knowledge-judgement';
+import { DEFAULT_JUDGEMENT_REVIEW_DAYS, reviewDateFromNow } from '@/lib/research/review-policy';
 
 export interface KnowledgeJudgementDraft {
   judgement: string;

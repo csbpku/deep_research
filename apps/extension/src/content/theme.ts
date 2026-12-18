@@ -1,5 +1,5 @@
-import { READER_COLOR_SCHEME_KEY, resolveColorScheme } from '../../color-scheme.js';
-import { TRANSLATION_LAYOUT_KEY } from '../../translation-layout.js';
+import { READER_COLOR_SCHEME_KEY, resolveColorScheme } from '../lib/color-scheme.js';
+import { TRANSLATION_LAYOUT_KEY } from '../lib/translation-layout.js';
 
 declare const __READER_DESIGN_TOKENS__: Record<string, Record<string, string>> | undefined;
 declare const __READER_EN_MESSAGES__: Record<string, string> | undefined;

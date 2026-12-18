@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { t } from '../../../i18n.js';
-import { renderMarkdown } from '../../../markdown-renderer.js';
-import { exportSingleRecord } from '../../../export-formats.js';
-import { libraryFacets, libraryItem } from '../../../reader-library.js';
-import { readerStore } from '../../../reader-store.js';
+import { t } from '../../lib/i18n.js';
+import { renderMarkdown } from '../../lib/markdown-renderer.js';
+import { exportSingleRecord } from '../../lib/export-formats.js';
+import { libraryFacets, libraryItem } from '../../lib/reader-library.js';
+import { readerStore } from '../../lib/reader-store.js';
 import type { KnowledgeRecord, SessionSummary } from '../../backend/types.ts';
 import {
   useReader,

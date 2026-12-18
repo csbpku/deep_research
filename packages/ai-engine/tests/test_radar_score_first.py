@@ -7,7 +7,7 @@ import pytest
 
 from ai_engine.adapters.fake import FakeAdapter
 from ai_engine.adapters.base import AdapterStatus, CostMetrics
-from ai_engine.radar.distilled_scorer import compute_score
+from ai_engine.radar.scoring.distilled_scorer import compute_score
 from ai_engine.radar.sync_runner import run_radar_sync
 from tests.test_radar_sync import _Pool, _candidate, _safe_fetch, _source
 
@@ -112,7 +112,7 @@ async def test_score_first_reuses_bounded_shared_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import ai_engine.radar.sync_runner as runner
-    from ai_engine.radar.shared_evidence import SharedEvidence
+    from ai_engine.radar.scoring.shared_evidence import SharedEvidence
 
     captured: dict[str, Any] = {}
     monkeypatch.setenv("RADAR_READING_MODE", "browser")
@@ -159,39 +159,11 @@ async def test_score_first_reuses_bounded_shared_evidence(
     assert captured["brief_item"]["reuse_context"] is True
 
 
-async def test_score_first_does_not_add_shared_evidence_in_enriched_mode(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import ai_engine.radar.sync_runner as runner
-
-    calls: list[str] = []
-    monkeypatch.setenv("RADAR_READING_MODE", "enriched")
-
-    async def prepare(*args: Any, **kwargs: Any) -> Any:
-        del args, kwargs
-        calls.append("prepare")
-        raise AssertionError("enriched mode must not add shared-evidence calls")
-
-    async def scorer(title: str, content: str, **kwargs: Any) -> Any:
-        del title, content, kwargs
-        return _score("skim")
-
-    monkeypatch.setattr(runner, "prepare_shared_evidence", prepare)
-    await run_radar_sync(
-        _Pool([_source()]),
-        adapter=FakeAdapter(),
-        fetchers={"rss": lambda config: _one_candidate()},
-        document_fetcher=_safe_fetch,
-        distilled_scorer=scorer,
-    )
-    assert calls == []
-
-
 async def test_fusion_flag_keeps_explicit_experiment_reachable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import ai_engine.radar.sync_runner as runner
-    import ai_engine.radar.distilled_scorer as distilled
+    import ai_engine.radar.scoring.distilled_scorer as distilled
 
     seen: list[str] = []
 

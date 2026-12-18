@@ -41,10 +41,10 @@ vi.mock('node:fs/promises', () => ({
 
 import { POST as importPost } from '../imports/route';
 import { POST as researchPost } from '../researches/route';
-import { researchListOrderBy, researchListWhereLegacy } from '../../../lib/research-list-where';
+import { researchListOrderBy, researchListWhereLegacy } from '../../../lib/research/list-where';
 import { DELETE as researchDelete } from '../researches/[id]/route';
 import { POST as publishPost } from '../researches/[id]/publish/route';
-import { researchPublicationVersion } from '../../../lib/research-publication-version';
+import { researchPublicationVersion } from '../../../lib/research/publication-version';
 import { CreateResearchInput } from '../../../lib/schemas';
 
 function request(content: string, filename: string, mimeType: string): Request {

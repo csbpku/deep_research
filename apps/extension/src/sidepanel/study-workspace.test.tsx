@@ -4,8 +4,8 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { parseHTML } from 'linkedom';
 
-import { t } from '../../i18n.js';
-import { readerStore } from '../../reader-store.js';
+import { t } from '../lib/i18n.js';
+import { readerStore } from '../lib/reader-store.js';
 import { ReaderProvider, useReader } from './state/ReaderContext.tsx';
 import { App } from './App.tsx';
 import { Composer } from './components/Composer.tsx';

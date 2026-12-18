@@ -39,7 +39,7 @@ UI/UX 状态不等于业务功能端到端通过：`🟡` 和 `⏸` 会明确保
 - [ ] `SM-01` 匿名进入 `/`、`/radar`、`/researches`、`/topics`、`/ai-research`，页面有明确空态或内容，不能出现 500、白屏或错误导航。
 - [ ] `SM-02` 登录后打开 `/me`，用户菜单、最近内容和通知入口可达；匿名访问需要权限的操作时有登录提示或 401/403。
 - [ ] `SM-03` `/radar` 列表 → 详情：标题、快速判断、内容形态、来源和正文可见；详情返回列表后筛选/分页仍可用。
-- [ ] `SM-04` 雷达详情打开原文：已安装 Reader 时进入来源页并唤起侧栏，未安装时进入商店；Reader 问答的成功、超时和重试状态明确。
+- [ ] `SM-04` 雷达详情打开原文：“打开原文”直链不拦截阅读；“用 Reader 阅读”为次级入口，兼容扩展可唤起侧栏，安装说明仅在显式请求时提示；Reader 问答的成功、超时和重试状态明确。
 - [ ] `SM-05` 在 AI 回答或报告中选中一条判断后点“存为知识”；预览可编辑，取消不落库，确认后保存为本人私人草稿。
 - [ ] `SM-06` `/ai-research` 创建一次快速判断或研究稿；运行中刷新页面后状态可恢复，终态能区分成功、失败、取消和部分完成。
 - [ ] `SM-07` 研究结果 → 来源/证据 → 编辑研究稿：报告、来源账本、质量状态和下一步动作语义一致。
@@ -61,9 +61,9 @@ UI/UX 状态不等于业务功能端到端通过：`🟡` 和 `⏸` 会明确保
 
 | ID | 功能 | 主路径 | 必测边界 | 覆盖证据 | 状态 |
 |---|---|---|---|---|---|
-| `RAD-01` | 候选发现与列表 | 来源筛选 → 候选列表 → 分页/排序 | 没有候选；来源失败；重复候选；旧缓存 | `radar-flows.spec.ts`、radar sync/enrichment tests | 🟡 |
-| `RAD-02` | 雷达详情阅读 | 列表 → 详情 → 快速判断 → 原文 | GitHub/Zread、RSS、社区、arXiv、用户分享的内容形态差异 | 雷达详情定向测试、`PROJECT_STATUS.md` 真实浏览器记录 | 🟡 |
-| `RAD-03` | 正文质量与渲染审核 | 正文完整性 → 内容审核 → 页面呈现审核 | `partial`、`failed`、`manual`、图片/表格/公式/Mermaid/横向溢出 | `test_enrichment_worker.py`、`test_structured_html.py`、render-review 记录 | 🟡 |
+| `RAD-01` | 候选发现与列表 | 来源筛选 → 候选列表 → 分页/排序 | 没有候选；来源失败；重复候选；旧缓存 | `radar-flows.spec.ts`、`test_radar_sync.py` | 🟡 |
+| `RAD-02` | 雷达详情阅读 | 列表 → 详情 → 快速判断 → 原文 | GitHub、RSS、社区、arXiv、用户分享的内容形态差异 | 雷达详情定向测试、`PROJECT_STATUS.md` 真实浏览器记录 | 🟡 |
+| `RAD-03` | 正文抽取与结构化 | 临时抓取 → 正文抽取 → 摘要/评分 | HTML 清洗、分块、Markdown 转换、超长/空白保护 | `test_structured_html.py`、`test_radar_score_first.py` | 🟡 |
 | `RAD-04` | Reader 阅读动作 | 原网页选段解释/翻译/问答/复制引用与双向原译文切换 | 未安装；定位失效；模型超时；动态正文与图片覆盖 | Reader 单测、浏览器 E2E 与真实文章验收 | 🟡 |
 | `RAD-05` | 雷达反馈与治理 | 收藏/反馈 → Admin 负向治理 → 恢复 | 重复操作幂等；软屏蔽不删除历史；恢复后可见 | `cognition-v2-flows.spec.ts`、radar API tests | ✅ |
 
@@ -84,7 +84,7 @@ UI/UX 状态不等于业务功能端到端通过：`🟡` 和 `⏸` 会明确保
 | `AI-01` | 调研入口与澄清 | 输入问题 → 选择产物/资料 → 确认 brief | 缺少主题；可选字段为空；只使用用户资料；取消 | `ai-research-flows.spec.ts`、plan/context tests | ✅ |
 | `AI-02` | 快速判断 | 提交 → 短时间返回方向性判断 | 无来源时明确“模型摘录”；不创建正式研究稿；失败可重试 | `ArtifactPreview` tests、`PROJECT_STATUS.md` 真实验收 | ✅ |
 | `AI-03` | 深度研究运行 | 计划确认 → 多轮研究 → 进度/来源/证据 → 结果 | 刷新恢复；额度不足；检索波动；超时；部分结果保留 | `test_ai_research_e2e.py`、research adapter tests、运行页真实验收 | 🟡 |
-| `AI-04` | 四种产物 | 研究稿、快速判断、Slides 提纲、网页简报分别生成和打开 | 产物语义不能混淆；Slides 不声称 `.pptx`；网页简报独立阅读 | `ArtifactPreview.test.ts`、`ResearchOutputViews.test.ts`、week14 记录 | ✅ |
+| `AI-04` | 七种产物 | 决策备忘（默认）、对比矩阵、学习路径、研究稿、快速判断、Slides 提纲、网页简报分别生成和打开 | 产物语义不能混淆；Slides 不声称 `.pptx`；网页简报独立阅读 | `ArtifactPreview.test.ts`、`ResearchOutputViews.test.ts`、week14 记录 | ✅ |
 | `AI-05` | 追问与修订 | 结果页追问 → answer/verify/revise/action → 必要时生成新版本 | 普通回答不能生成版本；跨任务消息不能引用；来源需重新绑定 | revision route tests、`PROJECT_STATUS.md`；应用修订后的新版本/历史浏览器回读待验收 | 🟡 |
 | `AI-06` | 结果与证据账本 | 结果页查看摘要、来源、证据地图、使用建议 | 执行完成不等于事实通过；来源无正文；证据不足；审核不可用 | review UI/API tests、真实结果页验收 | 🟡 |
 | `AI-07` | 事实审核与发布边界 | 审核声明 → 证据关系 → 作者决定 → 发布 | 旧版本审核失效；覆盖不足；冲突不能直接接受为确定事实 | reviewer tests、review route tests、审核真实验收 | 🟡 |
@@ -97,16 +97,16 @@ UI/UX 状态不等于业务功能端到端通过：`🟡` 和 `⏸` 会明确保
 | `RES-02` | 研究稿编辑与版本 | 打开草稿 → 编辑 → 保存 → 查看历史/恢复 | 未保存离开；并发编辑；旧版本恢复；正文 hash 变化 | `editor-workbench.spec.ts`、research route tests | ✅ |
 | `RES-03` | 显式提炼知识卡片 | 选中回答/报告中的判断 → 存为知识 → 编辑预览 → 确认保存为私人草稿 | 不选中不显示动作；取消不落库；来源归属校验；不自动发布；来源/审计完整 | `knowledge-routes.test.ts`、`ai-research-flows.spec.ts`（接口 stub）；真实保存浏览器闭环待补 | 🟡 |
 | `RES-04` | 发布与归档 | 草稿发布 → 已发布详情 → 归档/恢复 | 未修改草稿不能发布；质量门禁；权限；归档后搜索/列表语义 | publish/archive route tests、研究库真实验收 | 🟡 |
-| `RES-05` | 个人知识语义复用 | Reader 保存或确认知识卡片 → 索引 → AI 调研候选 → 用户勾选 → 编辑/删除后同步 | 跨账号隔离；摘录/整份报告不入向量；默认不勾选；旧发布卡片可见性不变；索引失败退回关键词 | `personal-knowledge-flows.spec.ts`、AI Engine index/API/DB tests、AnythingLLM worker live test；跨层浏览器 E2E 待执行 | 🟡 |
+| `RES-05` | 个人知识语义复用 | Reader 保存或确认知识卡片 → 索引 → AI 调研候选 → 用户勾选 → 编辑/删除后同步 | 跨账号隔离；摘录/整份报告不入向量；默认不勾选；旧发布卡片可见性不变；索引关闭/不可用（AnythingLLM 或可选 pgvector）退回关键词 | `personal-knowledge-flows.spec.ts`、AI Engine index/API/DB tests、pgvector/AnythingLLM tests | 🟡 |
 
 ### 导入、分享与后台任务
 
 | ID | 功能 | 主路径 | 必测边界 | 覆盖证据 | 状态 |
 |---|---|---|---|---|---|
 | `IMP-01` | 文件导入 | 上传 `.md/.txt/.html` → 异步转换 → 私有草稿 | 超大文件；恶意 HTML；转换失败；任务重试；临时文件清理 | `test_import_samples.py`、import route/worker tests | ✅ |
-| `IMP-02` | Confluence 导入 | OAuth → 选择页面 → 转换为草稿 | OAuth 凭据、权限拒绝、远端限流、页面版本变化 | Confluence import code/tests | ⏸ |
+| `IMP-02` | Confluence 导入（当前未启用） | 仅保留 `confluence_connections` 数据库占位表；待外部企业授权方案确认后再启用 | OAuth 凭据、权限拒绝、远端限流、页面版本变化 | 未挂载活跃页面路由 | ⏸ |
 | `SHR-01` | URL 分享 | 提交 URL → SSRF-safe 抓取 → 候选/审核 → 进入雷达 | 私网地址、重定向、超时、无正文、审核拒绝 | submission worker/API tests | 🟡 |
-| `JOB-01` | 异步任务状态 | queued → running → heartbeat → terminal/retryable | worker 崩溃、lease 过期、重复领取、迟到写回 | job runner E2E、enrichment tests | 🟡 |
+| `JOB-01` | 异步任务状态 | queued → running → heartbeat → terminal/retryable | worker 崩溃、lease 过期、重复领取、迟到写回 | job runner E2E、worker tests | 🟡 |
 | `JOB-02` | LLM 用量与失败审计 | 调用成功/失败 → 用量记录 → Admin 查看 | fallback、熔断、重试、额度错误、敏感内容不入日志 | `llm-usage` tests、LLM client tests | ✅ |
 
 ### Admin 与运维
@@ -115,7 +115,7 @@ UI/UX 状态不等于业务功能端到端通过：`🟡` 和 `⏸` 会明确保
 |---|---|---|---|---|---|
 | `ADM-01` | Admin 权限与控制台 | Admin 登录 → 异常优先摘要 → 进入治理模块 | 非 Admin 拦截；空队列；窄屏；操作失败反馈 | `admin-flows.spec.ts`、Admin route tests | ✅ |
 | `ADM-02` | 雷达治理 | 查看候选诊断 → 软屏蔽/恢复 → 查看失败原因 | 不删除来源；重复操作；失败任务可恢复；外部请求有界 | admin radar tests、真实 Admin 验收 | 🟡 |
-| `ADM-03` | 审核与分享治理 | 查看内容/渲染/分享状态 → 处理或重试 | 审核状态独立；不能越权发布；失败不能伪装成功 | review/admin tests、PROJECT_STATUS 记录 | 🟡 |
+| `ADM-03` | 分享审核治理 | 查看分享/提案状态 → 审批或重试 | 审核状态独立；不能越权发布；失败不能伪装成功 | share/admin tests、`PROJECT_STATUS.md` 记录 | 🟡 |
 | `OPS-01` | 健康、备份与恢复 | `/healthz`、AI health → backup → restore smoke | 服务部分不可用；恢复后 migration/schema 一致；不暴露内部凭据 | backup/restore E2E、部署文档 | 🟡 |
 
 ## 常用测试入口
@@ -145,12 +145,12 @@ uv run mypy ai_engine tools
 uv run pytest -q
 ```
 
-只跑异步任务、调研或 enrichment 相关回归：
+只跑异步任务、调研或雷达结构化回归：
 
 ```bash
 uv run pytest tests/e2e/test_job_runner_e2e.py -q
 uv run pytest tests/test_research_engine_adapter.py tests/test_research_chat.py -q
-uv run pytest tests/test_enrichment_worker.py tests/test_structured_html.py -q
+uv run pytest tests/test_radar_sync.py tests/test_structured_html.py -q
 ```
 
 ## 验收记录模板

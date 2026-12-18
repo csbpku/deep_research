@@ -2,7 +2,7 @@ import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { ReadingSearchInputSchema } from '@deep-research/shared/schemas';
 import { apiHandler, parseBody } from '../../../../lib/api-handler';
-import { requireReadingUser } from '../../../../lib/reading-auth';
+import { requireReadingUser } from '../../../../lib/reading/auth';
 import { fetchAiEngine } from '../../../../lib/ai-bff/fetch-ai-engine';
 import { getWebEnv } from '../../../../lib/env';
 import { withRequestId } from '../../../../lib/log';

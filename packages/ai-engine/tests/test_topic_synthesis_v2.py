@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from ai_engine.radar.topic_issue_worker import (
+from ai_engine.radar.topics.topic_issue_worker import (
     AUTHORITATIVE_KINDS,
     _authoritative_count,
     _build_issue_prompt,
@@ -18,7 +18,7 @@ from ai_engine.radar.topic_issue_worker import (
     _issues_are_near_duplicates,
     _parse_payload,
 )
-from ai_engine.radar.topic_synthesis_v2 import (
+from ai_engine.radar.topics.topic_synthesis_v2 import (
     SYNTHESIS_VERSION,
     _build_prompt,
     _hash_input,

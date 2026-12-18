@@ -1,4 +1,4 @@
-import { readingInstruction } from '../../../../lib/reading-instruction';
+import { readingInstruction } from '../../../../lib/reading/instruction';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { createHash } from 'node:crypto';
@@ -10,8 +10,8 @@ import { getWebEnv } from '../../../../lib/env';
 import { fetchAiEngine } from '../../../../lib/ai-bff/fetch-ai-engine';
 import { toApiErrorResponse } from '../../../../lib/errors';
 import { withRequestId } from '../../../../lib/log';
-import { requireReadingUser } from '../../../../lib/reading-auth';
-import { validateReadingAnchor } from '../../../../lib/reading-anchor';
+import { requireReadingUser } from '../../../../lib/reading/auth';
+import { validateReadingAnchor } from '../../../../lib/reading/anchor';
 
 type EngineResponse = {
   operation: string;

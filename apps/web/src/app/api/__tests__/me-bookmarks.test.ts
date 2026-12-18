@@ -58,8 +58,7 @@ const USER = {
 };
 const VISIBLE_SUMMARY = {
   status: 'candidate', source: 'daily', syncRunId: 'run-1', shareSource: null, distilledScore: validRadarScore,
-  distilledTier: 'deep_read', tags: [], enrichmentStatus: 'ready', readerQualityStatus: 'ready',
-  contentReviewStatus: 'approved', sharedByUserId: null,
+  distilledTier: 'deep_read', tags: [], sharedByUserId: null,
 };
 const TARGET_ID = '22222222-2222-4222-8222-222222222222';
 const BOOKMARK_ID = '33333333-3333-4333-8333-333333333333';
@@ -83,10 +82,10 @@ beforeEach(() => {
 
 describe('/api/me/bookmarks', () => {
   it.each([
-    { contentReviewStatus: null, renderReviewStatus: null },
-    { contentReviewStatus: 'needs_manual_review', renderReviewStatus: 'approved' },
-  ])('can save and hydrate a readable summary-only radar bookmark: %j', async (review) => {
-    const summary = { id: TARGET_ID, title: 'Readable summary', ...VISIBLE_SUMMARY, ...review };
+    { distilledTier: 'skim' },
+    { distilledTier: 'deep_read' },
+  ])('can save and hydrate a readable radar bookmark: %j', async (tierPatch) => {
+    const summary = { id: TARGET_ID, title: 'Readable summary', ...VISIBLE_SUMMARY, ...tierPatch };
     mocks.summaryFindUnique.mockResolvedValue(summary);
     mocks.userBookmarkFindUnique.mockResolvedValue(null);
     mocks.userBookmarkCreate.mockResolvedValue({ id: BOOKMARK_ID, createdAt: new Date() });
@@ -101,7 +100,7 @@ describe('/api/me/bookmarks', () => {
     mocks.summaryFindMany.mockResolvedValue([summary]);
     const body = await (await GET(new Request('http://localhost/api/me/bookmarks') as never)).json();
     expect(body.items[0]).toMatchObject({ title: 'Readable summary', available: true, href: `/radar/${TARGET_ID}` });
-    expect(mocks.summaryFindMany.mock.calls[0][0].select.renderReviewStatus).toBe(true);
+    expect(mocks.summaryFindMany.mock.calls[0][0].select.distilledTier).toBe(true);
   });
 
   it('returns a readable title, type label and target link', async () => {
@@ -196,8 +195,8 @@ describe('/api/me/bookmarks', () => {
     expect(mocks.userBookmarkCreate).not.toHaveBeenCalled();
   });
 
-  it('refuses to bookmark an unapproved radar candidate', async () => {
-    mocks.summaryFindUnique.mockResolvedValue({ ...VISIBLE_SUMMARY, contentReviewStatus: 'pending' });
+  it('refuses to bookmark a noise radar candidate', async () => {
+    mocks.summaryFindUnique.mockResolvedValue({ ...VISIBLE_SUMMARY, distilledTier: 'noise' });
     expect((await post('radar_candidate')).status).toBe(404);
     expect(mocks.userBookmarkCreate).not.toHaveBeenCalled();
   });

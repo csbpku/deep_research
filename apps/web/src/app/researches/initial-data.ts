@@ -5,9 +5,9 @@ import {
   researchListSelect,
   shapeResearchListRow,
 } from '@/app/api/researches/route';
-import { researchListWhere } from '@/lib/research-list-where';
-import { researchListOrderBy } from '@/lib/research-list-where';
-import type { ResearchView } from '@/lib/research-tabs';
+import { researchListWhere } from '@/lib/research/list-where';
+import { researchListOrderBy } from '@/lib/research/list-where';
+import type { ResearchView } from '@/lib/research/tabs';
 
 export interface ResearchListInitialData {
   items: ReturnType<typeof shapeResearchListRow>[];

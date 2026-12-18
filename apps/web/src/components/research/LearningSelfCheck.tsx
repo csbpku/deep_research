@@ -7,7 +7,7 @@ import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 
-import type { SelfCheckItem } from '@/lib/research-self-check';
+import type { SelfCheckItem } from '@/lib/research/self-check';
 
 export interface LearningSelfCheckProps {
   items: SelfCheckItem[];

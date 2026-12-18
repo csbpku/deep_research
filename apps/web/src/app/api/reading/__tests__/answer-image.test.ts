@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
 }));
 
-vi.mock('../../../../lib/reading-auth', () => ({ requireReadingUser: mocks.requireReadingUser }));
+vi.mock('../../../../lib/reading/auth', () => ({ requireReadingUser: mocks.requireReadingUser }));
 vi.mock('../../../../lib/ai-bff/fetch-ai-engine', () => ({ fetchAiEngine: mocks.fetchAiEngine, aiEngineServiceAuthHeaders: () => ({ 'x-internal-token': 'test-only' }) }));
 vi.mock('../../../../lib/env', () => ({ getWebEnv: () => ({ AI_ENGINE_URL: 'http://ai.test' }) }));
 

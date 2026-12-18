@@ -20,7 +20,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from ai_engine.adapters.base import build_adapter
 from ai_engine.job_runner.db_store import DbJobStore
 from ai_engine.radar.candidate_postprocessor import score_missing_candidates
-from ai_engine.radar.enrichment_worker import run_enrichment_for_pending
 from ai_engine.radar.sync_runner import run_radar_pipeline
 
 
@@ -108,43 +107,6 @@ async def main() -> int:
         print(
             f"today_score_repair_targets={len(score_ids)} "
             f"scored={scored}",
-            flush=True,
-        )
-
-        async with store.pool.connection() as conn:
-            enrichment_rows = await (
-                await conn.execute(
-                    'SELECT "id" FROM "summaries" '
-                    'WHERE "source" = \'daily\' '
-                    'AND "createdAt" >= %s AND "createdAt" < %s '
-                    'AND ("distilledTier" IN (\'collection\', \'deep_read\') '
-                    'OR "distilledTargetTier" IN (\'collection\', \'deep_read\')) '
-                    'AND ('
-                    '"enrichmentStatus" IS DISTINCT FROM \'ready\' '
-                    'OR "readerQualityStatus" IS DISTINCT FROM \'ready\' '
-                    'OR COALESCE("originalMeta"->>\'enrichmentVersion\', \'\') <> \'2.0\' '
-                    'OR '
-                    '("originalKind" IN (\'rss\', \'web_share\') AND '
-                    '("highlights" IS NULL OR '
-                    'COALESCE("originalMeta"->>\'enrichmentVersion\', \'\') <> \'2.0\')) '
-                    'OR ("originalKind" = \'github_repo\' AND '
-                    'COALESCE("originalMeta"->>\'enrichmentVersion\', \'\') <> \'2.0\') '
-                    'OR ("originalKind" = \'arxiv\' AND '
-                    '("arxivAnalysis" IS NULL OR "tldr" IS NULL OR '
-                    'COALESCE("originalMeta"->>\'enrichmentVersion\', \'\') <> \'2.0\'))'
-                    ') ORDER BY "createdAt" ASC',
-                    (start, end),
-                )
-            ).fetchall()
-        enrichment_ids = tuple(str(dict(row)["id"]) for row in enrichment_rows)
-        enriched_today = await run_enrichment_for_pending(
-            store.pool,
-            limit=len(enrichment_ids),
-            summary_ids=enrichment_ids or None,
-        )
-        print(
-            f"today_enrichment_targets={len(enrichment_ids)} "
-            f"enriched={enriched_today}",
             flush=True,
         )
         return 0

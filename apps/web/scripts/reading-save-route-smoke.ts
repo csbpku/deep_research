@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 async function main() {
   const { prisma } = await import('../src/lib/db');
   const { POST } = await import('../src/app/api/reading/save/route');
-  const { issueReadingToken } = await import('../src/lib/reading-auth');
+  const { issueReadingToken } = await import('../src/lib/reading/auth');
 
   const user = await prisma.user.create({
     data: { email: `reader-save-${randomUUID()}@example.com`, name: 'Reader Save Smoke' },

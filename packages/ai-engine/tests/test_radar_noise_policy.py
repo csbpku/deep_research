@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ai_engine.radar.distilled_scorer import compute_score
-from ai_engine.radar.noise_policy import NOISE_POLICY, NOISE_RECEIPT_VERSIONS, confirmed_noise
-from ai_engine.radar import repair as r
+from ai_engine.radar.scoring.distilled_scorer import compute_score
+from ai_engine.radar.scoring.noise_policy import NOISE_POLICY, NOISE_RECEIPT_VERSIONS, confirmed_noise
+from ai_engine.radar.governance import repair as r
 
 
 def noise_score() -> dict[str, Any]:

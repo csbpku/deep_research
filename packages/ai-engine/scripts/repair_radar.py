@@ -9,8 +9,8 @@ import time
 from pathlib import Path
 
 from ai_engine.job_runner.db_store import DbJobStore
-from ai_engine.radar import governance as g
-from ai_engine.radar.repair import cycle, failure, requeue, restore_deleted, rollback_repair
+from ai_engine.radar.governance import governance as g
+from ai_engine.radar.governance.repair import cycle, failure, requeue, restore_deleted, rollback_repair
 
 
 async def main() -> None:

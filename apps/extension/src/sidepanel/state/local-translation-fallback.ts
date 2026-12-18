@@ -1,4 +1,4 @@
-import { readerStore } from '../../../reader-store.js';
+import { readerStore } from '../../lib/reader-store.js';
 import {
   applyTextTranslations,
   loadProvider,
@@ -8,14 +8,14 @@ import {
   providerReady,
   translateBlocks,
   translateImage,
-} from '../../../reader-core.js';
+} from '../../lib/reader-core.js';
 import {
   platformTranslationProvider,
   translatePlatformImage,
-} from '../../../platform-translation.js';
-import { glossaryPrompt as buildGlossaryPrompt, parseGlossary } from '../../../glossary.js';
-import { getUiLanguage, t } from '../../../i18n.js';
-import { resolvePlatformOrigin } from '../../../platform-config.js';
+} from '../../lib/platform-translation.js';
+import { glossaryPrompt as buildGlossaryPrompt, parseGlossary } from '../../lib/glossary.js';
+import { getUiLanguage, t } from '../../lib/i18n.js';
+import { resolvePlatformOrigin } from '../../lib/platform-config.js';
 import type {
   FailedTranslationItem,
   TranslationMode,

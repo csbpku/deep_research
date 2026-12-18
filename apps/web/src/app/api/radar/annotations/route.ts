@@ -42,7 +42,7 @@ export const POST = apiHandler<[NextRequest]>(async (req) => {
     || seed?.status === 'published';
   if (!seed || !annotatable) {
     return toApiErrorResponse({
-      code: ERROR_CODES.AI_CHAT_FORBIDDEN_SEED,
+      code: ERROR_CODES.PERMISSION_DENIED,
       message: '该摘要不可注释',
       requestId,
     });

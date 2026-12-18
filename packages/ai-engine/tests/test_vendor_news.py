@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from ai_engine.radar.vendor_news_fetcher import (
+from ai_engine.radar.fetchers.vendor_news_fetcher import (
     _coerce_utc,
     _clean_vendor_title,
     _extract_article_title,
@@ -214,14 +214,14 @@ async def test_fetch_applies_lastmod_window_to_sitemap_only_vendor(
     async def fake_sitemap(url: str, *, client: object) -> str:
         return sitemap
 
-    monkeypatch.setattr("ai_engine.radar.vendor_news_fetcher._fetch_sitemap", fake_sitemap)
+    monkeypatch.setattr("ai_engine.radar.fetchers.vendor_news_fetcher._fetch_sitemap", fake_sitemap)
     monkeypatch.setattr(
-        "ai_engine.radar.vendor_news_fetcher._load_state",
+        "ai_engine.radar.fetchers.vendor_news_fetcher._load_state",
         lambda: {},
     )
     saved: dict[str, object] = {}
     monkeypatch.setattr(
-        "ai_engine.radar.vendor_news_fetcher._save_state",
+        "ai_engine.radar.fetchers.vendor_news_fetcher._save_state",
         lambda state: saved.update(state),
     )
 
@@ -256,11 +256,11 @@ async def test_fetch_failure_does_not_advance_vendor_state(
     async def fake_sitemap(url: str, *, client: object) -> str:
         return sitemap
 
-    monkeypatch.setattr("ai_engine.radar.vendor_news_fetcher._fetch_sitemap", fake_sitemap)
-    monkeypatch.setattr("ai_engine.radar.vendor_news_fetcher._load_state", lambda: {})
+    monkeypatch.setattr("ai_engine.radar.fetchers.vendor_news_fetcher._fetch_sitemap", fake_sitemap)
+    monkeypatch.setattr("ai_engine.radar.fetchers.vendor_news_fetcher._load_state", lambda: {})
     saved: dict[str, object] = {}
     monkeypatch.setattr(
-        "ai_engine.radar.vendor_news_fetcher._save_state",
+        "ai_engine.radar.fetchers.vendor_news_fetcher._save_state",
         lambda state: saved.update(state),
     )
 

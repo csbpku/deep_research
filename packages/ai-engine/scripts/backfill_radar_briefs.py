@@ -22,7 +22,7 @@ load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env"))
 
 from ai_engine.job_runner.db_store import DbJobStore
 from ai_engine.llm.client import generate_text, is_quota_error
-from ai_engine.radar.scoring_input import transient_scoring_input
+from ai_engine.radar.scoring.scoring_input import transient_scoring_input
 from ai_engine.radar.sync_runner import MIN_JUDGEMENT_OUTPUT_CHARS, _strip_reasoning_markup
 from ai_engine.untrusted_text import sanitize_external_instruction_text
 from scripts.rescore_active_radar import require_minimax_only, save_state

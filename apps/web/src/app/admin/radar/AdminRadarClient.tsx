@@ -55,8 +55,6 @@ interface RadarCandidateListItem {
   timelinessScore: number | null;
   sourceQualityScore: number | null;
   distilledScore: DistilledScore | null;
-  selectionReason: string | null;
-  sortOrder: number | null;
   feedbackCounts: RadarFeedbackCounts;
   myFeedbacks: RadarFeedbackType[];
   commentCount: number;

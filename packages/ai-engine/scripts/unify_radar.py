@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 from ai_engine.job_runner.db_store import DbJobStore
-from ai_engine.radar import unification as u
+from ai_engine.radar.governance import unification as u
 
 
 async def main() -> None:

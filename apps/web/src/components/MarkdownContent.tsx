@@ -6,7 +6,7 @@ import { ZoomIn } from 'lucide-react';
 import MermaidDiagram, { isMermaidSource } from './MermaidDiagram';
 
 import { prepareContent } from '@/lib/markdown-content';
-import { compactResearchCitations, type ResearchCitationSource } from '@/lib/research-citations';
+import { compactResearchCitations, type ResearchCitationSource } from '@/lib/research/citations';
 import { MarkdownLinkContext, MarkdownRenderer, safeMarkdownUrl } from './MarkdownRenderer';
 
 export { prepareContent } from '@/lib/markdown-content';

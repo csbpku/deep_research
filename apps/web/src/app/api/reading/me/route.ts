@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 
 import { apiHandler } from '@/lib/api-handler';
 import { withRequestId } from '@/lib/log';
-import { requireReadingUser } from '@/lib/reading-auth';
+import { requireReadingUser } from '@/lib/reading/auth';
 
 export const dynamic = 'force-dynamic';
 

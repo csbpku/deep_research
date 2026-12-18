@@ -14,7 +14,7 @@ vi.mock('../../../lib/db', () => ({
     }),
   },
 }));
-vi.mock('../../../lib/research-status-actions', () => ({ transitionResearchStatus }));
+vi.mock('../../../lib/research/status-actions', () => ({ transitionResearchStatus }));
 vi.mock('../../../lib/personal-knowledge-index', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../lib/personal-knowledge-index')>(),
   queuePersonalKnowledgeIndex: queueIndex,

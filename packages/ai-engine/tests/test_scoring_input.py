@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from ai_engine.fetcher.safe_fetch import FetchedDocument
-from ai_engine.radar.scoring_input import transient_scoring_input
+from ai_engine.radar.scoring.scoring_input import transient_scoring_input
 
 
 class _Pool:

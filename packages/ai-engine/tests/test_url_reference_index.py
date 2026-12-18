@@ -13,7 +13,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from ai_engine.radar import governance as g
+from ai_engine.radar.governance import governance as g
 from tools.verify_url_references import legacy_protected_ids
 
 DSN = os.environ.get("REFERENCE_TEST_DATABASE_URL", "")
@@ -107,9 +107,9 @@ async def test_json_urls_unicode_boundaries_and_coarse_key_false_positives(conn:
     assert await compare(conn, rows)
     await conn.execute('DELETE FROM researches')
     for before, after in [('', ''), (' ', ' '), ('a', ''), ('é', ''), ('𐐀', ''), ('☃', ''), ('', 'z'), ('\\n', '')]:
-        await insert(conn, 'ai_chat_messages', before + sid + after)
+        await insert(conn, 'ai_research_conversation_messages', before + sid + after)
         await compare(conn, [{'id': sid, 'canonicalUrl': 'https://unrelated.invalid/'}])
-        await conn.execute('DELETE FROM ai_chat_messages')
+        await conn.execute('DELETE FROM ai_research_conversation_messages')
 
 
 async def test_url_whitespace_and_github_casefold_match_the_original(conn: Any) -> None:
@@ -153,7 +153,10 @@ async def test_incomplete_backfill_fails_closed_instead_of_reporting_no_referenc
 
 @pytest.mark.parametrize("mutation", ["update", "delete"])
 async def test_native_backfill_waits_for_writer_and_never_resurrects_stale_references(mutation: str) -> None:
-    migration = (Path(__file__).resolve().parents[3] / "apps/web/prisma/migrations/20261208000031_url_reference_backfill/migration.sql").read_text()
+    migration = (
+        Path(__file__).resolve().parents[3]
+        / "apps/web/prisma/migrations/20261208000031_url_reference_backfill/migration.sql"
+    ).read_text().replace("'ai_chat_sessions', 'ai_chat_messages', ", "")
     uid, rid, sid = uuid4(), uuid4(), str(uuid4())
     old_url = "https://example.org/backfill-old-" + uuid4().hex
     new_url = "https://example.org/backfill-new-" + uuid4().hex

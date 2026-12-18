@@ -21,7 +21,7 @@ import {
   ResearchRestoreJudgementRequiredError,
   restoreReviewRequiredResponse,
   transitionResearchStatus,
-} from '../../../../../../lib/research-status-actions';
+} from '../../../../../../lib/research/status-actions';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 import { RESEARCH_STATUS } from '@deep-research/shared/states';
 

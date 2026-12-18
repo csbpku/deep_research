@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ai_engine.radar.ai_keyword_filter import is_ai_related
+from ai_engine.radar.scoring.ai_keyword_filter import is_ai_related
 
 
 def test_mixed_language_keywords_are_detected_without_unicode_word_boundaries() -> None:

@@ -19,9 +19,9 @@ import { prisma } from '../../../../../lib/db';
 import { toApiErrorResponse } from '../../../../../lib/errors';
 import { withRequestId } from '../../../../../lib/log';
 import { ERROR_CODES } from '@deep-research/shared/errors';
-import { hashResearchRevision } from '../../../../../lib/research-revision';
-import { hashCanonicalSourceSnapshot } from '../../../../../lib/research-source-snapshot';
-import { evaluateResearchSufficiency } from '../../../../../lib/research-sufficiency';
+import { hashResearchRevision } from '../../../../../lib/research/revision';
+import { hashCanonicalSourceSnapshot } from '../../../../../lib/research/source-snapshot';
+import { evaluateResearchSufficiency } from '../../../../../lib/research/sufficiency';
 import { ResearchBriefSchema } from '@deep-research/shared/schemas';
 
 const IdParam = z.object({ id: z.string().uuid() });

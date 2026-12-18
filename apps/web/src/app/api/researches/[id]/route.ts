@@ -1,4 +1,4 @@
-import { materializeReviewCheckpoints, reviewCheckpointSelect } from '@/lib/research-review-checkpoints';
+import { materializeReviewCheckpoints, reviewCheckpointSelect } from '@/lib/research/review-checkpoints';
 // BFF handler: GET    /api/researches/[id] — 详情
 //               PUT    /api/researches/[id] — 编辑（含 published 修改审计）
 //               DELETE /api/researches/[id] — owner 永久删除自己的 draft
@@ -28,14 +28,14 @@ import { log, withRequestId } from '../../../../lib/log';
 import { MAX_RESEARCH_UPDATE_BODY_CHARS, UpdateResearchInput } from '../../../../lib/schemas';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 import { RESEARCH_STATUS } from '@deep-research/shared/states';
-import { resolveResearchSourceLink } from '../../../../lib/research-source-link';
-import { resolveCurrentReviewState } from '../../../../lib/research-review-state';
-import { resolveResearchReviewInventory } from '../../../../lib/research-review-inventory';
-import { hasCompletedReviewInventory, projectResearchReviewForReader } from '../../../../lib/research-review-reader';
-import { coerceIntentCoverage, parseIntCoverage } from '../../../../lib/research-intent-coverage';
-import { cleanResearchArtifact } from '../../../../lib/research-artifact-cleanup';
-import { researchPublicationVersion } from '../../../../lib/research-publication-version';
-import { evaluateResearchSufficiency } from '../../../../lib/research-sufficiency';
+import { resolveResearchSourceLink } from '../../../../lib/research/source-link';
+import { resolveCurrentReviewState } from '../../../../lib/research/review-state';
+import { resolveResearchReviewInventory } from '../../../../lib/research/review-inventory';
+import { hasCompletedReviewInventory, projectResearchReviewForReader } from '../../../../lib/research/review-reader';
+import { coerceIntentCoverage, parseIntCoverage } from '../../../../lib/research/intent-coverage';
+import { cleanResearchArtifact } from '../../../../lib/research/artifact-cleanup';
+import { researchPublicationVersion } from '../../../../lib/research/publication-version';
+import { evaluateResearchSufficiency } from '../../../../lib/research/sufficiency';
 import { ResearchBriefSchema } from '@deep-research/shared/schemas';
 import {
   confirmedKnowledgeIndexText,

@@ -14,7 +14,7 @@ import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
-import { cleanEvidenceSnippet } from '@/lib/research-report';
+import { cleanEvidenceSnippet } from '@/lib/research/report';
 import { externalContentLabel, hasExternalInstructionSignal } from '@/lib/external-content-safety';
 
 type OutputTab = 'summary' | 'report' | 'outline' | 'tables' | 'risks' | 'actions' | 'evidence' | 'slides';

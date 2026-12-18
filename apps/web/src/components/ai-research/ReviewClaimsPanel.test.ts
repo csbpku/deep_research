@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { getReviewPublicationGate } from '@/lib/research-review-decisions';
+import { getReviewPublicationGate } from '@/lib/research/review-decisions';
 
 /**
  * The in-chat review panel relies on the shared gate helper. Pin the one

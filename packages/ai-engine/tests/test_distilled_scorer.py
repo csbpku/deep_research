@@ -10,8 +10,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from ai_engine.radar import distilled_scorer
-from ai_engine.radar.distilled_scorer import (
+from ai_engine.radar.scoring import distilled_scorer
+from ai_engine.radar.scoring.distilled_scorer import (
     DIMENSIONS,
     DIM_NAMES,
     DISTILLED_VERSION,
@@ -424,7 +424,7 @@ def test_version_string_is_v5_1() -> None:
 
 
 def test_scoring_content_skips_client_side_docs_shell() -> None:
-    from ai_engine.radar.distilled_scorer import _prepare_scoring_content
+    from ai_engine.radar.scoring.distilled_scorer import _prepare_scoring_content
 
     content = "Navigation Search Loading Loading Loading " \
         "Prompting Claude Fable 5 old shell " \
@@ -865,7 +865,7 @@ def test_hard_veto_title_content_mismatch_is_ignored_for_aligned_long_repo() -> 
 
 
 def test_arxiv_title_verification_requires_original_id_and_exact_title() -> None:
-    from ai_engine.radar.distilled_scorer import _verified_arxiv_source_title
+    from ai_engine.radar.scoring.distilled_scorer import _verified_arxiv_source_title
 
     title = "Towards Communication-Efficient Social Intelligence in Language Agents"
     content = (
@@ -1188,7 +1188,7 @@ async def test_anthropic_scorer_maps_every_long_document_chunk(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.INFO, logger="ai_engine.radar.distilled_scorer")
+    caplog.set_level(logging.INFO, logger="ai_engine.radar.scoring.distilled_scorer")
     monkeypatch.setenv("UTILITY_LLM", "anthropic:test-model")
     monkeypatch.setattr(distilled_scorer, "SCORING_CHUNK_TOKEN_BUDGET", 1_000)
     prompts: list[str] = []
@@ -1422,7 +1422,7 @@ async def test_default_score_path_does_not_wrap_unified_llm_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The default scorer owns no second retry loop around generate_text."""
-    from ai_engine.radar import distilled_scorer
+    from ai_engine.radar.scoring import distilled_scorer
 
     calls = {"count": 0}
 
@@ -1476,7 +1476,7 @@ async def test_score_with_llm_passes_profile_to_compute(
 async def test_score_with_llm_retries_on_429_then_succeeds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ai_engine.radar import distilled_scorer
+    from ai_engine.radar.scoring import distilled_scorer
 
     monkeypatch.setattr(distilled_scorer, "_LLM_RATE_LIMIT_DELAY", 0.01)
     calls = {"count": 0}
@@ -1496,7 +1496,7 @@ async def test_score_with_llm_retries_on_429_then_succeeds(
 async def test_score_with_llm_429_exhausted_returns_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ai_engine.radar import distilled_scorer
+    from ai_engine.radar.scoring import distilled_scorer
 
     monkeypatch.setattr(distilled_scorer, "_LLM_RATE_LIMIT_DELAY", 0.01)
     calls = {"count": 0}
@@ -1513,7 +1513,7 @@ async def test_score_with_llm_429_exhausted_returns_default(
 async def test_score_with_llm_limits_concurrency(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ai_engine.radar import distilled_scorer
+    from ai_engine.radar.scoring import distilled_scorer
 
     semaphore = asyncio.Semaphore(2)
     monkeypatch.setitem(
@@ -1544,7 +1544,7 @@ async def test_score_with_llm_limits_concurrency(
 
 
 def test_scoring_monitor_tracks_metrics() -> None:
-    from ai_engine.radar.distilled_scorer import DistilledScore
+    from ai_engine.radar.scoring.distilled_scorer import DistilledScore
 
     monitor = ScoringMonitor()
     s1 = DistilledScore(
@@ -1570,7 +1570,7 @@ def test_scoring_monitor_tracks_metrics() -> None:
 
 
 def test_scoring_monitor_tracks_risk_and_repost() -> None:
-    from ai_engine.radar.distilled_scorer import DistilledScore
+    from ai_engine.radar.scoring.distilled_scorer import DistilledScore
 
     monitor = ScoringMonitor()
     monitor.record(DistilledScore(
@@ -1600,7 +1600,7 @@ def test_scoring_monitor_alerts() -> None:
 
 
 def test_scoring_monitor_baseline_drift_alert() -> None:
-    from ai_engine.radar.distilled_scorer import DistilledScore
+    from ai_engine.radar.scoring.distilled_scorer import DistilledScore
 
     monitor = ScoringMonitor()
     for _ in range(10):
@@ -1615,7 +1615,7 @@ def test_scoring_monitor_baseline_drift_alert() -> None:
 
 
 def test_scoring_monitor_no_alerts_when_healthy() -> None:
-    from ai_engine.radar.distilled_scorer import DistilledScore
+    from ai_engine.radar.scoring.distilled_scorer import DistilledScore
 
     monitor = ScoringMonitor()
     for _ in range(10):
@@ -1630,7 +1630,7 @@ def test_scoring_monitor_no_alerts_when_healthy() -> None:
 
 
 def test_scoring_monitor_risk_rate_alert() -> None:
-    from ai_engine.radar.distilled_scorer import DistilledScore
+    from ai_engine.radar.scoring.distilled_scorer import DistilledScore
 
     monitor = ScoringMonitor()
     for _ in range(10):

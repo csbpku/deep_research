@@ -23,6 +23,7 @@ from ai_engine.llm.config import (
     parse_spec,
     resolve_route,
 )
+from ai_engine.settings import settings
 from ai_engine.llm.priority import PrioritySlots, interactive_call, is_interactive
 from ai_engine.llm.work_budget import WorkBudgetExceeded, reserve_attempt
 from ai_engine.llm.runtime_policy import LiveModelCallsDisabled, ensure_live_calls_allowed
@@ -61,10 +62,10 @@ def _retry_backoff_seconds(retry_index: int) -> float:
     The delay is bounded and jittered to keep parallel workers from
     re-colliding on the same retry tick.
     """
-    base = max(0.0, float(os.environ.get("LLM_RETRY_BACKOFF_SECONDS", "1.5")))
+    base = settings.llm.retry_backoff_seconds
     if base <= 0:
         return 0.0
-    ceiling = max(base, float(os.environ.get("LLM_RETRY_BACKOFF_MAX_SECONDS", "12")))
+    ceiling = settings.llm.retry_backoff_max_seconds
     delay = min(ceiling, base * (2 ** max(0, retry_index)))
     return float(delay * (0.5 + random.random() / 2))
 
@@ -187,7 +188,7 @@ def llm_is_configured(llm_spec: str | None = None, *, tier: LlmTier = "light") -
 
 def _llm_semaphore() -> PrioritySlots:
     loop = asyncio.get_running_loop()
-    concurrency = max(1, int(os.environ.get("RADAR_LLM_CONCURRENCY", "8")))
+    concurrency = settings.llm.radar_llm_concurrency
     key = (loop, concurrency)
     semaphore = _loop_semaphores.get(key)
     if semaphore is None:
@@ -496,7 +497,7 @@ async def generate_text(
     retry_count = 0 if single_attempt else max(
         0,
         retry_attempts if retry_attempts is not None
-        else int(os.environ.get("LLM_RETRY_ATTEMPTS", "1")),
+        else settings.llm.retry_attempts,
     )
     routes = [primary_spec]
     if fallback_spec:
@@ -635,7 +636,7 @@ async def generate_vision(
     primary_spec = _llm_spec("light", llm_spec)
     fallback_spec = _fallback_spec(primary_spec)
     routes = [primary_spec] + ([fallback_spec] if fallback_spec else [])
-    retry_count = max(0, int(os.environ.get("LLM_RETRY_ATTEMPTS", "1")))
+    retry_count = settings.llm.retry_attempts
     total_attempts = 0
     last_error: BaseException | None = None
 
@@ -870,11 +871,11 @@ async def stream_text(
     the first visible delta.  Once text has reached the caller, replaying the
     prompt would duplicate output, so the original error is surfaced instead.
     """
-    if os.environ.get("LLM_STREAMING_DISABLED", "0").lower() in {"1", "true", "yes", "on"}:
+    if settings.llm.streaming_disabled:
         raise NotImplementedError("streaming disabled by provider capability configuration")
     primary_spec = _llm_spec(tier, llm_spec)
     fallback_spec = _fallback_spec(primary_spec)
-    retry_count = max(0, int(os.environ.get("LLM_RETRY_ATTEMPTS", "1")))
+    retry_count = settings.llm.retry_attempts
     routes = [primary_spec] + ([fallback_spec] if fallback_spec else [])
     emitted = False
     emitted_parts: list[str] = []
@@ -1000,10 +1001,10 @@ def _fallback_reason(error: BaseException) -> str:
 
 
 async def _circuit_is_open(endpoint: str) -> bool:
-    if os.environ.get("LLM_CIRCUIT_ENABLED", "true").lower() == "false":
+    if not settings.llm.circuit_enabled:
         return False
-    threshold = max(1, int(os.environ.get("LLM_CIRCUIT_FAILURE_THRESHOLD", "3")))
-    cooldown = max(1, int(os.environ.get("LLM_CIRCUIT_COOLDOWN_SECONDS", "45")))
+    threshold = settings.llm.circuit_failure_threshold
+    cooldown = settings.llm.circuit_cooldown_seconds
     async with _circuit_lock:
         failures, opened_at = _circuit_failures.get(endpoint, (0, 0.0))
         if failures < threshold:
@@ -1016,9 +1017,9 @@ async def _circuit_is_open(endpoint: str) -> bool:
 
 
 async def _circuit_failure(endpoint: str, *, retryable: bool) -> str:
-    if os.environ.get("LLM_CIRCUIT_ENABLED", "true").lower() == "false":
+    if not settings.llm.circuit_enabled:
         return "disabled"
-    threshold = max(1, int(os.environ.get("LLM_CIRCUIT_FAILURE_THRESHOLD", "3")))
+    threshold = settings.llm.circuit_failure_threshold
     async with _circuit_lock:
         failures, opened_at = _circuit_failures.get(endpoint, (0, 0.0))
         if retryable:

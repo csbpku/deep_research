@@ -9,8 +9,8 @@ Deep Research 是面向个人和小团队的技术调研平台，负责：
 - 从 GitHub、arXiv、RSS、厂商更新和社区来源发现技术候选；
 - 对候选做正文抽取、AI 解读、Distilled 评分和阅读等级分层；
 - 按专题聚合候选，生成热点议题和带引用的专题综述；
-- 支持 AI 调研、研究稿、快速判断、Slides 提纲、网页简报和知识卡片；
-- 提供独立 Chrome MV3 原网页阅读助手：在公开技术网页中按需全文翻译（含图片文字覆盖）、选段解读、连续追问、续读和本地收藏；雷达与研究库同步是可选连接；
+- 支持 AI 调研七种产物（决策备忘[默认]、对比矩阵、学习路径、完整报告、快速判断、Slides 提纲、网页简报）和知识卡片；
+- 提供独立 Chrome MV3 原网页阅读助手（`apps/extension/src/{sidepanel,content,backend,lib}/` 模块化架构）：在公开技术网页中按需全文翻译（含图片文字覆盖）、选段解读、连续追问、续读和本地收藏；雷达与研究库同步是可选连接；
 - 支持登录、收藏、批注、评论、分享、全文搜索和 Admin 治理。
 - AI 开题按关键词及专题自动展示本人已有判断和研究，只有明确选择的资料才带入调研；手动搜索和可选语义检索继续可用。语义索引只接收用户确认的笔记/判断，不收 Reader 摘录或完整报告。
 - 雷达概览/详情支持记录个人判断，Reader 保存可携带经服务端校验的雷达身份并继承专题。保存确认与公开发布独立：本人已确认知识草稿可在专题和相关雷达再次出现，其他人仅能看到已发布研究。Reader 同页重读展示已有本地收藏和本人平台判断，保留来源及版本提示。“打开原文”是不拦截阅读的直链；“用 Reader 阅读”是次级入口，兼容扩展可唤起原生侧栏。安装说明只在显式请求时出现：用户可选择“未安装，前往商店”或“不用，直接阅读”，商店页面不承载动态原文返回链接。旧安装引导页直接重定向商店。
@@ -28,9 +28,9 @@ Deep Research 是面向个人和小团队的技术调研平台，负责：
 | PostgreSQL | 业务数据、队列、全文索引 | `5432` | `postgres:5432` |
 | nginx | 公网反代、上传限制、健康路由 | 可选 | `80/443` |
 | `apps/extension` | 独立 Chrome 侧栏、正文/图片处理、会话与收藏 | 加载解压目录 | Chrome 116+ |
-| AnythingLLM | AI 调研助手的可选集成、个人知识语义索引及遗留雷达会话 API | 可选独立服务 | Compose 内网服务；宿主只绑定 loopback |
+| AnythingLLM | AI 调研助手的可选集成、个人知识语义索引 | 可选独立服务 | Compose 内网服务；宿主只绑定 loopback |
 
-默认生产 Compose 运行 PostgreSQL、Web、AI engine 和 nginx，四服务内存上限合计 1,472 MiB（512/384/512/64 MiB）。原生 DirectResearchAdapter 不再依赖 `gpt-researcher`、`litellm`、`langchain-*`、`unstructured`、`spacy` 或 `numba`。AnythingLLM 通过 `anythingllm` profile 显式启用，功能与数据卷保留，UI/API 只绑定 VPS loopback；Chromium `render-review` 使用 `browser-review` profile。可选服务不属于默认生产资源预算；启用配置与边缘/备份契约见 [infra/README.md](../infra/README.md)。
+默认生产 Compose 运行 PostgreSQL、Web、AI engine 和 nginx，四服务内存上限合计 1,472 MiB（512/384/512/64 MiB）。原生 DirectResearchAdapter 不再依赖 `gpt-researcher`、`litellm`、`langchain-*`、`unstructured`、`spacy` 或 `numba`。AnythingLLM 通过 `anythingllm` profile 显式启用，功能与数据卷保留，UI/API 只绑定 VPS loopback；可选服务不属于默认生产资源预算；启用配置与边缘/备份契约见 [infra/README.md](../infra/README.md)。
 个人知识索引使用独立于旧共享讨论 workspace 的 per-user workspace，`ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED` 默认关闭。
 
 个人网站当前部署在 DigitalOcean US SFO3 的 1 vCPU / 2 GB / 50 GB VPS；可选服务保持关闭，后台批处理使用较低并发。Cloudflare 负责公网代理与严格 TLS，云防火墙和主机防火墙共同限制入口。旧 SG 主机已销毁，灾难恢复依赖有效备份和新建主机。私密配置、调度与恢复边界见 [infra/README.md](../infra/README.md#个人网站生产配置)。
@@ -54,27 +54,19 @@ source sync
   -> transient original-source fetch (prefer full text; source snippet fallback)
   -> utility LLM brief + distilled score from the fetched text
   -> persist brief, score, URL and bounded source metadata; never persist full source text
-  -> external reading entry (browser mode, default)
-  -> topic workers retain their full-enrichment and review gates
-
-legacy enriched mode (explicit opt-in only)
-  candidate persistence -> 正文抓取 / enrichment -> reader quality -> content review
+  -> external reading entry (via Reader extension or original URL)
+  -> topic workers aggregate eligible scored items
 ```
 
-浏览器模式仍会在同步期间尽量抓取来源原文，供摘要和评分使用；全文只在处理期间暂存，不写入 summaries 或诊断正文，也不启动后续正文 enrichment。抓取失败或只拿到短内容时，按来源和安全条件使用来源摘要或有界 RSS 片段，并在评分依据中标明；片段的限制见下方雷达说明。用户阅读、翻译和保存由原文/Reader 完成。显式启用 legacy enriched mode 时才持久化站内阅读正文并执行后续质量与内容审核。网络失败、正文不完整、评分缺失、内容审核未完成和主题聚类失败不能互相伪装成成功。
+雷达同步只在处理期间临时抓取来源原文，供摘要和评分使用；全文不写入 `summaries` 或诊断正文。抓取失败或只拿到短内容时，按来源和安全条件使用来源摘要或有界 RSS 片段，并在评分依据中标明；片段的限制见下方雷达说明。用户阅读、翻译和保存由原文/Reader 完成。网络失败、正文不完整、评分缺失和主题聚类失败不能互相伪装成成功。
 
 评分和摘要对较长正文按章节/段落及离线保守 token 估算分块（默认每块约 6,000 token-equivalent），逐块提取证据/要点，再聚合全文结论；评分引用会对照当次抓取的原文校验。模型没有 tokenizer 可用时使用偏保守的混合文本估算，仍受来源抓取响应大小上限约束。分块正文不持久化。
 
-### Enrichment 与审核
+### 阅读等级与评分层级
 
-- 阅读等级统一为精读（`deep_read`）、速读（`skim`）、噪声（`noise`），原 `collection` 并入精读，用户收藏保持独立。新评分使用 Distilled 5.1，已有有效分数及版本保留；站外阅读迁移使用显式 Admin 来源核验和审计，默认不重评分。只有单独选定的旧噪声允许按当前标准复核。
-- `distilledTargetTier` 保存评分得到的目标层级；`distilledTier` 表示雷达展示层级。传统服务端阅读模式下，目标为 `collection/deep_read` 但 enrichment 未完成时，实际层级为 `skim`；带 `external_reading` 标记的候选通过原文 URL/Reader 阅读，不要求服务端 enrichment，可保留评分层级。数据库 trigger 区分两种阅读路径，详情接口仍不返回外部阅读候选的缓存原文。
-- `enrichmentStatus` 表示来源正文资产是否完成；
-- `readerQualityStatus` 表示正文是否满足阅读质量门槛；
-- `contentReviewStatus` 表示当前正文内容审核结果；
-- `renderReviewStatus` 只属于可选 Chromium 页面审核，不是默认交付门槛。
-
-当前默认审核路径是“正文质量检查 + 内容审核 + 可恢复 reconciliation”。历史 Chromium `unavailable` 不能代表当前内容审核失败；关闭 browser-review 时不会启动 Chromium，也不会重新创建 render 队列。
+- 阅读等级统一为精读（`deep_read`）、速读（`skim`）、噪声（`noise`），原 `collection` 并入精读，用户收藏保持独立。新评分使用 Distilled 5.1，已有有效分数及版本保留；显式 Admin 来源核验与审计不隐式重评分。只有单独选定的旧噪声允许按当前标准复核。
+- `distilledTier` 表示雷达展示层级，与 `external_reading` 标签配合通过原文 URL/Reader 阅读，详情接口不返回缓存正文。
+- 旧站内 `enrichment` / `readerQuality` / `contentReview` / `browser-review` 流水线及 `ai_chat_sessions` 已在 `20261218000001` / `20261218000002` 迁移中退役并清理相关列、索引与触发器。
 
 ### AI 调研
 
@@ -130,7 +122,7 @@ Reader 聊天提供默认关闭、记忆选择的“联网补充”。只有显�
 
 界面语言默认跟随浏览器，当前提供简体中文和英文；中文浏览器区域变体统一使用简体中文，其他语言回退英文。翻译目标语言独立选择并记忆，不限制为界面语言。聊天按用户提问语言回答。
 
-平台连接是可选层：连接后才调用 `/api/reading/answer`、`/api/reading/answer/stream`、`/api/reading/translate`、`/api/reading/translate-image`、`/api/reading/answer-image` 和 `/api/reading/save`，将用户确认的成果同步到研究库；平台不可用时，独立翻译、图片处理、讨论和本地收藏仍可用。研究库同步继续保留数据库幂等键和安全锚点校验。雷达的新外部原文入口不依赖 enrichment；`RADAR_READING_MODE=browser` 只停止全文持久化和后续 enrichment，不停止同步期间的临时全文抓取与评分。
+平台连接是可选层：连接后才调用 `/api/reading/answer`、`/api/reading/answer/stream`、`/api/reading/translate`、`/api/reading/translate-image`、`/api/reading/answer-image` 和 `/api/reading/save`，将用户确认的成果同步到研究库；平台不可用时，独立翻译、图片处理、讨论和本地收藏仍可用。研究库同步继续保留数据库幂等键和安全锚点校验。
 
 平台翻译执行器最多四个并发批次；独立供应商调度仍保持每端点总并发四、后台翻译三。AI engine 的全局上限继续由 `RADAR_LLM_CONCURRENCY` 控制，并区分 Reader/Chat 交互通道与 Radar/Research 后台通道：后台保留一个交互空位，交互优先且对后台作有界公平让行，不抢占已发送的请求。槽位覆盖完整响应，最后一次失败不再等待无下一次调用的退避。专用 `TRANSLATION_LLM` 为空时兼容回退工具型模型；支持的非思考型号使用明确参数，MiniMax M4/M3.1 保持 low 而不强行关闭推理。
 
@@ -138,7 +130,7 @@ Reader 聊天提供默认关闭、记忆选择的“联网补充”。只有显�
 
 Reader 与 Monica 原网页交互的对照、技术阅读差异化、双模式权威数据边界和明确非目标见 [`READER_PRODUCT_DECISIONS.md`](./READER_PRODUCT_DECISIONS.md)。
 
-雷达迁移由 `RADAR_READING_MODE` 控制，默认值为 `browser`。新同步尽量抓取来源正文用于当次摘要和评分，但不持久化全文；后续 enrichment/recovery 队列保持关闭。`originalKind` 描述内容形态（仓库/论文/Issue/文章），与全文是否入库解耦，站外阅读模式同样写入，消费端在字段缺失时按 URL 推导形态。专题刷新、议题提取与综合采用统一的公开阅读门槛：已评分的 external-reading 高价值候选使用入库摘要/判断参与专题，不要求持久化正文；旧站内阅读候选仍要求 enrichment、正文质量和内容审核通过。专题关联匹配标题、URL、内容标签及保存的摘要/判断，预设关键词支持中英文；噪声、未评分、已屏蔽/归档、未审核分享和 GitHub Issue/PR/Release 不进入专题。候选成员变化（包括总数不变时的替换）会清除综述缓存与输入 hash，下一轮重新生成。显式设置为 `enriched` 才运行旧的站内正文链路；历史行和显式 Admin enrichment 保留，便于渐进迁移和回滚。
+雷达同步按单轨站外阅读模式运行：同步尽量抓取来源正文用于当次摘要和评分，不持久化全文。`originalKind` 描述内容形态（仓库/论文/Issue/文章），与全文是否入库解耦，消费端在字段缺失时按 URL 推导形态。专题刷新、议题提取与综合采用统一的公开阅读门槛：已评分的高价值候选使用入库摘要/判断参与专题，不要求持久化正文。专题关联匹配标题、URL、内容标签及保存的摘要/判断，预设关键词支持中英文；噪声、未评分、已屏蔽/归档、未审核分享和 GitHub Issue/PR/Release 不进入专题。候选成员变化（包括总数不变时的替换）会清除综述缓存与输入 hash，下一轮重新生成。
 
 初次同步、缺分补处理与修复统一按来源类型和文档 URL 选择评分 profile：RSS、厂商新闻和 sitemap 中，`docs.` 主机或独立 `/docs` 路径视为工程文档；其他内容沿用来源 profile。文档形态不表示来源权威或事实已核验。该路由只作用于后续评分，不隐式重评已有有效分数。
 
@@ -148,7 +140,7 @@ RSS 同步分别保留来源摘要和有长度限制的内容片段作为当次�
 
 管理员可在雷达治理中显式添加预设的 Simon Willison 长文 Atom 或 NVIDIA Developer Blog RSS。预设不会随启动自动添加；添加前按规范化 feed URL 检查现有来源，不修改已存在来源的配置或启停状态。该入口使用事务锁处理并发添加，其他写入路径仍需遵守同一去重约定。
 
-同步中的模型额度熔断：账户额度耗尽（区别于可自行恢复的临时 429）时，同一次同步停止后续模型调用；未处理候选记为 `MODEL_QUOTA_STOPPED` 诊断，不写摘要，下一轮自动重拾。源级重跑与缺分补写、enrichment 一并跳过，run 标记为 `partial` 并带 `AI_QUOTA_EXCEEDED`，不计入来源连续失败。
+同步中的模型额度熔断：账户额度耗尽（区别于可自行恢复的临时 429）时，同一次同步停止后续模型调用；未处理候选记为 `MODEL_QUOTA_STOPPED` 诊断，不写摘要，下一轮自动重拾。源级重跑与缺分补写一并跳过，run 标记为 `partial` 并带 `AI_QUOTA_EXCEEDED`，不计入来源连续失败。
 
 雷达导读按内容形态提问：工程文章、论文、开源项目和版本变化各有一组关注问题，混合来源（RSS、Hacker News、Reddit 等）保持通用导读。导读仍为 4–7 句纯文本段落，评分、层级与已有导读不变；成功写入的类型化导读带 `brief_typed_v1` 标签，前端不展示该标签。
 
@@ -188,6 +180,8 @@ Web 的主题模式由 next-themes 和 `dr-theme` 统一管理；旧 CSS 变量�
 | Reader 文本翻译 | `TRANSLATION_LLM` | 可选快速模型；为空兼容 RESEARCH_ASSISTANT_LLM / UTILITY_LLM |
 | Reader 图像翻译 | `READING_VISION_LLM` | 默认跟随 `UTILITY_LLM`；可单独指定可接收图片的模型 |
 
+Admin 的「模型选择」（[`MODEL_ROUTING.md`](./MODEL_ROUTING.md)）按日常任务、深度研究、正文翻译和备用模型设置持久覆盖（`LLM_ROUTING_CONFIG_PATH`），支持 Gemini、Groq、OpenRouter 的 OpenAI 兼容端点及既有服务商；密钥只从服务端环境读取，免费 OpenRouter 路由不能搭配收费备用，独立 Reader 与 AnythingLLM 不受该配置控制。
+
 格式统一为 `<provider>:<model>`。当前默认模型路由为 MiniMax M4（`minimax:MiniMax-M4`）主模型、DeepSeek fallback；凭据只通过运行时环境注入。旧的 `SMART_LLM`、`FAST_LLM`、`STRATEGIC_LLM`、`BRIEF_LLM` 只作为兼容镜像，不是业务真相源。M4/M3.1 不支持关闭思考：共享客户端的工具型调用使用 `low`，重量级研究默认使用 `high`。
 
 有效 fallback 与主路由相同时会被归一化为 `None`；清空变量仍可能使用代码默认值。AnythingLLM 的对话供应商独立配置，切换模型时需分别核对 AI Engine 有效路由与 AnythingLLM 设置。生产 registry Compose 可从 VPS 私有文件 `infra/anythingllm/.env` 加载设置快照，避免容器重建丢失供应商选择；通过 AnythingLLM API/UI 修改供应商后需同步更新该文件，不得提交凭据。嵌入模型与生成模型分别管理。
@@ -202,13 +196,13 @@ Web 的主题模式由 next-themes 和 `dr-theme` 统一管理；旧 CSS 变量�
 
 供应商硬额度耗尽与瞬时 RPM/TPM 限流分别处理。MiniMax Token Plan 2056（含中文消息）会触发额度停止机制，跳过同路线立即重试，并在同一进程各 worker 间按端点和凭据共享冷却；独立备用路线仍可尝试。国内官方 MiniMax 路线通过只读余量 API 对齐耗尽窗口的重置时间，并每 5 分钟检查充值恢复；其他端点或查询失败按 `LLM_QUOTA_COOLDOWN_SECONDS` 冷却。冷却跳过不记成真实供应商调用。相同主备规格仍视为没有独立备用。
 
-默认外部阅读模式在同步阶段尝试初评；初评降级后会保留缺分内容和诊断，URL 去重不会补分。`scripts.repair_radar` 提供独立于 enrichment 的持久恢复进程，覆盖现有自动雷达和已批准分享，包含归档/拒绝项；优先补有效评分，再补摘要与判断。每次至多两次单次模型请求，评分和摘要分阶段审计落库，已有有效评分保留；失败有明确代码、退避与次数上限，断点和调用预留先写持久卷。当前有效噪声评分且无用户/研究引用的自动雷达允许物理删除，原文抓取失败或片段不阻止处置，先将内容与关联诊断归档到库外，再同事务写审计和删除；审计中的最小出版身份阻止同篇噪声重新入库。新同步确认噪声后直接跳过入库，只保留无正文/摘要的已处置身份记录，避免同篇重复抓取和评分。操作、重排队及恢复边界见 [治理契约](./contracts/radar-governance.md)。
+默认外部阅读模式在同步阶段尝试初评；初评降级后会保留缺分内容和诊断，URL 去重不会补分。`scripts.repair_radar` 提供持久恢复进程，覆盖现有自动雷达和已批准分享，包含归档/拒绝项；优先补有效评分，再补摘要与判断。每次至多两次单次模型请求，评分和摘要分阶段审计落库，已有有效评分保留；失败有明确代码、退避与次数上限，断点和调用预留先写持久卷。当前有效噪声评分且无用户/研究引用的自动雷达允许物理删除，原文抓取失败或片段不阻止处置，先将内容与关联诊断归档到库外，再同事务写审计和删除；审计中的最小出版身份阻止同篇噪声重新入库。新同步确认噪声后直接跳过入库，只保留无正文/摘要的已处置身份记录，避免同篇重复抓取和评分。操作、重排队及恢复边界见 [治理契约](./contracts/radar-governance.md)。
 
 仍缺有效评分或摘要、经当前来源核验确认无法取得可用内容且无引用的自动雷达，可按独立来源处置策略删除；模型错误、临时限流、体积超限或未确认的 README 路径不直接进入删除清单。来源删除保留库内诊断历史，只结束对应当前待办；逐条恢复校验归档、提交审计和保留后整行指纹，拒绝覆盖后续修改。该策略通过显式 Admin 维护执行，具体资格与预检条件见同一治理契约。
 
 摘要完成检查同时识别明确的来源不可读回复和仅凭标题推断的占位内容；有实质信息的论文摘要及诚实的证据限制继续保留。补救只替换缺失或占位字段，不覆盖有效评分。可读来源的七维全零结果仍不作为有效评分；仅显式 Admin 证据复核可独立确认其为噪声，须匹配真实模型调用、原文引句、来源hash及未变化的行，沿用引用保护、归档和事务审计；不会自动补造非零分数。细则见同一治理契约。
 
-`packages/ai-engine/scripts/rescore_active_radar.py` 只补 `distilledScore IS NULL` 的条目，选取、处理前检查及落库均保护已有评分，包括旧版本评分；禁止 enrichment。`--minimax-only --state-file <path>` 必须成对使用，要求 research/utility 的 light/heavy 主路由均为 MiniMax 且有效 fallback 为 `None`。断点固定目标清单，按评分版本和证据范围隔离；普通失败进入 unresolved，需显式 `--retry-unresolved` 才重试。
+`packages/ai-engine/scripts/rescore_active_radar.py` 只补 `distilledScore IS NULL` 的条目，选取、处理前检查及落库均保护已有评分，包括旧版本评分。`--minimax-only --state-file <path>` 必须成对使用，要求 research/utility 的 light/heavy 主路由均为 MiniMax 且有效 fallback 为 `None`。断点固定目标清单，按评分版本和证据范围隔离；普通失败进入 unresolved，需显式 `--retry-unresolved` 才重试。
 
 `--include-archived` 同样要求 MiniMax 断点模式，默认仅使用库内已有证据；评分脚本可另外显式指定 `--transient-external` 临时获取原文，不落全文缓存。`backfill_radar_briefs.py` 只补空判断：活跃 external-reading 条目临时获取原文，归档条目在 `--include-archived` 模式下仅使用已有快照。证据或判断不足保持未解决，不根据标题生成占位内容。两种脚本的归档/活跃范围使用独立断点，不得混用。
 
@@ -226,7 +220,7 @@ Token 用量预算由 `LLM_TOKEN_BUDGET_USER_LIMIT`、`LLM_TOKEN_BUDGET_USER_PER
 
 Radar 列表和 summary surface 使用数据库生成的 `isPublicScoreValid`、`isReaderItem` 与有界 excerpt，公开分页最多 100 项。搜索使用持久向量及 GIN 候选、单次窗口计数，分页后再高亮和补齐研究详情；排序仍保留判断时效与个人草稿权限。研究库列表返回 excerpt，详情保留完整正文与安全披露，历史审核快照通过 `?include=audits` 按需加载。
 
-噪声引用保护使用同步维护的 `url_references` 候选索引（原 20 表加 `research_review_checkpoints`），最终比较复用原有 URL/UUID 规范化规则，索引回填未就绪时拒绝作出无引用判断。导入 worker 复用应用连接池，表级租约恢复规则由进程统一 reaper 执行。预算原子计数与原始账本同事务提交，用户窗口精确滚动、平台窗口按 UTC；Radar 单篇首次真实模型调用前统一预留，缓存/墓碑跳过不写额度账本。独立 CLI 保留显式连接生命周期。usage audit 单独使用非阻塞的有界异步批量队列：溢出或毒丸行告警计数后降级，瞬态故障退避重试；服务退出在关闭连接池前尝试 drain，默认 10 秒截止，逾期取消并告警未确认落盘数量。无损空间维护、迁移锁与恢复步骤见 [数据库维护手册](./operations/database-maintenance.md)。
+噪声引用保护使用同步维护的 `url_references` 候选索引（原 20 表加 `research_review_checkpoints` 作为第 21 个引用来源，覆盖 P2-1 审核 delta 自由文本 URL），最终比较复用原有 URL/UUID 规范化规则，索引回填未就绪时拒绝作出无引用判断。导入 worker 复用应用连接池，表级租约恢复规则由进程统一 reaper 执行。预算原子计数与原始账本同事务提交，用户窗口精确滚动、平台窗口按 UTC；Radar 单篇首次真实模型调用前统一预留，缓存/墓碑跳过不写额度账本。独立 CLI 保留显式连接生命周期。usage audit 单独使用非阻塞的有界异步批量队列：溢出或毒丸行告警计数后降级，瞬态故障退避重试；服务退出在关闭连接池前尝试 drain，默认 10 秒截止，逾期取消并告警未确认落盘数量。无损空间维护、迁移锁、触发器总览与恢复步骤见 [数据库维护手册](./operations/database-maintenance.md) 与 [DB 触发器契约](./contracts/database-triggers.md)。
 
 ## 5. 认证与权限
 
@@ -317,18 +311,14 @@ curl -fsS https://<host>/readyz    # readiness（web 经 prisma SELECT 1，2 秒
 curl -fsS https://<host>/ai-healthz
 ```
 
-健康检查不等于功能验收。雷达同步、评分、enrichment、内容审核、热点议题和真实 LLM 调研要按 [`FUNCTIONAL_CHECKLIST.md`](./FUNCTIONAL_CHECKLIST.md) 验证。
+健康检查不等于功能验收。雷达同步、评分、专题综述和真实 LLM 调研要按 [`FUNCTIONAL_CHECKLIST.md`](./FUNCTIONAL_CHECKLIST.md) 验证。
 
 ## 8. 文档入口
 
+- [`CODEBASE_MAP.md`](./CODEBASE_MAP.md)：新工程师 1 页代码地图（活跃路径 vs 可选/遗留路径与术语表）。
 - [`ARCHITECTURE.md`](./ARCHITECTURE.md)：产品边界、数据模型、安全与部署架构。
+- [`MODEL_ROUTING.md`](./MODEL_ROUTING.md)：Admin 模型路由持久配置与免费层边界。
 - [`FUNCTIONAL_CHECKLIST.md`](./FUNCTIONAL_CHECKLIST.md)：功能验证路径与恢复场景。
-- [`contracts/`](./contracts/README.md)：API、状态、错误、环境与指标契约。
+- [`contracts/`](./contracts/README.md)：API、数据库触发器、环境与治理契约。
 - 架构决策与日期化验收记录保留在本地维护层，不随公开文档发布。
 - [`infra/README.md`](../infra/README.md)：部署与运维操作。
-
-P2-1 审核 delta 的自由文本 URL 同样纳入 `url_references` 写触发器与迁移回填：原 20 张引用表继续保持等价保护，新增 `research_review_checkpoints` 为第 21 个引用来源，避免将大 JSON 移出兼容镜像后丢失噪声清理保护。
-
-### Admin 模型选择
-
-Admin 的「模型选择」按日常任务、深度研究、正文翻译和备用模型设置持久覆盖；支持 Gemini、Groq、OpenRouter 的 OpenAI 兼容端点，既有服务商保持可选。密钥只从服务端环境读取；免费 OpenRouter 路由不能搭配收费备用。默认不改变现有环境选择。持久卷、显式模型覆盖、独立 Reader/AnythingLLM 边界见 [模型路由契约](MODEL_ROUTING.md)。

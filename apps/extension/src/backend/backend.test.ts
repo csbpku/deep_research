@@ -5,7 +5,7 @@ import { createLocalBackend } from './local-backend.ts';
 import { createDeepResearchConnector } from './deep-research-connector.ts';
 import { resolveReaderBackend } from './registry.ts';
 import { resolveExtensionManifest } from '../../scripts/manifest-config.mjs';
-import { readerStore } from '../../reader-store.js';
+import { readerStore } from '../lib/reader-store.js';
 import type { SessionSummary } from './types.ts';
 
 function createMemoryStore() {

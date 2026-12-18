@@ -4,7 +4,6 @@ import { Prisma } from '@prisma/client';
 const mocks = vi.hoisted(() => ({
   requireUser: vi.fn(),
   researchMessageFindUnique: vi.fn(),
-  chatMessageFindUnique: vi.fn(),
   fetchAiEngine: vi.fn(),
   researchCreate: vi.fn(),
   researchSourceCreate: vi.fn(),
@@ -24,7 +23,6 @@ vi.mock('@/lib/auth/session', () => ({ requireUser: mocks.requireUser }));
 vi.mock('@/lib/db', () => ({
   prisma: {
     aiResearchConversationMessage: { findUnique: mocks.researchMessageFindUnique },
-    aiChatMessage: { findUnique: mocks.chatMessageFindUnique },
     $transaction: mocks.transaction,
     research: { findFirst: mocks.researchFindFirst },
   },
@@ -74,7 +72,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireUser.mockResolvedValue(USER);
   mocks.researchMessageFindUnique.mockResolvedValue(researchMessage());
-  mocks.chatMessageFindUnique.mockResolvedValue(null);
   mocks.fetchAiEngine.mockResolvedValue({
     ok: true,
     status: 200,

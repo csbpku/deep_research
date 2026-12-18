@@ -4,8 +4,7 @@ import { prisma } from './db';
 type Run = Pick<RadarSyncRun, 'id' | 'status' | 'totalFetched' | 'totalNew' | 'totalSkipped' | 'totalFailed' |
   'skippedExisting' | 'skippedRuleNoise' | 'skippedDistilledNoise' | 'skippedConflict' | 'errorCode' | 'createdAt' | 'completedAt'> &
   { source: Pick<RadarSource, 'name' | 'sourceType'> };
-type Candidate = Pick<Summary, 'distilledTotal' | 'distilledTier' | 'distilledTargetTier' | 'originalKind' |
-  'originalMeta' | 'enrichmentStatus' | 'readerQualityStatus' | 'tags'>;
+type Candidate = Pick<Summary, 'distilledTotal' | 'distilledTier' | 'tags'>;
 type Stuck = Pick<RadarSource, 'id' | 'name' | 'sourceType' | 'consecutiveFailures' | 'lastErrorCode' |
   'lastErrorMessage' | 'lastErrorAt' | 'lastSyncAt' | 'autoPausedAt' | 'autoPauseReason'>;
 interface Inputs {
@@ -58,9 +57,7 @@ export async function readDashboardInputs(week: Date, day: Date, month: Date, to
         'errorCode',r."errorCode",'source',jsonb_build_object('name',s.name,'sourceType',s."sourceType"))
         FROM radar_sync_runs r JOIN radar_sources s ON s.id=r."sourceId" ORDER BY r."createdAt" DESC LIMIT 1) AS last,
       COALESCE((SELECT jsonb_agg(to_jsonb(runs)) FROM runs),'[]'::jsonb) AS runs,
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('distilledTotal',"distilledTotal",'distilledTier',"distilledTier",
-        'distilledTargetTier',"distilledTargetTier",'originalKind',"originalKind",'originalMeta',"originalMeta",
-        'enrichmentStatus',"enrichmentStatus",'readerQualityStatus',"readerQualityStatus",'tags',tags)) FROM summaries
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('distilledTotal',"distilledTotal",'distilledTier',"distilledTier",'tags',tags)) FROM summaries
         WHERE source='daily' AND "syncRunId" IS NOT NULL AND "createdAt">=${today} AND "createdAt"<${tomorrow}),'[]'::jsonb) AS candidates,
       COALESCE((SELECT jsonb_agg(to_jsonb(filtered)) FROM filtered),'[]'::jsonb) AS filtered,
       COALESCE((SELECT jsonb_agg(to_jsonb(failure_row)) FROM failed AS failure_row),'[]'::jsonb) AS failed,

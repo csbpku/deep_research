@@ -19,11 +19,11 @@ from psycopg import AsyncConnection, conninfo
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from ai_engine.radar import governance as g, repair as r
-from ai_engine.radar.diagnostic_policy import deleted_publication, deterministic_retry_blocked
-from ai_engine.radar.distilled_scorer import DISTILLED_VERSION
-from ai_engine.radar.noise_policy import NOISE_POLICY
-from ai_engine.radar.score_validity import ALIASES
+from ai_engine.radar.governance import governance as g, repair as r
+from ai_engine.radar.governance.diagnostic_policy import deleted_publication, deterministic_retry_blocked
+from ai_engine.radar.scoring.distilled_scorer import DISTILLED_VERSION
+from ai_engine.radar.scoring.noise_policy import NOISE_POLICY
+from ai_engine.radar.scoring.score_validity import ALIASES
 
 
 async def verify(database: str) -> dict[str, bool]:
@@ -201,7 +201,7 @@ async def verify(database: str) -> dict[str, bool]:
                     no_source_archive = directory / 'deleted' / f'{sid}-{no_source_run}.json'
                     assert await r.restore_deleted(pool, actor, directory, no_source_archive) == sid
                     checks['scored_noise_no_source_atomic_protected_idempotent_restore'] = True
-                    from ai_engine.radar.diagnostic_policy import record_noise_disposition, skipped_noise_publication
+                    from ai_engine.radar.governance.diagnostic_policy import record_noise_disposition, skipped_noise_publication
                     from ai_engine.radar.models import RadarCandidate
                     candidate = RadarCandidate(title='minimal noise receipt', url=url + '/not-stored')
                     for _ in range(2):

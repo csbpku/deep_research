@@ -16,7 +16,7 @@ import { log, withRequestId } from '../../../../../lib/log';
 import { ResearchIdParam } from '../../../../../lib/schemas';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 import { RESEARCH_STATUS } from '@deep-research/shared/states';
-import { validateKnowledgeJudgement } from '../../../../../lib/research-knowledge-judgement';
+import { validateKnowledgeJudgement } from '../../../../../lib/research/knowledge-judgement';
 import { knowledgeCardIndexText, queuePersonalKnowledgeIndex } from '../../../../../lib/personal-knowledge-index';
 
 export const dynamic = 'force-dynamic';
@@ -137,7 +137,7 @@ export const POST = apiHandler<[NextRequest, { params: Promise<{ id: string }> }
       return NextResponse.json({ ok: true, id: existing.id, ...revised });
     }
 
-    const { transitionResearchStatus } = await import('../../../../../lib/research-status-actions');
+    const { transitionResearchStatus } = await import('../../../../../lib/research/status-actions');
     const result = await prisma.$transaction((tx) =>
       transitionResearchStatus(tx, { id: existing.id, actorId: user.id, action: 'archive' }),
     );

@@ -12,7 +12,7 @@ import { requireUser } from '../../../../../../lib/auth/session';
 import { prisma } from '../../../../../../lib/db';
 import { toApiErrorResponse } from '../../../../../../lib/errors';
 import { withRequestId } from '../../../../../../lib/log';
-import { reconcileResearchEvidenceTask } from '../../../../../../lib/research-evidence-task';
+import { reconcileResearchEvidenceTask } from '../../../../../../lib/research/evidence-task';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 
 const Params = z.object({ id: z.string().uuid(), taskId: z.string().uuid() });

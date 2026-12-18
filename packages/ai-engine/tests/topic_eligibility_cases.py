@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ai_engine.radar.topic_eligibility import TOPIC_ELIGIBILITY_SQL
+from ai_engine.radar.topics.topic_eligibility import TOPIC_ELIGIBILITY_SQL
 
 
 def assert_topic_eligibility_cases(conn: Any) -> int:
@@ -27,11 +27,7 @@ def assert_topic_eligibility_cases(conn: Any) -> int:
         ({"distilledScore": None}, False),
         ({"syncRunId": None}, False),
         ({"source": "user"}, False),
-        ({"tags": []}, False),
-        ({"tags": [], "enrichmentStatus": "ready", "readerQualityStatus": "ready",
-          "contentReviewStatus": "approved"}, True),
-        ({"tags": [], "enrichmentStatus": "ready", "readerQualityStatus": "ready",
-          "contentReviewStatus": "needs_manual_review"}, False),
+        ({"tags": []}, True),
         ({"tags": ["external_reading", "repo_digest"]}, False),
         ({"originalKind": "github_issue"}, False),
         ({"canonicalUrl": "https://github.com/example/tool/pull/1"}, False),

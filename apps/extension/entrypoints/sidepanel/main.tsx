@@ -1,8 +1,8 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../src/sidepanel/styles/tokens.css';
-import { initializeLocale } from '../../i18n.js';
-import { resolveColorScheme } from '../../color-scheme.js';
+import { initializeLocale } from '../../src/lib/i18n.js';
+import { resolveColorScheme } from '../../src/lib/color-scheme.js';
 import { ReaderProvider } from '../../src/sidepanel/state/ReaderContext.tsx';
 import { App } from '../../src/sidepanel/App.tsx';
 

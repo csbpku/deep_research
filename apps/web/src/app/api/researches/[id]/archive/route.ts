@@ -12,7 +12,7 @@ import {
   ADMIN_RESEARCH_ACTIONS,
   newAdminActionRequestId,
 } from '../../../../../lib/radar/admin-actions';
-import { transitionResearchStatus } from '../../../../../lib/research-status-actions';
+import { transitionResearchStatus } from '../../../../../lib/research/status-actions';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 import { RESEARCH_STATUS } from '@deep-research/shared/states';
 

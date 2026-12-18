@@ -1,4 +1,4 @@
-from ai_engine.radar.topic_presets import DEFAULT_TOPIC_PRESETS, load_topic_presets
+from ai_engine.radar.topics.topic_presets import DEFAULT_TOPIC_PRESETS, load_topic_presets
 
 
 def test_default_topic_presets_are_stable_and_non_empty() -> None:

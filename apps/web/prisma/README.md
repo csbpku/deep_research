@@ -1,15 +1,17 @@
 # apps/web/prisma
 
-> 数据库 schema 与迁移。**Week 0 锁定后工程师 A/B 不直接改**。
-> 修改必须开 `[db]` PR，主会话 review；架构变更须同步更新
-> `docs/ARCHITECTURE.md`、`docs/contracts/` 和对应 ADR。
+> 数据库 schema 与迁移契约。当前包含 **54 个 model、33 个 enum、135+ 个历史 migration**，以及若干 PostgreSQL 触发器、生成列和存储过程。
+> 修改 schema 或新增 migration 必须显式 review，并同步更新 [`docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md)、[`docs/contracts/database-triggers.md`](../../../docs/contracts/database-triggers.md) 与跨语言契约。
 
-当前 migration 顺序：
+## 常用命令
 
-1. `20260716000000_base_schema`：创建首版 10 张表。
-2. `20260717000000_init_constraints`：增加触发器、检查约束和 partial indexes；历史 migration 不修改。
-3. `20260718000000_preflight_contract_completion`：增加指标/管理审计表、job 输出唯一外键与最终去重规则，共 12 张表。
+```bash
+pnpm --filter @deep-research/web exec prisma validate
+pnpm db:generate
+pnpm db:deploy
+```
 
-主会话负责执行 migration。工程师 A/B 只能运行 `prisma validate` 和 `prisma generate`，不得并发创建或执行 migration。
-
-主会话迁移后用 `psql postgresql://postgres:postgres@localhost:5432/deep_research -f apps/web/prisma/preflight-smoke.sql` 验证状态机约束和 Import 去重；脚本在事务内回滚，不留测试数据。
+- 新增迁移后如需做约束冒烟检查，可使用事务内回滚脚本：
+  `psql postgresql://postgres:postgres@localhost:5432/deep_research -f apps/web/prisma/preflight-smoke.sql`
+- 线上与开发环境中已生效的 PostgreSQL 函数、触发器与生成列单一视图见 [`docs/contracts/database-triggers.md`](../../../docs/contracts/database-triggers.md)。
+- 无损空间维护、迁移锁与恢复步骤见 [`docs/operations/database-maintenance.md`](../../../docs/operations/database-maintenance.md)。

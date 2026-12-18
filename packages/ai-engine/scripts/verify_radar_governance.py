@@ -7,7 +7,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from urllib.parse import urlsplit, urlunsplit
 
 from ai_engine.job_runner.db_store import DbJobStore
-from ai_engine.radar import governance as g
+from ai_engine.radar.governance import governance as g
 
 
 async def main() -> None:

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { t } from '../../../i18n.js';
-import { libraryFacets, libraryItem } from '../../../reader-library.js';
+import { t } from '../../lib/i18n.js';
+import { libraryFacets, libraryItem } from '../../lib/reader-library.js';
 import { useReader } from '../state/ReaderContext.tsx';
 
 export interface TagManagerInlineProps {

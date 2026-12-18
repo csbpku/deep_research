@@ -19,7 +19,6 @@ export interface ExternalReadingDetail {
   scoreReason: string | null;
   distilledScore: DistilledScore | null;
   tier: string | null;
-  selectionReason: string | null;
   url: string;
   sourceType: string | null;
   sourceName: string | null;
@@ -29,12 +28,6 @@ export interface ExternalReadingDetail {
   isAuthenticated?: boolean;
   feedbackCounts?: RadarFeedbackCounts;
   myFeedbacks?: RadarFeedbackType[];
-  /** Optional extracted source points; not every radar item has enrichment. */
-  highlights?: {
-    summary: string;
-    highlights: string[];
-    keyQuote: string | null;
-  } | null;
 }
 
 export function externalReaderUrl(

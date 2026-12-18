@@ -1,7 +1,7 @@
 # AI技术调研平台
 
 > AI 帮我们读文章、抓热搜、看趋势；我们给反馈、踩坑记下来，团队的判断和经验会越攒越多。
-> 架构基线：[`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) v4.2
+> 架构基线：[`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) v4.3 · 代码地图：[`docs/CODEBASE_MAP.md`](./docs/CODEBASE_MAP.md)
 
 [![CI](https://github.com/csbpku/deep_research/actions/workflows/ci.yml/badge.svg)](https://github.com/csbpku/deep_research/actions/workflows/ci.yml)
 
@@ -11,16 +11,16 @@
 
 **核心能力**
 
-- **技术雷达**：从 GitHub、arXiv、RSS、微信公众号、Hacker News / Product Hunt / Reddit 等社区和成员分享发现候选，并提供评分、筛选、反馈和讨论。默认 `RADAR_READING_MODE=browser` 在同步时临时读取来源正文用于摘要和评分，不持久化全文，也不运行后续 enrichment；`enriched` 是显式兼容/回滚路径。
+- **技术雷达**：从 GitHub、arXiv、RSS、微信公众号、Hacker News / Product Hunt / Reddit 等社区和成员分享发现候选，并提供评分、筛选、反馈和讨论。默认在同步时临时读取来源正文用于摘要和评分，不持久化全文，由原文入口与 Reader 完成阅读。
 - **技术专题**：关注长期专题后自动聚合热点议题，生成带可点击引用的综述；发布的调研可回流专题，`/me/topics` 汇总关注专题的未读议题与最近研究。
-- **研究与知识库**：AI 调研可生成研究稿、快速判断、Slides 提纲和网页简报；研究稿支持修订、来源与事实审核，满足修改和质量门禁后才能发布。研究稿与知识卡片支持私人草稿、显式发布、全文搜索和修改审计；已有私人知识可由用户选入调研上下文，Reader 笔记及经确认的 AI 判断可保存为私人知识。
-- **Chrome Reader 扩展**：`apps/extension/` 提供 WXT、React、TypeScript 和 MUI 构建的 MV3 阅读侧栏。用户可在网页中选段问答、连续追问、整页或选段翻译、解读技术图片，并管理会话、收藏和阅读历史。可连接自行配置的模型服务，也可选用平台模式；读取网页和发送内容由用户操作触发。构建和安装见下文及 [`apps/extension/README.md`](./apps/extension/README.md)。
+- **研究与知识库**：AI 调研可生成七种产物——决策备忘（默认）、对比矩阵、学习路径、完整研究稿、快速判断、Slides 提纲和网页简报；研究稿支持修订、来源与事实审核，满足修改和质量门禁后才能发布。研究稿与知识卡片支持私人草稿、显式发布、全文搜索和修改审计；已有私人知识可由用户选入调研上下文，Reader 笔记及经确认的 AI 判断可保存为私人知识。
+- **Chrome Reader 扩展**：`apps/extension/` 提供 WXT、React、TypeScript 和 MUI 构建的 MV3 阅读侧栏（模块化拆分为 `src/sidepanel/`、`src/content/`、`src/backend/`、`src/lib/`）。用户可在网页中选段问答、连续追问、整页或选段翻译、解读技术图片，并管理会话、收藏和阅读历史。可连接自行配置的模型服务，也可选用平台模式；读取网页和发送内容由用户操作触发。构建和安装见下文及 [`apps/extension/README.md`](./apps/extension/README.md)。
 - **文件导入与成员分享**：上传 `.md / .txt / .html` 可异步转换为私有 Markdown 草稿；成员也可提交网页链接或文件，经安全抓取和审核进入雷达候选。
 - **团队讨论 + Admin**：雷达和沉淀支持评论、@成员、回复通知和“我的通知”；成员可提议把高价值评论沉淀为知识卡片。Admin 管理成员、雷达治理、分享审核、专题提案、评论提炼、同步状态、失败任务和 LLM 用量。
 - **搜索与分享**：全文检索（PostgreSQL GIN / 触发器）+ 成员对外分享（URL 经 SSRF-safe 抓取 + LLM 摘要后入候选池）。
 - **运行底线**：权限、成本埋点、结构化日志、`pg_dump` 备份恢复、Docker Compose 部署脚手架。
 
-文档总入口见 [`docs/README.md`](./docs/README.md)；团队成员上手（拿到账号后怎么用）见 [`docs/TEAM_ONBOARDING.md`](./docs/TEAM_ONBOARDING.md)；技术设计说明见 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)，按功能验收见 [`docs/FUNCTIONAL_CHECKLIST.md`](./docs/FUNCTIONAL_CHECKLIST.md)，部署见下文。
+文档总入口见 [`docs/README.md`](./docs/README.md)；新工程师 1 页代码导航见 [`docs/CODEBASE_MAP.md`](./docs/CODEBASE_MAP.md)；团队成员上手（拿到账号后怎么用）见 [`docs/TEAM_ONBOARDING.md`](./docs/TEAM_ONBOARDING.md)；技术设计说明见 [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)，按功能验收见 [`docs/FUNCTIONAL_CHECKLIST.md`](./docs/FUNCTIONAL_CHECKLIST.md)，部署见下文。
 
 ## 架构总览
 
@@ -28,7 +28,7 @@
 flowchart LR
     subgraph Web["apps/web · Next.js 15"]
         UI["页面 / 雷达 / 主题 / 研究与知识库"]
-        BFF["BFF + NextAuth + Prisma"]
+        BFF["BFF + NextAuth + Prisma + SSE(LISTEN)"]
     end
 
     subgraph Reader["apps/extension · Chrome MV3"]
@@ -36,14 +36,13 @@ flowchart LR
     end
 
     subgraph Engine["packages/ai-engine · FastAPI + Python"]
-        Radar["雷达同步 sync → 元数据/评分 → 原文入口<br/>（legacy enrich 显式启用）→ 主题刷新"]
-        Research["AI 调研 5 步流水线"]
-        Worker["导入 / 分享 worker"]
-        Adapter["ResearchEngineAdapter"]
+        Radar["雷达同步 sync → 评分/摘要 → 原文入口 → 主题刷新"]
+        Research["DirectResearchAdapter 异步流水线 + 事实审核"]
+        Worker["导入 / 分享 / 投稿 / 证据协调 workers"]
     end
 
-    subgraph Infra["infra / PostgreSQL"]
-        DB[("PostgreSQL 16<br/>业务 + 队列 + 全文索引")]
+    subgraph Infra["infra / PostgreSQL (默认 4 服务；AnythingLLM 可选)"]
+        DB[("PostgreSQL 16<br/>业务 + 队列 + LISTEN/NOTIFY + 全文索引")]
         Nginx["nginx + pg-backup / restore"]
     end
 
@@ -52,9 +51,9 @@ flowchart LR
     Panel -. "可选平台模式" .-> BFF
     BFF --> DB
     BFF <--> Engine
-    Research --> Adapter
-    Worker --> Adapter
-    Adapter --> DB
+    DB -. "LISTEN ai_worker_wakeup" .-> Engine
+    Research --> DB
+    Worker --> DB
     DB <--> Nginx
 ```
 
@@ -129,7 +128,7 @@ launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.deep-research.w
 ### 前置条件
 
 - 原生模式：Node.js ≥ 20.11、pnpm ≥ 10、Python ≥ 3.11、uv、PostgreSQL 16。
-- Docker 模式：Docker Engine 24+ 与 Compose v2；建议至少 2 vCPU / 4 GB RAM。
+- Docker 模式：Docker Engine 24+ 与 Compose v2；默认四服务精简拓扑（PostgreSQL/Web/AI engine/nginx，内存上限合计 1,472 MiB）可运行在 1 vCPU / 2 GB RAM 主机；如需启用 `anythingllm` 可选 profile，建议至少 2 vCPU / 4 GB RAM。
 - 真实 AI：一个受支持 provider 的 API key，以及 Tavily key（或将 `RETRIEVER=duckduckgo`）。只验 UI 可用 `AI_ENGINE_ADAPTER=fake`。
 - 邮箱注册由 `AUTH_BETA_MODE` 控制：`1`（默认）仅允许 Admin 预创建的账号完成注册（bootstrap Admin 除外），账号由管理员在 Admin 成员页预创建；显式设为 `0` 才开放公开注册，只用于明确对外的部署。生产环境必须使用 HTTPS。
 - Google OAuth（可选）：创建 Web application，并登记 `http://localhost:3000/api/auth/callback/google`。
@@ -171,7 +170,7 @@ curl -fsS http://localhost:3000/api/healthz
 curl -fsS http://localhost:4000/healthz
 ```
 
-默认 `AUTH_BETA_MODE=0` 开放邮箱密码注册。设置 `AUTH_BETA_MODE=1` 后，只有 Admin 预创建的账号及 bootstrap Admin 可完成首次注册/登录建档；未知邮箱会被拒绝。`AUTH_EMAIL_VERIFICATION=1` 并配置 SMTP 后，邮箱验证码用于密码注册，以及为已存在但没有密码的账号设置密码。旧 `/api/auth/activate` 才使用 `ALLOWED_EMAIL_DOMAINS` 与 `AUTH_INVITE_CODE`。`--quick` 使用 fake adapter，不要求 OAuth 或模型凭证。
+`AUTH_BETA_MODE` 默认为 `1`（仅允许 Admin 预创建的账号及 bootstrap Admin 完成首次注册/登录建档，未知邮箱会被拒绝）；显式设为 `0` 才开放公开邮箱密码注册。`AUTH_EMAIL_VERIFICATION=1` 并配置 SMTP 后，邮箱验证码用于密码注册，以及为已存在但没有密码的账号设置密码。旧 `/api/auth/activate` 才使用 `ALLOWED_EMAIL_DOMAINS` 与 `AUTH_INVITE_CODE`。`--quick` 使用 fake adapter，不要求 OAuth 或模型凭证。
 
 未配置 Google OAuth 时，仍可免登录浏览首页、雷达、调研库和主题等界面；提交 AI 调研、评论、关注/收藏、我的内容和管理后台等操作需要登录。`--quick` 使用 fake adapter，AI 调研返回 mock 数据，不产生 API 费用。
 
@@ -214,7 +213,7 @@ cd packages/ai-engine && uv run pytest -q && uv run ruff check . && uv run mypy 
 
 ## 单 VPS 生产部署
 
-推荐 Ubuntu 24.04 LTS、2 vCPU / 4 GB RAM 起步、独立域名和非 root 运维账号。以下是当前仓库已支持的单机拓扑；高可用、多机数据库和集中监控不在当前范围。
+推荐 Ubuntu 24.04 LTS、独立域名和非 root 运维账号。默认四服务精简配置可在 1 vCPU / 2 GB RAM 起步（见 [`infra/README.md`](./infra/README.md)）；若需启用 `anythingllm` 等可选 profile，建议 2 vCPU / 4 GB RAM 起步。以下是当前仓库已支持的单机拓扑；高可用、多机数据库和集中监控不在当前范围。
 
 日常升级通过下方 GitHub Actions 流程发布，开发与合并约定见 [`CONTRIBUTING.md`](./CONTRIBUTING.md)。下面的主机初始化与本机构建示例仅用于首次搭建或明确授权的应急操作；已有生产配置不得重复复制示例 `.env` 覆盖。
 

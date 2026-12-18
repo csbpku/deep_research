@@ -23,9 +23,9 @@ import { log, withRequestId } from '../../../lib/log';
 import { CreateResearchInput, ResearchListQuery } from '../../../lib/schemas';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 import { RESEARCH_STATUS } from '@deep-research/shared/states';
-import { researchListOrderBy, researchListWhere } from '../../../lib/research-list-where';
-import { rankResearchForReview } from '../../../lib/research-review-priority';
-import { judgementDueSummary } from '../../../lib/research-judgement-due';
+import { researchListOrderBy, researchListWhere } from '../../../lib/research/list-where';
+import { rankResearchForReview } from '../../../lib/research/review-priority';
+import { judgementDueSummary } from '../../../lib/research/judgement-due';
 import { isLearningReviewStale } from '../../../lib/learning-review-policy';
 import { confirmedKnowledgeIndexText, queuePersonalKnowledgeIndex } from '../../../lib/personal-knowledge-index';
 

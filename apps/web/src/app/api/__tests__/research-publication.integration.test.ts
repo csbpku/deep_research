@@ -1,7 +1,7 @@
 import { PrismaClient, type Prisma } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { hashResearchRevision } from '../../../lib/research-revision';
-import { researchPublicationVersion } from '../../../lib/research-publication-version';
+import { hashResearchRevision } from '../../../lib/research/revision';
+import { researchPublicationVersion } from '../../../lib/research/publication-version';
 
 // Opt in explicitly. Never read .env or fall back to the application's DB.
 const testUrl = process.env.TEST_DATABASE_URL;

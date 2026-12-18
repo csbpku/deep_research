@@ -23,7 +23,7 @@ from __future__ import annotations
 import random
 from collections import Counter
 
-from ai_engine.radar.distilled_scorer import compute_score, default_score
+from ai_engine.radar.scoring.distilled_scorer import compute_score, default_score
 from ai_engine.scoring.scoring_profiles import (
     ENGINEERING_PROFILE,
     NEWS_PROFILE,

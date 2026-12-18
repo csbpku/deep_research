@@ -6,8 +6,8 @@ import json
 import pytest
 
 from ai_engine.fetcher.safe_fetch import SafeFetchError
-from ai_engine.radar import repair as r
-from ai_engine.radar.distilled_scorer import DIM_NAMES, build_user_prompt
+from ai_engine.radar.governance import repair as r
+from ai_engine.radar.scoring.distilled_scorer import DIM_NAMES, build_user_prompt
 
 
 def row():
@@ -94,7 +94,7 @@ async def test_unverified_cache_cannot_mask_a_live_source_failure(monkeypatch):
     fetch = AsyncMock(return_value=SimpleNamespace(status=403, url=row()['canonicalUrl'], headers={}))
     monkeypatch.setattr(r, 'safe_fetch', fetch)
     with pytest.raises(r.RepairFailure, match='SOURCE_HTTP_403'):
-        await r.acquire_evidence({**row(), 'originalMarkdown': cached, 'readerQualityStatus': 'failed'})
+        await r.acquire_evidence({**row(), 'originalMarkdown': cached, 'originalSha256': 'mismatch'})
     fetch.assert_awaited_once()
 
 
@@ -104,7 +104,7 @@ async def test_verified_cache_is_reused_without_refetching(monkeypatch):
     cached = 'Verified source documents a concrete engineering implementation and its limitations. ' * 20
     fetch = AsyncMock()
     monkeypatch.setattr(r, 'safe_fetch', fetch)
-    evidence = await r.acquire_evidence({**row(), 'originalMarkdown': cached, 'readerQualityStatus': 'ready',
+    evidence = await r.acquire_evidence({**row(), 'originalMarkdown': cached,
         'originalBytes': len(cached.encode()), 'originalSha256': hashlib.sha256(cached.encode()).hexdigest()})
     assert evidence.complete and evidence.kind == 'cached_original' and evidence.text == cached
     fetch.assert_not_awaited()

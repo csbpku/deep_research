@@ -1,8 +1,8 @@
 import type { NextRequest } from 'next/server';
 import { apiHandler } from '../../../../lib/api-handler';
-import { requireReadingUser } from '../../../../lib/reading-auth';
+import { requireReadingUser } from '../../../../lib/reading/auth';
 import { withRequestId } from '../../../../lib/log';
-import { proxyReadingStream } from '../../../../lib/reading-stream-proxy';
+import { proxyReadingStream } from '../../../../lib/reading/stream-proxy';
 
 export const dynamic = 'force-dynamic';
 export const POST = apiHandler<[NextRequest]>(async (req) => {

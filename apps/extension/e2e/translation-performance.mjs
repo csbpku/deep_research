@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { chromium } from '../../web/node_modules/@playwright/test/index.mjs';
 import { join } from 'node:path';
 import { tempDir } from './temp-paths.mjs';
-import { estimateTokens } from '../cost-estimate.js';
+import { estimateTokens } from '../src/lib/cost-estimate.js';
 
 const compareRef = process.env.READER_COMPARE_REF || '';
 const articleUrl = process.env.READER_PERF_ARTICLE_URL || '';
@@ -49,7 +49,7 @@ const server = createServer(async (req, res) => {
       if (!/^[a-z-]+\.js$/u.test(name)) { res.writeHead(404); res.end(); return; }
       const source = path.startsWith('/baseline/') && ['reader-core.js', 'reader-store.js'].includes(name)
         ? execFileSync('git', ['show', `${compareRef}:apps/extension/${name}`], { encoding: 'utf8', maxBuffer: 5_000_000 })
-        : await readFile(new URL(`../${name}`, import.meta.url), 'utf8');
+        : await readFile(new URL(`../src/lib/${name}`, import.meta.url), 'utf8');
       res.setHeader('content-type', 'application/javascript'); res.end(source); return;
     }
     res.setHeader('content-type', 'text/html');

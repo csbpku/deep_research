@@ -26,8 +26,10 @@ Personal technical-research platform: radar discovery, topic follow-up, saved re
 - `packages/ai-engine/`: adapters, workers, radar ingestion, job runner, chat API, and Python tests
 - `packages/shared/`: cross-runtime states, errors, and schemas; keep TypeScript and Python mirrors aligned
 - `apps/web/prisma/`: shared database contract; schema or migration changes require explicit review
-- `docs/contracts/`: API, state, error, metric, and environment contracts
+- `docs/contracts/`: API, state, error, metric, and environment contracts (including [`docs/contracts/database-triggers.md`](./docs/contracts/database-triggers.md))
+- `docs/CODEBASE_MAP.md`: 新工程师 1 页架构导航（活跃路径 vs 可选/遗留路径、命名对照、常见改动入口）
 - `docs/TECHNICAL_OVERVIEW.md`: 当前技术方案、运行拓扑和本地/生产服务边界
+- `packages/ai-engine/ai_engine/settings.py` & `server/workers.py`: Python 运行时配置与后台 worker 注册表
 - `docs/PROJECT_STATUS.md`: 本地维护记录；按 `.gitignore` 忽略。若已被 Git 跟踪，需先解除索引跟踪才不会随提交发布
 - `docs/weekly/`: 本地历史交付证据；按 `.gitignore` 忽略。若已被 Git 跟踪，需先解除索引跟踪才不会随提交发布
 - Web 与 Reader 共用 `packages/design-system` 的 MUI/Emotion 主题与生成 CSS；基础 token 修改后运行生成器及 `--check`，不维护第二套色值。Web 使用 Next 15 MUI SSR cache，生产 `/mui-demo` 返回 404。
@@ -56,7 +58,7 @@ Personal technical-research platform: radar discovery, topic follow-up, saved re
 - `main` 已包含 Hugging Face 可配置请求源、Zread 限流恢复、enrichment 限流隔离、可选 browser-review profile 和 HTTP UUID 兼容；当前实现以 [`docs/TECHNICAL_OVERVIEW.md`](./docs/TECHNICAL_OVERVIEW.md) 与代码为准，发布与线上事实以经核验的当前运行证据为准；内部证据留在本地维护记录。
 - AI engine: `DirectResearchAdapter` is primary, `FakeAdapter` is the test/CI fallback. Canonical LLM slots 是 `<provider>:<model>` 形式的 `RESEARCH_LLM` / `UTILITY_LLM` / `FALLBACK_LLM`（fallback 兼容读取旧名 `LLM_FALLBACK_LLM`；`SMART_LLM` 等旧槽位仅作旧配置兼容镜像，派生逻辑见 `ai_engine/llm/config.py`）；`scripts/setup.sh` discovers `/models` and writes the selected model to the canonical slots, while `--quick`/fake uses `anthropic:deepseek-v4-flash`. Heavy calls prefer `*_HEAVY` credentials and fall back to the light pair. 只有 `RETRIEVER=tavily` 时才需要 `TAVILY_API_KEY`。
 - 历史交付可按日期保留在本地 `docs/weekly/`；该目录按规则忽略，已跟踪文件需先解除索引跟踪，也不得当作当前行为说明。
-- 现有能力包括研究文章三栏工作台、雷达评论/反馈与治理、Confluence 导入框架（OAuth 仍需外部凭据验收）、AI 事实核验与结论审查、知识卡片显式提炼、研究库状态/类型筛选、AI 调研四种产物（研究稿、快速判断、Slides 提纲、网页简报）和独立审核边界；日报生成链路已删除。雷达 AI 聊天面板当前工作区未挂载；旧 API 和历史会话仍存在，不能当作现役 UI，内部核验记录留在本地维护文件。
+- 现有能力包括研究文章三栏工作台、雷达评论/反馈与治理、AI 事实核验与结论审查、知识卡片显式提炼、研究库状态/类型筛选、AI 调研七种产物（决策备忘[默认]、对比矩阵、学习路径、完整报告、快速判断、Slides 提纲、网页简报）和独立审核边界；日报生成链路已删除。Confluence 导入当前未启用（仅保留 `confluence_connections` 数据库占位表）；雷达 AI 聊天面板当前工作区未挂载，旧 API 和历史会话仍存在但不能当作现役 UI，内部核验记录留在本地维护文件。
 - 雷达默认站外阅读，摘要/判断先行；等级统一为精读/速读/噪声，个人收藏独立。已有有效评分及版本保留，阅读迁移默认不调用模型，仅显式选定的旧噪声可按当前标准复核。旧站内正文及审核保留作历史证据，现役门槛与治理入口见 `docs/contracts/radar-governance.md`、`docs/contracts/radar-quality-checklist.md`。
 - 部署脚手架 `infra/` 已就绪，Docker Compose 镜像构建及备份恢复演练已完成。
 - 默认生产 Compose 只运行 PostgreSQL、Web、AI engine 和 nginx。AnythingLLM 与 Chromium 审核分别通过 `anythingllm` / `browser-review` profile 显式启用；个人小机保持关闭，未启用 AnythingLLM 时也清空其 URL，避免可选助手路由访问不存在的服务。个人知识索引默认关闭；生产配置与凭据只留在 VPS `.env`。

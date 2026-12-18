@@ -26,10 +26,10 @@ test('locates the production hydration cursor without masking mismatches', async
   await page.addInitScript(() => localStorage.setItem('dr-theme', 'light'));
   const item = {
     id: '10000000-0000-4000-8000-000000000001', title: '水合诊断测试内容', url: 'https://example.com/article',
-    excerpt: '摘要', interpretation: null, distilledScore: null, tier: 'deep_read', selectionReason: null,
+    excerpt: '摘要', interpretation: null, distilledScore: null, tier: 'deep_read',
     sourceType: 'rss', sourceName: '测试来源', originalKind: 'article', tags: [], status: 'published',
     publishedAt: null, crawledAt: '2026-10-16T00:00:00Z', relevanceScore: null, timelinessScore: null,
-    sourceQualityScore: null, sortOrder: null, commentCount: 0, topics: [], issues: [],
+    sourceQualityScore: null, commentCount: 0, topics: [], issues: [],
     feedbackCounts: { favorite: 0, useful: 0, inaccurate: 0, used: 0, suggest_research: 0 }, myFeedbacks: [],
   };
   await page.route('**/api/radar?*', route => route.fulfill({ json: { page: 1, perPage: 20, total: 1, totalPages: 1, items: [item] } }));

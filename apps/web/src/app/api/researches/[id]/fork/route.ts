@@ -17,8 +17,8 @@ import { toApiErrorResponse } from '../../../../../lib/errors';
 import { log, withRequestId } from '../../../../../lib/log';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 import { RESEARCH_STATUS } from '@deep-research/shared/states';
-import { hashResearchRevision } from '../../../../../lib/research-revision';
-import { hashCanonicalSourceSnapshot } from '../../../../../lib/research-source-snapshot';
+import { hashResearchRevision } from '../../../../../lib/research/revision';
+import { hashCanonicalSourceSnapshot } from '../../../../../lib/research/source-snapshot';
 
 const IdParam = z.object({ id: z.string().uuid() });
 

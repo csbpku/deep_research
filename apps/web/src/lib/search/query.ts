@@ -9,8 +9,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { SEARCH_STALENESS_BOOST, STALENESS_THRESHOLDS } from './staleness-policy';
-import { cleanResearchLabel } from '@/lib/research-markdown-cleanup';
-import { RADAR_PUBLIC_REVIEW_SQL } from '@/lib/radar/visibility';
+import { cleanResearchLabel } from '@/lib/research/markdown-cleanup';
 
 /**
  * 搜索参数。
@@ -43,7 +42,7 @@ export function buildSearchSql(args: BuildSearchArgs): {
   rowsSql: string;
   params: unknown[];
 } {
-  const body = `radar_search_body(s.body, s."distilledTier", s."contentReviewStatus", s.tags)`;
+  const body = `radar_search_body(s.body, s."distilledTier", s.tags)`;
   const snippet = 's.search_snippet';
   // Operators use the same 0.35 threshold as the former numeric comparison.
   // MATERIALIZED evaluates these transaction-local settings before dependent
@@ -94,9 +93,7 @@ export function buildSearchSql(args: BuildSearchArgs): {
       FROM search_query sq CROSS JOIN summaries s
       WHERE s.source='daily' AND s."syncRunId" IS NOT NULL AND s."isPublicScoreValid"
         AND s.status IN ('candidate','published')
-        AND (s."distilledTier"='skim'
-          OR (s."distilledTier" IN ('collection','deep_read') AND 'external_reading'=ANY(COALESCE(s.tags,ARRAY[]::text[])))
-          OR (s."distilledTier" IN ('collection','deep_read') AND ${RADAR_PUBLIC_REVIEW_SQL}))
+        AND s."distilledTier" IN ('skim','collection','deep_read')
         AND (
           ${matches('s.search_tsv', 'lower(s.title)', ["lower(COALESCE(s.interpretation,''))", `lower(${body})`], ["lower(COALESCE(s.interpretation,''))", `s.search_body_prefix`])}
           OR (${contains('lower(radar_search_tags(s.tags))')}

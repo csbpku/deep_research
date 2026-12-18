@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from ai_engine.radar.brief_kind import TYPED_BRIEF_QUESTIONS, TYPED_BRIEF_TAG, radar_brief_kind
+from ai_engine.radar.scoring.brief_kind import TYPED_BRIEF_QUESTIONS, TYPED_BRIEF_TAG, radar_brief_kind
 
 
 @pytest.mark.parametrize(

@@ -11,7 +11,7 @@ import pytest
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from ai_engine.radar.diagnostic_policy import lock_excerpt_publication, publication_identity, record_noise_disposition
+from ai_engine.radar.governance.diagnostic_policy import lock_excerpt_publication, publication_identity, record_noise_disposition
 from ai_engine.radar.models import RadarCandidate, RadarSource
 from ai_engine.radar.sync_runner import _record_sync_diagnostic
 
@@ -86,7 +86,7 @@ async def test_final_summary_prevents_delayed_excerpt_reopening(db):  # type: ig
         await asyncio.sleep(.05)
         assert not delayed.done()
         await conn.execute('INSERT INTO summaries (id,title,body,url,"canonicalUrl",source,"summaryDate","publishedAt","syncRunId","updatedAt",tags) VALUES (%s,%s,\'brief\',%s,%s,\'daily\',current_date,%s,%s,now(),%s)', (str(uuid4()), 'Research & Engineering', item.url, item.url, dt, rid, []))
-        from ai_engine.radar.diagnostic_policy import close_excerpt_pending
+        from ai_engine.radar.governance.diagnostic_policy import close_excerpt_pending
         await close_excerpt_pending(conn, source.id, item.url, item.title, item.published_at, 'SOURCE_EXCERPT_NOISE_PENDING')
         await conn.commit()
     await asyncio.wait_for(delayed, timeout=3)
@@ -109,7 +109,7 @@ async def test_same_run_duplicate_excerpt_is_scored_once(db, monkeypatch):  # ty
     from ai_engine.adapters.fake import FakeAdapter
     from ai_engine.contracts.states import AI_JOB_STATUS
     from ai_engine.fetcher.safe_fetch import SafeFetchError
-    from ai_engine.radar.distilled_scorer import compute_score
+    from ai_engine.radar.scoring.distilled_scorer import compute_score
     from ai_engine.radar.sync_runner import run_radar_sync
 
     pool, source, _ = db

@@ -17,7 +17,7 @@ import {
   reviewClaimId,
   type ReviewDecisionAction,
   type ReviewDecisionRecord,
-} from '@/lib/research-review-decisions';
+} from '@/lib/research/review-decisions';
 
 interface ClaimShape {
   claim_id?: string;

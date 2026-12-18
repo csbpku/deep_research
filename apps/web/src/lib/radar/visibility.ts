@@ -1,55 +1,16 @@
-// 雷达候选可见性规则 —— /api/radar/[id]、transform、chat seedSummary 等共用。
+// 雷达候选可见性规则 —— /api/radar/[id]、书签 seed 等共用。
 //
 // 规则与详情页一致：
 //   - 仅自动雷达（daily + syncRunId）或已审核通过的用户分享；
 //   - 非 admin：未评分 / noise / 无 tier 一律隐藏；
-//   - 非 admin：自动雷达的高价值（collection/deep_read）需 enrichment、reader 质量，
-//     以及可公开摘要的审核状态（external_reading 除外）；正文公开另行判断。
+//   - 正文公开另行按 external_reading 或 non-skim 脱敏。
 
-import type { Prisma } from '@prisma/client';
 import { hasPublicRadarScore } from './score-validity';
-
-type RadarReviewInput = {
-  enrichmentStatus?: string | null;
-  readerQualityStatus?: string | null;
-  contentReviewStatus?: string | null;
-  renderReviewStatus?: string | null;
-};
-
-/** Public summaries and shared consumers (bookmarks/chat) use the same gate. */
-export const RADAR_PUBLIC_REVIEW_WHERE = {
-  enrichmentStatus: 'ready',
-  readerQualityStatus: 'ready',
-  OR: [
-    { contentReviewStatus: 'approved' },
-    { contentReviewStatus: null },
-    { contentReviewStatus: 'needs_manual_review', renderReviewStatus: 'approved' },
-  ],
-} satisfies Prisma.SummaryWhereInput;
-
-/** Raw search queries use the same gate with the fixed summaries alias `s`. */
-export const RADAR_PUBLIC_REVIEW_SQL = `(
-  s."enrichmentStatus" = 'ready'
-  AND s."readerQualityStatus" = 'ready'
-  AND (
-    s."contentReviewStatus" = 'approved'
-    OR s."contentReviewStatus" IS NULL
-    OR (s."contentReviewStatus" = 'needs_manual_review' AND s."renderReviewStatus" = 'approved')
-  )
-)`;
 
 export const RADAR_CACHED_CONTENT_REDACT_SQL = `(
   'external_reading' = ANY(COALESCE(s.tags, ARRAY[]::text[]))
-  OR (s."distilledTier" IS DISTINCT FROM 'skim' AND s."contentReviewStatus" IS DISTINCT FROM 'approved')
+  OR s."distilledTier" IS DISTINCT FROM 'skim'
 )`;
-
-export function hasPublicRadarReview(summary: RadarReviewInput): boolean {
-  return summary.enrichmentStatus === 'ready'
-    && summary.readerQualityStatus === 'ready'
-    && (summary.contentReviewStatus === 'approved'
-      || summary.contentReviewStatus === null
-      || (summary.contentReviewStatus === 'needs_manual_review' && summary.renderReviewStatus === 'approved'));
-}
 
 export type RadarVisibilityInput = {
   source: string;
@@ -58,7 +19,7 @@ export type RadarVisibilityInput = {
   distilledScore?: unknown;
   distilledTier?: string | null;
   tags?: string[] | null;
-} & RadarReviewInput;
+};
 
 export const radarVisibilitySelect = {
   id: true,
@@ -68,10 +29,6 @@ export const radarVisibilitySelect = {
   distilledScore: true,
   distilledTier: true,
   tags: true,
-  enrichmentStatus: true,
-  readerQualityStatus: true,
-  contentReviewStatus: true,
-  renderReviewStatus: true,
 } as const;
 
 export function isRadarSource(summary: Pick<RadarVisibilityInput, 'source' | 'syncRunId' | 'shareSource'>): boolean {
@@ -91,15 +48,15 @@ export function radarTier(summary: Pick<RadarVisibilityInput, 'distilledScore' |
   return null;
 }
 
-/** Summary visibility never grants access to an unapproved cached source. */
+/** High-value (collection/deep_read) items expose summary-only metadata in web radar. */
 export function requiresRadarSummaryOnlyReading(
-  summary: Pick<RadarVisibilityInput, 'distilledScore' | 'distilledTier' | 'contentReviewStatus'>,
+  summary: Pick<RadarVisibilityInput, 'distilledScore' | 'distilledTier'>,
 ): boolean {
-  return radarTier(summary) !== 'skim' && summary.contentReviewStatus !== 'approved';
+  return radarTier(summary) !== 'skim';
 }
 
 export function redactsRadarCachedContent(
-  summary: Pick<RadarVisibilityInput, 'distilledScore' | 'distilledTier' | 'contentReviewStatus' | 'tags'>,
+  summary: Pick<RadarVisibilityInput, 'distilledScore' | 'distilledTier' | 'tags'>,
 ): boolean {
   return Boolean(summary.tags?.includes('external_reading')) || requiresRadarSummaryOnlyReading(summary);
 }
@@ -111,13 +68,6 @@ export function isRadarSummaryVisible(summary: RadarVisibilityInput, isAdmin: bo
   if (automatic && !hasPublicRadarScore(summary)) return false;
   const tier = radarTier(summary);
   if (tier === null || tier === 'noise') return false;
-  const externalReading = Boolean(summary.tags?.includes('external_reading'));
-  const highValue = automatic && tier !== 'skim';
-  if (
-    highValue
-    && !externalReading
-    && !hasPublicRadarReview(summary)
-  ) return false;
   return true;
 }
 

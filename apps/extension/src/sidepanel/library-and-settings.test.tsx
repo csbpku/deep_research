@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createRoot } from 'react-dom/client';
 import { parseHTML } from 'linkedom';
 
-import { t } from '../../i18n.js';
+import { t } from '../lib/i18n.js';
 import { ReaderProvider, useReader } from './state/ReaderContext.tsx';
 import { App } from './App.tsx';
 import { LibraryView } from './components/LibraryView.tsx';
@@ -685,7 +685,7 @@ test('SettingsView exportAllData omits provider apiKey and updates preferences c
   }
 
   try {
-    const { saveProvider } = await import('../../reader-core.js');
+    const { saveProvider } = await import('../lib/reader-core.js');
     await saveProvider({
       providerKind: 'openai',
       baseUrl: 'https://api.openai.com/v1',

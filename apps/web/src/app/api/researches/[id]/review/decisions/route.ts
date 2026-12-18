@@ -1,4 +1,4 @@
-import { hashCanonicalSourceSnapshot } from '../../../../../../lib/research-source-snapshot';
+import { hashCanonicalSourceSnapshot } from '../../../../../../lib/research/source-snapshot';
 // POST /api/researches/[id]/review/decisions
 // Record a human disposition for one claim in the current, completed review
 // run. The machine verdict remains immutable. A verification request also
@@ -16,7 +16,7 @@ import { requireUser } from '../../../../../../lib/auth/session';
 import { prisma } from '../../../../../../lib/db';
 import { toApiErrorResponse } from '../../../../../../lib/errors';
 import { withRequestId } from '../../../../../../lib/log';
-import { hashResearchRevision } from '../../../../../../lib/research-revision';
+import { hashResearchRevision } from '../../../../../../lib/research/revision';
 import {
   asReviewClaims,
   claimEvidenceStatus,
@@ -26,9 +26,9 @@ import {
   reviewClaimId,
   reviewCoverageStatus,
   type ReviewDecisionAction,
-} from '../../../../../../lib/research-review-decisions';
-import { resolveCurrentReviewState } from '../../../../../../lib/research-review-state';
-import { evaluateResearchSufficiency } from '../../../../../../lib/research-sufficiency';
+} from '../../../../../../lib/research/review-decisions';
+import { resolveCurrentReviewState } from '../../../../../../lib/research/review-state';
+import { evaluateResearchSufficiency } from '../../../../../../lib/research/sufficiency';
 import { ResearchBriefSchema } from '@deep-research/shared/schemas';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 

@@ -2,9 +2,9 @@ from copy import deepcopy
 
 import pytest
 
-from ai_engine.radar import repair
-from ai_engine.radar.distilled_scorer import DIM_NAMES, DISTILLED_VERSION
-from ai_engine.radar.reviewed_noise import REVIEWED_ZERO_NOISE_POLICY, reviewed_zero_noise
+from ai_engine.radar.governance import repair
+from ai_engine.radar.scoring.distilled_scorer import DIM_NAMES, DISTILLED_VERSION
+from ai_engine.radar.scoring.reviewed_noise import REVIEWED_ZERO_NOISE_POLICY, reviewed_zero_noise
 
 
 def packet():

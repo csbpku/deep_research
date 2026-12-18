@@ -63,7 +63,7 @@ class ResearchRequest:
     context_is_evidence: bool = False
     # The context is already the bounded evidence packet shared with scoring.
     reuse_context: bool = False
-    # Publication shape for radar brief prompting (see ai_engine.radar.brief_kind).
+    # Publication shape for radar brief prompting (see ai_engine.radar.scoring.brief_kind).
     # None keeps the generic brief prompt unchanged.
     brief_kind: str | None = None
 

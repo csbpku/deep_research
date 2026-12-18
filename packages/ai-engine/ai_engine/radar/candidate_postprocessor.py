@@ -9,8 +9,8 @@ import os
 from datetime import datetime
 from typing import Any, Awaitable, Callable
 
-from ai_engine.radar.diagnostic_policy import close_scored_pending
-from ai_engine.radar.distilled_scorer import (
+from ai_engine.radar.governance.diagnostic_policy import close_scored_pending
+from ai_engine.radar.scoring.distilled_scorer import (
     DistilledScore,
     build_distilled_score_reason,
     score_with_llm,
@@ -18,11 +18,6 @@ from ai_engine.radar.distilled_scorer import (
 from ai_engine.radar.models import RadarCandidate
 from ai_engine.radar.sync_runner import _github_repo_signals, _scoreability
 from ai_engine.radar.sync_runner import _shell_content_label
-from ai_engine.radar.enrichment_contract import (
-    effective_tier,
-    is_enrichment_ready,
-    is_enrichment_tier,
-)
 from ai_engine.scoring.scoring_profiles import profile_for_source_url
 
 logger = logging.getLogger("ai_engine.radar.candidate_postprocessor")
@@ -149,8 +144,7 @@ async def score_missing_candidates(
                 'SELECT s."id", s."title", s."body", s."interpretation", s."url", s."status", '
                 's."source", s."syncRunId", s."canonicalUrl", '
                 's."publishedAt", s."originalMarkdown", s."tags", '
-                's."originalKind", s."originalMeta", s."enrichmentStatus", '
-                's."readerQualityStatus", '
+                's."originalKind", s."originalMeta", '
                 'COALESCE(rs."sourceType", CASE WHEN s."source" = \'user\' '
                 'THEN \'web_share\' ELSE \'rss\' END) AS "sourceType" '
                 'FROM "summaries" s '
@@ -179,13 +173,10 @@ async def score_missing_candidates(
         raw: Any,
     ) -> tuple[
         str,
-        DistilledScore | None,
+        DistilledScore,
         str | None,
         str | None,
         str | None,
-        bool,
-        bool,
-        bool,
         bool,
         str | None,
     ] | None:
@@ -233,30 +224,7 @@ async def score_missing_candidates(
         )
         scoreability = _scoreability(content)
         if scoreability is None:
-            if row.get("status") == "archived":
-                return None
-            if external_reading:
-                logger.info(
-                    "ai-engine.radar.postprocess.metadata_insufficient_for_score",
-                    extra={"summary_id": str(row["id"]), "source_type": source_type},
-                )
-                return None
-            logger.info(
-                "ai-engine.radar.postprocess.score_deferred_incomplete_content",
-                extra={"summary_id": str(row["id"]), "source_type": source_type},
-            )
-            return (
-                str(row["id"]),
-                None,
-                None,
-                shell_label,
-                None,
-                False,
-                external_reading,
-                external_reading or suppress_enrichment,
-                suppress_enrichment,
-                input_kind,
-            )
+            return None
         if external_reading:
             # Even a long provider abstract is not the full source document.
             scoreability = "limited"
@@ -288,16 +256,8 @@ async def score_missing_candidates(
             return None
         if result.is_default:
             return None
-        enrichment_ready = is_enrichment_ready(
-            enrichment_status=row.get("enrichmentStatus"),
-            reader_quality_status=row.get("readerQualityStatus"),
-            original_kind=row.get("originalKind") or source_type,
-            original_meta=row.get("originalMeta"),
-        )
-        deliverable_tier = effective_tier(
-            result.tier,
-            enrichment_ready=enrichment_ready,
-            external_reading=external_reading or suppress_enrichment,
+        deliverable_tier = (
+            "deep_read" if result.tier == "collection" else result.tier
         )
         return (
             str(row["id"]),
@@ -305,10 +265,7 @@ async def score_missing_candidates(
             scoreability,
             shell_label,
             deliverable_tier,
-            enrichment_ready,
             external_reading,
-            external_reading or suppress_enrichment,
-            suppress_enrichment,
             input_kind,
         )
 
@@ -324,55 +281,9 @@ async def score_missing_candidates(
                 scoreability,
                 shell_label,
                 deliverable_tier,
-                enrichment_ready,
                 external_reading,
-                no_enrichment,
-                preserve_enrichment_state,
                 input_kind,
             ) = scored
-            if result is None:
-                if rescore:
-                    logger.info(
-                        "ai-engine.radar.postprocess.rescore_skipped_incomplete_content",
-                        extra={"summary_id": summary_id},
-                    )
-                    continue
-                pending_reason = (
-                    "抓取失败: "
-                    + shell_label
-                    + " | 待重新抓取"
-                    if shell_label
-                    else None
-                )
-                await conn.execute(
-                    'UPDATE "summaries" SET '
-                    '"tags" = CASE '
-                    'WHEN \'content_pending\' = ANY('
-                    'COALESCE("tags", ARRAY[]::text[])) '
-                    'AND \'fetch_failed_shell\' = ANY('
-                    'COALESCE("tags", ARRAY[]::text[])) '
-                    'THEN COALESCE("tags", ARRAY[]::text[]) '
-                    'WHEN \'content_pending\' = ANY('
-                    'COALESCE("tags", ARRAY[]::text[])) '
-                    'THEN array_append(COALESCE("tags", ARRAY[]::text[]), '
-                    '\'fetch_failed_shell\') '
-                    'WHEN \'fetch_failed_shell\' = ANY('
-                    'COALESCE("tags", ARRAY[]::text[])) '
-                    'THEN array_append(COALESCE("tags", ARRAY[]::text[]), '
-                    '\'content_pending\') '
-                    'ELSE array_append('
-                    'array_append(COALESCE("tags", ARRAY[]::text[]), '
-                    '\'content_pending\'), \'fetch_failed_shell\') END, '
-                    '"distilledScore" = NULL, "distilledTotal" = NULL, '
-                    '"distilledTier" = NULL, '
-                    '"distilledTargetTier" = NULL, '
-                    '"enrichmentStatus" = NULL, "enrichmentNextRetryAt" = NULL, '
-                    '"distilledProfile" = NULL, "scoreReason" = %s, '
-                    '"updatedAt" = now() WHERE "id" = %s'
-                    + (' AND "distilledScore" IS NULL' if only_unscored else ''),
-                    (pending_reason, summary_id),
-                )
-                continue
             total = (
                 result.tier_score
                 if result.tier_score is not None
@@ -425,17 +336,8 @@ async def score_missing_candidates(
             cursor = await conn.execute(
                 'UPDATE "summaries" SET "distilledScore" = %s::jsonb, '
                 '"distilledTotal" = %s, "distilledTier" = %s, '
-                '"distilledTargetTier" = %s, '
                 '"distilledProfile" = %s, '
                 '"scoreReason" = %s, '
-                '"enrichmentStatus" = CASE '
-                'WHEN %s THEN "enrichmentStatus" '
-                'WHEN %s THEN NULL '
-                'WHEN %s::text IS NULL THEN NULL '
-                'WHEN %s THEN \'ready\' ELSE \'pending\' END, '
-                '"enrichmentNextRetryAt" = CASE '
-                'WHEN %s THEN "enrichmentNextRetryAt" '
-                'WHEN %s OR %s::text IS NULL OR %s THEN NULL ELSE now() END, '
                 '"tags" = ' + tags_sql + ', '
                 '"updatedAt" = now() WHERE "id" = %s'
                 + (' AND "distilledScore" IS NULL' if only_unscored else ''),
@@ -443,17 +345,8 @@ async def score_missing_candidates(
                     json.dumps(result.to_dict(), ensure_ascii=False),
                     total,
                     deliverable_tier,
-                    result.tier if is_enrichment_tier(result.tier) else None,
                     result.profile_id,
                     score_reason,
-                    preserve_enrichment_state,
-                    no_enrichment,
-                    result.tier if is_enrichment_tier(result.tier) else None,
-                    enrichment_ready,
-                    preserve_enrichment_state,
-                    no_enrichment,
-                    result.tier if is_enrichment_tier(result.tier) else None,
-                    enrichment_ready,
                     deliverable_tier or "skim",
                     summary_id,
                 ),

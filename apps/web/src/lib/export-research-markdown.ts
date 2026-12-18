@@ -3,7 +3,7 @@ import {
   type ResearchReviewReaderItem,
   type ResearchReviewReaderSummary,
   type ResearchReviewVerification,
-} from './research-review-reader';
+} from './research/review-reader';
 
 export interface ExportResearchMarkdownInput {
   title: string;

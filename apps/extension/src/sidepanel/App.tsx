@@ -1,5 +1,5 @@
 import React from 'react';
-import { t } from '../../i18n.js';
+import { t } from '../lib/i18n.js';
 import { useReader } from './state/ReaderContext.tsx';
 import { TopChrome } from './components/TopChrome.tsx';
 import { OnboardingView } from './components/OnboardingView.tsx';

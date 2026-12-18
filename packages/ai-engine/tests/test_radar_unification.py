@@ -7,8 +7,8 @@ from uuid import uuid4
 
 import pytest
 
-from ai_engine.radar import unification as u
-from ai_engine.radar.distilled_scorer import DIM_NAMES, DISTILLED_VERSION, compute_score
+from ai_engine.radar.governance import unification as u
+from ai_engine.radar.scoring.distilled_scorer import DIM_NAMES, DISTILLED_VERSION, compute_score
 
 
 def row(version='5.0', tier='collection'):
@@ -31,17 +31,17 @@ def test_taxonomy_upgrade_preserves_all_numerical_evidence():
     assert not u.version_changes({**original, 'distilledScore': None})
 
 
-def test_external_migration_preserves_old_review_and_cache():
-    original = {**row(), 'originalMarkdown': 'old cache', 'contentReviewStatus': 'failed'}
+def test_external_migration_preserves_old_cache():
+    original = {**row(), 'originalMarkdown': 'old cache'}
     changes = u.reading_changes(original)
     assert changes['distilledTier'] == 'deep_read'
     assert 'external_reading' in changes['tags'] and 'tier_collection' not in changes['tags']
-    assert 'contentReviewStatus' not in changes and 'originalMarkdown' not in changes
+    assert 'originalMarkdown' not in changes
     assert not u.reading_changes(row(tier='noise'))
 
 
-def test_cache_mismatch_is_not_blessed_by_old_ready_status():
-    assert u.cache_anomaly({'originalMarkdown': 'changed', 'originalSha256': 'old', 'readerQualityStatus': 'ready'})
+def test_cache_mismatch_is_detected_by_hash():
+    assert u.cache_anomaly({'originalMarkdown': 'changed', 'originalSha256': 'old'})
     assert not u.cache_anomaly({'originalMarkdown': None, 'tags': ['external_reading']})
     assert not u.cache_anomaly({'originalMarkdown': 'old unverified cache'})
 

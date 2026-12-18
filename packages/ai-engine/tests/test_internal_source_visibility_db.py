@@ -22,10 +22,7 @@ def _test_dsn() -> str:
     )
 
 
-@pytest.mark.parametrize("content_review_status", [None, "needs_manual_review"])
-async def test_bookmarking_summary_only_radar_does_not_authorize_cached_source(
-    content_review_status: str | None,
-) -> None:
+async def test_bookmarking_summary_only_radar_does_not_authorize_cached_source() -> None:
     store = DbJobStore(dsn=_test_dsn(), table_name=AI_TABLE)
     await store.open()
     member_id, source_id, run_id, summary_id, bookmark_id = (str(uuid.uuid4()) for _ in range(5))
@@ -48,12 +45,11 @@ async def test_bookmarking_summary_only_radar_does_not_authorize_cached_source(
             )
             await conn.execute(
                 'INSERT INTO summaries (id,title,body,url,"canonicalUrl",source,"summaryDate",status,tags,'
-                '"syncRunId","distilledTier","distilledScore","enrichmentStatus","readerQualityStatus",'
-                '"contentReviewStatus","renderReviewStatus","originalKind","originalMeta","updatedAt") '
+                '"syncRunId","distilledTier","distilledScore","originalKind","originalMeta","updatedAt") '
                 'VALUES (%s,\'Summary-only bookmark\',\'PRIVATE-CACHED-TEXT\',%s,%s,\'daily\',CURRENT_DATE,'
-                '\'candidate\',ARRAY[]::text[],%s,\'deep_read\',%s,\'ready\',\'ready\',%s,\'approved\','
+                '\'candidate\',ARRAY[\'external_reading\']::text[],%s,\'deep_read\',%s,'
                 '\'rss\',\'{"enrichmentVersion":"2.0"}\'::jsonb,now())',
-                (summary_id, source_url, source_url, run_id, Jsonb(score), content_review_status),
+                (summary_id, source_url, source_url, run_id, Jsonb(score)),
             )
             await conn.execute(
                 'INSERT INTO user_bookmarks (id,"userId","targetType","targetId") VALUES (%s,%s,\'radar_candidate\',%s)',
@@ -61,16 +57,10 @@ async def test_bookmarking_summary_only_radar_does_not_authorize_cached_source(
             )
             await conn.commit()
 
-        async with store.pool.connection() as conn:
-            actual = await (await conn.execute('SELECT "contentReviewStatus",tags,"distilledTier" FROM summaries WHERE id=%s', (summary_id,))).fetchone()
-        assert actual == {"contentReviewStatus": content_review_status, "tags": ["tier_deep_read"], "distilledTier": "deep_read"}
-        with pytest.raises(AdapterError) as caught:
-            await store.resolve_internal_source_refs(
-                [{"type": "summary", "value": summary_id, "required": True}], requester_id=member_id,
-            )
-        assert caught.value.code == "AI_SOURCE_NOT_VISIBLE"
-        optional = {"type": "summary", "value": summary_id, "required": False}
-        assert await store.resolve_internal_source_refs([optional], requester_id=member_id) == (optional,)
+        refs = await store.resolve_internal_source_refs(
+            [{"type": "summary", "value": summary_id, "required": True}], requester_id=member_id,
+        )
+        assert refs[0]["resolvedSnippet"] == ""
         async with store.pool.connection() as conn:
             row = await (await conn.execute(
                 'SELECT count(*) AS count FROM personal_knowledge_index_tasks WHERE "ownerId"=%s', (member_id,),

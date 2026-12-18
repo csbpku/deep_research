@@ -7,10 +7,10 @@ const interpretation = Array.from({ length: 24 }, (_, i) => `第 ${i + 1} 段：
 const candidate = {
   id, title: '概览视口回归：长摘要与固定操作区', url: source,
   excerpt: '用于滚动布局验收的合成内容。', interpretation, scoreReason: null,
-  distilledScore: null, tier: 'deep_read', selectionReason: null, sourceType: 'rss',
+  distilledScore: null, tier: 'deep_read', sourceType: 'rss',
   sourceName: '隔离验收来源', originalKind: 'article', tags: [], status: 'published',
   publishedAt: null, crawledAt: '2026-10-20T00:00:00Z',
-  relevanceScore: null, timelinessScore: null, sourceQualityScore: null, sortOrder: null,
+  relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
   commentCount: 0, topics: [], issues: [], isAuthenticated: true,
   feedbackCounts: { favorite: 0, useful: 0, inaccurate: 0, used: 0, suggest_research: 0 },
   myFeedbacks: [],

@@ -264,7 +264,7 @@ async def test_arxiv_url_dispatches_to_radar_fetcher(monkeypatch: pytest.MonkeyP
         return [candidate]
 
     # Patch the source of the import, since the function imports it lazily.
-    import ai_engine.radar.arxiv_fetcher as _arxiv_mod
+    import ai_engine.radar.fetchers.arxiv_fetcher as _arxiv_mod
 
     monkeypatch.setattr(_arxiv_mod, "fetch_arxiv_candidates", fake_arxiv_candidates)
 
@@ -281,7 +281,7 @@ async def test_arxiv_url_dispatches_to_radar_fetcher(monkeypatch: pytest.MonkeyP
 
 
 async def test_arxiv_url_without_match_returns_ARXIV_NO_MATCH(monkeypatch: pytest.MonkeyPatch) -> None:
-    import ai_engine.radar.arxiv_fetcher as _arxiv_mod
+    import ai_engine.radar.fetchers.arxiv_fetcher as _arxiv_mod
 
     async def fake_empty(config: Any) -> list[Any]:
         return []
@@ -297,7 +297,7 @@ async def test_arxiv_url_without_match_returns_ARXIV_NO_MATCH(monkeypatch: pytes
 
 async def test_non_arxiv_url_skips_radar_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
     """A non-arxiv URL must NOT enter the radar arxiv fetcher."""
-    import ai_engine.radar.arxiv_fetcher as _arxiv_mod
+    import ai_engine.radar.fetchers.arxiv_fetcher as _arxiv_mod
 
     called = {"n": 0}
 

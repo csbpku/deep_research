@@ -92,7 +92,6 @@ export function RadarReadingOverview({
   const tier = radarReadingTier(detail);
   const tierLabel = tier ? TIER_LABELS[tier] ?? tier : '待判断';
   const tags = cleanRadarTags(detail.tags);
-  const points = (detail.highlights?.highlights ?? []).filter((point) => point.trim()).slice(0, 5);
   const displayTitle = decodeRadarTextEntities(detail.title);
 
   return (
@@ -155,21 +154,6 @@ export function RadarReadingOverview({
             <Typography variant="reading" component="p" sx={{ mt: 1, whiteSpace: 'pre-line' }}>
               {lead}
             </Typography>
-            {points.length > 0 ? (
-              <Box component="ul" sx={{ mt: 2, pl: 2.5, display: 'grid', gap: 0.75 }}>
-                {points.map((point, index) => (
-                  <Typography
-                    key={`${index}-${point.slice(0, 16)}`}
-                    component="li"
-                    variant="body2"
-                    color="text.secondary"
-                    sx={{ whiteSpace: 'pre-line' }}
-                  >
-                    {point}
-                  </Typography>
-                ))}
-              </Box>
-            ) : null}
             {supportingExcerpt ? (
               <Box sx={{ mt: 2, borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
                 <Typography

@@ -1,0 +1,155 @@
+{
+  "SourceAnchor": {
+    "valid": [
+      {
+        "quote": "Agents share a typed boundary",
+        "prefix": "Notice how ",
+        "suffix": " across packages.",
+        "startOffset": 11,
+        "endOffset": 38,
+        "contentHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    ],
+    "invalid": [
+      {
+        "quote": "backwards offsets",
+        "startOffset": 20,
+        "endOffset": 10
+      },
+      {
+        "quote": ""
+      }
+    ]
+  },
+  "ReadingDocument": {
+    "valid": [
+      {
+        "url": "https://example.com/article",
+        "title": "Sample Architecture Note",
+        "version": "v1"
+      }
+    ],
+    "invalid": [
+      {
+        "url": "javascript:alert(1)",
+        "title": "XSS"
+      }
+    ]
+  },
+  "ReadingContext": {
+    "valid": [
+      {
+        "url": "https://example.com/article",
+        "title": "Sample Architecture Note",
+        "language": "zh-CN",
+        "scope": "selection",
+        "body": "Full article text containing the selected passage.",
+        "selection": {
+          "quote": "selected passage"
+        }
+      },
+      {
+        "url": "https://example.com/article",
+        "scope": "page",
+        "body": "Page body text"
+      }
+    ],
+    "invalid": [
+      {
+        "url": "https://example.com/article",
+        "scope": "selection",
+        "body": "Missing anchor for selection scope"
+      },
+      {
+        "url": "ftp://example.com/file",
+        "scope": "page",
+        "body": "Unsupported scheme"
+      }
+    ]
+  },
+  "Annotation": {
+    "valid": [
+      {
+        "id": "ann-1",
+        "document": {
+          "url": "https://example.com/article",
+          "title": "Sample Article"
+        },
+        "anchor": {
+          "quote": "Key sentence"
+        },
+        "note": "Important invariant",
+        "createdAt": "2026-12-18T10:00:00Z"
+      }
+    ],
+    "invalid": [
+      {
+        "id": "",
+        "document": {
+          "url": "https://example.com/article",
+          "title": "Sample Article"
+        },
+        "anchor": {
+          "quote": "Key sentence"
+        },
+        "createdAt": "2026-12-18T10:00:00Z"
+      }
+    ]
+  },
+  "ReadingAnswer": {
+    "valid": [
+      {
+        "answer": "Concise grounded answer.",
+        "background": "Context from the article.",
+        "inference": "",
+        "limitations": ["Single source only"],
+        "evidence": [
+          {
+            "quote": "Exact quote",
+            "claim": "Backed claim"
+          }
+        ],
+        "citations": [
+          {
+            "quote": "Exact quote",
+            "url": "https://example.com/article"
+          }
+        ],
+        "warnings": [],
+        "structured": true,
+        "searchStatus": "searched",
+        "webSources": [
+          {
+            "title": "Official Docs",
+            "url": "https://docs.example.com/spec",
+            "snippet": "Excerpt"
+          }
+        ]
+      }
+    ],
+    "invalid": [
+      {
+        "answer": "Invalid extra field",
+        "unexpectedField": true
+      }
+    ]
+  },
+  "ReadingResult": {
+    "valid": [
+      {
+        "operation": "explain",
+        "original": "Typed boundary",
+        "suggestion": "Strict contract across TS and Python",
+        "citations": [],
+        "warnings": [],
+        "truncated": false
+      }
+    ],
+    "invalid": [
+      {
+        "operation": "unknown_op",
+        "original": "x"
+      }
+    ]
+  }
+}

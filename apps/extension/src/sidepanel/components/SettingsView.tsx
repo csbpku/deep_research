@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { t } from '../../../i18n.js';
-import { PROVIDER_CATALOG, PROVIDER_GROUPS, findProvider } from '../../../provider-catalog.js';
-import { TRANSLATION_LANGUAGES } from '../../../translation-language.js';
-import { siteRuleFor } from '../../../site-rules.js';
-import { formatTokens } from '../../../cost-estimate.js';
+import { t } from '../../lib/i18n.js';
+import { PROVIDER_CATALOG, PROVIDER_GROUPS, findProvider } from '../../lib/provider-catalog.js';
+import { TRANSLATION_LANGUAGES } from '../../lib/translation-language.js';
+import { siteRuleFor } from '../../lib/site-rules.js';
+import { formatTokens } from '../../lib/cost-estimate.js';
 import {
   useReader,
   type LocalModelFinding,

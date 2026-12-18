@@ -4,7 +4,7 @@ import type { NextRequest } from 'next/server';
 import { apiHandler } from '../../../../../lib/api-handler';
 import { toApiErrorResponse } from '../../../../../lib/errors';
 import { withRequestId } from '../../../../../lib/log';
-import { requireReadingUser, revokeReadingToken } from '../../../../../lib/reading-auth';
+import { requireReadingUser, revokeReadingToken } from '../../../../../lib/reading/auth';
 
 export const dynamic = 'force-dynamic';
 

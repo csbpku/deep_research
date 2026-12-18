@@ -7,7 +7,7 @@ import { apiHandler } from '@/lib/api-handler';
 import { prisma } from '@/lib/db';
 import { toApiErrorResponse } from '@/lib/errors';
 import { withRequestId } from '@/lib/log';
-import { requireReadingUser } from '@/lib/reading-auth';
+import { requireReadingUser } from '@/lib/reading/auth';
 
 export const dynamic = 'force-dynamic';
 

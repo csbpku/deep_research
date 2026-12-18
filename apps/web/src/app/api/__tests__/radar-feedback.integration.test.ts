@@ -55,7 +55,6 @@ describe.skipIf(!allowed)('radar feedback handlers on isolated PostgreSQL', () =
       title: 'Feedback integration fixture', body: 'Public summary', url, canonicalUrl: url,
       source: 'daily', summaryDate: new Date(), syncRunId: runId,
       distilledScore: validRadarScore as unknown as Prisma.InputJsonValue, distilledTier: 'deep_read',
-      enrichmentStatus: 'ready', readerQualityStatus: 'ready', contentReviewStatus: 'approved',
     } });
     summaryId = summary.id;
   });
