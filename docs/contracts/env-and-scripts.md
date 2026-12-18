@@ -55,10 +55,12 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | 变量 | 类型 | 说明 | 缺省 |
 |---|---|---|---|
 | `TAVILY_API_KEY` | secret | 外部搜索凭证；仅当 `RETRIEVER=tavily` 时必填，`duckduckgo` 不需要 | 条件必填 |
-| `RESEARCH_LLM` | `provider:model` | 完整 AI 调研主模型 | `minimax:MiniMax-M3.1-Flash` |
-| `UTILITY_LLM` | `provider:model` | 评分、摘要、审核、聊天等工具型任务主模型 | `minimax:MiniMax-M3.1-Flash` |
+| `RESEARCH_LLM` | `provider:model` | 完整 AI 调研主模型 | `minimax:MiniMax-M4` |
+| `UTILITY_LLM` | `provider:model` | 评分、摘要、审核、聊天等工具型任务主模型 | `minimax:MiniMax-M4` |
 | `TRANSLATION_LLM` | `provider:model` | Reader 文本翻译专用可选快速路由；复用 provider 轻量凭证；空值依次回退 RESEARCH_ASSISTANT_LLM / UTILITY_LLM | 可选 |
+| `READING_VISION_LLM` | `provider:model` | Reader 图像翻译与图示问答视觉路由；留空时默认跟随 `UTILITY_LLM` | 可选 |
 | `FALLBACK_LLM` | `provider:model` | 所有共享调用的独立备用模型 | `deepseek:deepseek-v4-flash` |
+| `LLM_ROUTING_CONFIG_PATH` | path | Admin「模型选择」持久覆盖 JSON 路径（Compose 中为 `/data/llm-config/routes.json`）；未配置时界面只读 | 可选 |
 | `SMART_LLM` / `FAST_LLM` / `STRATEGIC_LLM` / `BRIEF_LLM` | `provider:model` | 兼容旧配置，不作为业务路由真源 | 由 canonical 路由派生 |
 | `ANTHROPIC_API_KEY` | secret | Anthropic 兼容 provider 的轻量任务凭证 | 按 provider 必填 |
 | `ANTHROPIC_BASE_URL` | url | DeepSeek / Anthropic / cc-switch 等兼容端点 | 可选 |
@@ -76,7 +78,7 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | `SCORING_PROFILE` | enum: paper/engineering/news | 蒸馏评分受众画像（Distilled v2）；沿用 `tech_blog` 自动映射 `engineering` | `engineering` |
 | `RADAR_DEEPDIVE_ENABLED` | bool | sync 是否抓 originalMarkdown 入摘要（Week 9 feature flag） | `true` |
 | `GH_TOKEN` | secret | GitHub API 配额提升 | 可选 |
-| `WORKER_LEASE_SECONDS` | int | 任务抢锁租约（崩溃恢复窗口）。AI research job 的有效租约 = `max(此值, DEEP_RESEARCH_TIMEOUT_SECONDS + 120)`，默认即 1320s（须覆盖深度 job 预算并留出 120s 收尾缓冲） | 代码默认 `180`（job_runner；分享/雷达提交 worker 未设置时为 `1020`）；`infra/docker-compose.yml` / `.env.example` 为 `60` |
+| `WORKER_LEASE_SECONDS` | int | 任务抢锁租约（崩溃恢复窗口）。AI research job 的有效租约 = `max(此值, DEEP_RESEARCH_TIMEOUT_SECONDS + 120)`，默认即 2820s（须覆盖深度 job 2700s 预算并留出 120s 收尾缓冲） | 代码默认 `180`（job_runner；分享/雷达提交 worker 未设置时为 `1020`）；`infra/docker-compose.yml` / `.env.example` 为 `60` |
 | `WORKER_HEARTBEAT_SECONDS` | int | 心跳间隔 | `15` |
 | `AI_JOB_MAX_CONCURRENCY` | int | 单进程同时运行的 AI 调研任务上限（POST 直接触发与 worker 循环共用），超出排队 | `2` |
 | `ADAPTER_JOB_TTL_SECONDS` | int | adapter 内存中已结束任务的保留秒数 | `3600` |
@@ -93,7 +95,7 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | `REPORT_WRITER_MAX_TOKENS` | int / 空 | 主稿和恢复稿的初始输出预算（1024–32768）；空值按 brief/standard/deep 分别取 4096/8192/16384；恢复重写可加倍至 32768。供应商和模型上限仍然有效 | 空 |
 | `REPORT_EVIDENCE_EXCERPT_CHARS` | int | 写稿时每来源摘录预算，范围 120–12000；同时受总预算公平分配 | `4000` |
 | `REPORT_EVIDENCE_MAX_CHARS` | int | 写稿证据包总字符预算（24000–500000），先保留全部来源引用，再分配摘录，不因顺序丢掉后部来源 | `120000` |
-| `REPORT_WRITER_REASONING_EFFORT` | `low` / `high` | MiniMax M3.1 主写稿的思考档位，与 heavy 凭据独立；不改变正文输出预算或强制压缩篇幅；研究检索/规划档位不受影响 | `low` |
+| `REPORT_WRITER_REASONING_EFFORT` | `low` / `high` | MiniMax M4/M3.1 主写稿的思考档位，与 heavy 凭据独立；不改变正文输出预算或强制压缩篇幅；研究检索/规划档位不受影响 | `low` |
 | `FACT_REVIEW_TIMEOUT_SECONDS` | int | 独立事实审核单次尝试超时，范围 30–600 秒 | `180` |
 | `RESEARCH_REVIEW_CHUNK_TOKENS` | int | 声明清单抽取分块预算，完整覆盖所有分块 | `9000` |
 | `FACT_REVIEW_BATCH_SIZE` | int | 每裁决批次声明数，限制2–15 | `12` |
@@ -138,7 +140,7 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | `RADAR_RATE_LIMIT_RETRY_BACKOFF_SECONDS` | int | 上游限流后的退避秒数 | `60` |
 | `RADAR_ENRICHMENT_RETRIES` | int | enrichment 阶段失败补偿重试次数 | `2` |
 | `RADAR_SYNC_CRON_ENABLED` | bool | 是否启用每日全量同步 cron（锚定分层循环） | `1` |
-| `RADAR_SYNC_CRON_TIME` | time | 每日全量扫描时刻；来源节奏见 `ai_engine/server/app.py` 的 tier 表 | `02:00` |
+| `RADAR_SYNC_CRON_TIME` | time | 每日全量扫描时刻；来源节奏见 `ai_engine/server/workers.py` 的 tier 表 | `02:00` |
 | `TOPIC_PROPOSAL_ENABLED` | bool | 同步后生成 review-only 专题提案；Admin 审批后才生效 | `1` |
 | `TOPIC_PROPOSAL_CRON_TIME` | time | 专题提案 cron 时刻 | `09:00` |
 | `TOPIC_PRESETS_JSON` | json | 预置专题定义（可选） | 空 |
@@ -298,15 +300,19 @@ compass gateway 即可运行。
 - `OPENAI_API_KEY_HEAVY` → `OPENAI_API_KEY`
 - `OPENAI_BASE_URL_HEAVY` → `OPENAI_BASE_URL`
 
-`RESEARCH_LLM` / `UTILITY_LLM` / `FALLBACK_LLM` accept
-`minimax:<model>`, `deepseek:<model>`, `anthropic:<model>` and `openai:<model>`.
-The selected vendor reads
-the matching credential pair:
+`RESEARCH_LLM` / `UTILITY_LLM` / `TRANSLATION_LLM` / `FALLBACK_LLM` accept
+`minimax:<model>`, `deepseek:<model>`, `openai:<model>`, `anthropic:<model>`,
+`gemini:<model>`, `groq:<model>`, and `openrouter:<model>` (with Admin
+`routes.json` overrides via `LLM_ROUTING_CONFIG_PATH` taking precedence over
+environment baselines). The selected vendor reads the matching credential pair:
 
 - `minimax:*` → `MINIMAX_API_KEY` / `MINIMAX_BASE_URL`
 - `deepseek:*` → `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL`
 - `anthropic:*` → `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL`
 - `openai:*` → `OPENAI_API_KEY` / `OPENAI_BASE_URL`
+- `gemini:*` → `GEMINI_API_KEY` / `GEMINI_BASE_URL`
+- `groq:*` → `GROQ_API_KEY` / `GROQ_BASE_URL`
+- `openrouter:*` → `OPENROUTER_API_KEY` / `OPENROUTER_BASE_URL`
 - heavy calls first try the corresponding `*_HEAVY` pair, then fall back
   to the light pair.
 
@@ -314,13 +320,10 @@ Deployment presets:
 
 - Local cc-switch: `anthropic:*`, base URL `http://localhost:15721`
 - Local vibeproxy: `openai:*`, base URL `http://localhost:8318/v1`
-- VPS default: DeepSeek Anthropic-compatible API at
-  `https://api.deepseek.com/anthropic`
+- Default direct routing: `minimax:MiniMax-M4` primary + `deepseek:deepseek-v4-flash` fallback
 
-现役雷达任务生命周期为：`sync → enrich → topic refresh`。
+默认雷达任务生命周期为 `RADAR_READING_MODE=browser`（`sync → transient fetch + Score-First brief/score → external reading → topic refresh`），不持久化正文也不自动运行 enrichment；显式开启 `RADAR_READING_MODE=enriched` 才启用旧站内正文与审核链路。
 
-- 日报生成链路已于 2026-08-11 整体删除；GitHub tracked/activity 抓取与
-  tracked-repo postprocess 已于 2026-08-26 收口移除。
-- GitHub repo 候选统一走 Distilled tier 评分 + Zread 文档缓存；
-  详情页提供统一的“刷新文档”入口，强制重取 Zread，失败保留旧缓存。
-- 运行证据与迁移状态以 `docs/PROJECT_STATUS.md` 最新条目为准。
+- 日报生成链路与历史 `radar_github_activities` / `radar_github_signals` 已移除；`radar_tracked_repos` 仅保留置顶仓库治理保护。
+- GitHub repo 候选在默认 `browser` 模式下走原文入口与 Reader 扩展阅读；显式 legacy `enriched` 模式下仅读取远端 Zread 公开缓存或回退 GitHub README（本地 `zread` CLI 已因 `GHSA-3429-mj25-c5wf` 永久隔离）。
+- 内部验收证据保留在本地忽略的 `docs/PROJECT_STATUS.md`。

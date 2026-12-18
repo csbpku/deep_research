@@ -1,8 +1,8 @@
 # AI技术调研平台 · 架构方案
 
-> 版本：v4.2 · 2026-09-28
+> 版本：v4.3 · 2026-12
 > 本文件描述当前系统架构、数据模型、安全边界与部署拓扑；只记录现状，不写演进过程。
-> 一页技术摘要见 [`TECHNICAL_OVERVIEW.md`](./TECHNICAL_OVERVIEW.md)。
+> 一页技术摘要见 [`TECHNICAL_OVERVIEW.md`](./TECHNICAL_OVERVIEW.md)；新工程师上手导航见 [`CODEBASE_MAP.md`](./CODEBASE_MAP.md)。
 
 ---
 
@@ -13,7 +13,7 @@
 1. **技术雷达**：从 GitHub、arxiv、RSS、WeWe RSS 微信公众号、社区（Hacker News / Product Hunt / Reddit）和用户分享发现候选；默认 `RADAR_READING_MODE=browser` 下，同步尽量临时抓取来源全文供摘要和评分，不持久化全文，也不执行后续文章/Zread enrichment。抓取失败或正文不足时，按来源和安全条件使用来源摘要、元数据或有界 RSS 片段初筛，并在评分依据中注明；片段使用边界见 [技术方案](./TECHNICAL_OVERVIEW.md)。`enriched` 仅作为显式回滚路径，历史 enrichment 和 Admin 显式刷新仍保留。
 2. **技术专题**：关注专题后自动聚合热点议题，生成带可点击引用的综述（内容 hash 变化触发重算）；发布调研自动回流专题；专题页四标签：概览 / 热点议题 / 相关研究 / 来源。
 3. **沉淀**：研究稿与知识卡片共用 `researches`，支持私人草稿、显式发布、全文搜索、版本审计与恢复、AI Diff 建议与事实核验、三栏研究工作台；AI 回答或报告中的选中判断可确认后保存为私人知识。
-4. **AI 调研**：对话澄清主题/背景/资料/检索范围/产物类型，规则推断 objective 并返回 Research Brief 与匹配上下文；异步流水线支持研究稿、快速判断、Slides 提纲和网页简报，用户实际修改且当前版本通过事实审核后才能发布。
+4. **AI 调研**：对话澄清主题/背景/资料/检索范围/产物类型，规则推断 objective 并返回 Research Brief 与匹配上下文；异步流水线支持七种业务产物（`reportType`：`decision_memo`[默认]、`comparison_matrix`、`learning_path`、`research_report`、`summary_brief`、`slides`、`web_brief`，底层渲染载荷对应 `ARTIFACT_TYPES` 的 `markdown`/`slides`/`table`/`chart`），用户实际修改且当前版本通过事实审核后才能发布。
 5. **内容导入**：上传 `.md/.txt/.html`，异步转换为当前用户私有 Markdown 草稿。
 6. **团队讨论**：雷达正文、摘要和沉淀可评论；支持结构化 @成员、回复/提及站内通知，以及将高价值评论提议沉淀。
 7. **用户分享与主动提交**：URL + 备注经安全抓取、轻量摘要和人工审核后进入雷达候选池；成员也可直接向雷达提交 URL/文件候选。
@@ -44,22 +44,20 @@
 
 ```mermaid
 flowchart LR
-    Browser["Browser"]
-    Web["Next.js Web + BFF<br/>Auth / API / UI / permissions"]
-    PG[("PostgreSQL 16<br/>tsvector/GIN + 队列")]
-    Workers["DB-backed workers<br/>AI jobs / import jobs"]
-    AnythingLLM["AnythingLLM<br/>per-user vector workspaces"]
-    Adapter["ResearchEngineAdapter"]
-    Src["Tavily · arxiv · GitHub · RSS · 微信 · LLM"]
+    Browser["Browser / Reader 扩展"]
+    Web["Next.js Web + BFF<br/>Auth / API / UI / SSE(LISTEN)"]
+    PG[("PostgreSQL 16<br/>tsvector/GIN + 队列 + LISTEN/NOTIFY + 可选 pgvector")]
+    Workers["AI Engine (FastAPI + Workers)<br/>DirectResearchAdapter + 雷达/调研/审核/导入/专题"]
+    Optional["可选 Profiles<br/>anythingllm · browser-review"]
+    Src["Tavily / DDGS · arXiv · GitHub · RSS · 微信 · LLM"]
 
     Browser --> Web
     Web --> PG
-    Web --> Workers
-    Workers --> Adapter
-    Adapter --> Src
-    Adapter --> PG
-    PG <--> Workers
-    Workers --> AnythingLLM
+    Web <--> Workers
+    PG -. "LISTEN ai_worker_wakeup" .-> Workers
+    Workers --> Src
+    Workers --> PG
+    Workers -.-> Optional
 ```
 
 ### 组件职责
@@ -89,10 +87,10 @@ flowchart LR
 |---|---:|---|
 | nginx | 80/443 | TLS 终止，转发 Web 和 AI API |
 | web | 3000 | Next.js、BFF、状态 API、导入上传入口 |
-| ai-engine | 4000 | AI worker、adapter、成本与来源记录 |
-| anythingllm | 3001 | 可选内网服务（`COMPOSE_PROFILES=anythingllm`）；宿主端口仅绑定 loopback，个人知识索引默认关闭 |
-| arxiv-mcp | 8001 | 可选论文读取服务 |
-| postgres | 5432 | 业务表、全文索引和两个任务队列 |
+| ai-engine | 4000 | FastAPI + 雷达/调研/审核/导入/专题 workers + `DirectResearchAdapter` |
+| postgres | 5432 | 业务表、全文索引、任务队列、`LISTEN/NOTIFY`（可选 `pgvector`） |
+| anythingllm | 3001 | 可选 profile（`COMPOSE_PROFILES=anythingllm`）；宿主仅绑定 loopback，个人知识索引默认关闭 |
+| render-review | 4100 | 可选 profile（`COMPOSE_PROFILES=browser-review`）；Chromium 页面审核 sidecar |
 
 部署必须挂载 `/var/log/{web,ai-engine,nginx}`、`/backup` 和隔离的 `/data/import-tmp`。导入临时目录不进入数据库备份。
 
@@ -102,40 +100,36 @@ flowchart LR
 
 ### 表清单
 
-Prisma schema 管理全部表与约束；任何 schema 变更都必须走 migration。
+Prisma schema 管理全部表与约束（当前 54 个 model、33 个 enum）；任何 schema 变更都必须走 migration。PostgreSQL 触发器、生成列与存储过程总览见 [`contracts/database-triggers.md`](./contracts/database-triggers.md)。
 
 | 表 | 作用 |
 |---|---|
-| `users` | 成员、角色和禁用状态 |
-| `summaries` | 雷达候选和用户分享 |
-| `researches` | 研究稿、知识卡片和私有/公开草稿；`knowledgeIndexText` 是个人向量索引的受限投影 |
-| `personal_knowledge_index_tasks` | AnythingLLM 文档 upsert/delete outbox、generation、重试与硬删除墓碑；刻意不设 `researchId` 外键 |
-| `research_sources` | 调研挂载资料和来源引用 |
-| `ai_research_jobs` | AI 调研与轻量摘要任务 |
-| `ai_research_sources` | AI 任务实际使用的来源 |
-| `comments` | 摘要或沉淀评论 |
-| `comment_mentions` | 评论与被提及成员的结构化关系 |
-| `notifications` | 评论提及/回复的收件人、发起人和已读状态 |
+| `users` / `email_verification_challenges` | 成员、角色、禁用状态与邮箱注册验证码 |
+| `reading_sessions` | Chrome Reader 扩展在平台模式下的阅读会话与滚动位置 |
+| `confluence_connections` | 历史/未启用 Confluence OAuth 占位表（当前无活跃路由） |
+| `summaries` | 雷达候选（含评分/层级派生生成列）与已批准用户分享 |
+| `researches` / `research_sources` / `research_citations` | 研究稿、知识卡片、私有/公开草稿、挂载资料与引用账本 |
+| `personal_knowledge_index_tasks` | AnythingLLM 文档 upsert/delete outbox、generation、重试与硬删除墓碑 |
+| `ai_research_jobs` / `ai_research_sources` | AI 调研异步任务与实际使用来源 |
+| `ai_research_conversations` / `ai_research_conversation_messages` | AI 调研开题澄清对话与递增时间戳消息 |
+| `research_review_runs` / `research_review_checkpoints` / `research_review_decisions` | 独立事实审核 run、分批声明检查点与作者追加处理决定 |
+| `research_evidence_tasks` / `learning_self_check` | 声明级定向补证任务与学习路径自检记录 |
+| `comments` / `comment_mentions` / `comment_stars` / `notifications` | 评论、@成员结构化关系、点赞与站内通知 |
 | `research_audit` | 已发布沉淀的修改留痕 |
-| `comment_stars` | 评论一人一票 |
 | `content_import_jobs` | 文件转换任务 |
-| `product_events` | 产品事件、metadata 和去重键 |
-| `admin_actions` | 管理员审核、角色与禁用动作审计 |
-| `share_submissions` | 用户 URL 分享的安全抓取、处理和审核状态 |
+| `product_events` / `admin_actions` | 产品埋点事件与管理员动作审计 |
+| `share_submissions` / `radar_submissions` | 用户 URL 分享与成员主动提交的雷达投稿/审核链 |
 | `search_docs` | 已发布摘要/沉淀的事务内全文索引 |
-| `radar_sources` | 预置 GitHub/arxiv/RSS 源、启停状态和抓取配置 |
-| `radar_sync_runs` | 每次同步的来源级结果、失败码、token 与成本 |
-| `radar_feedback` | 有用、不准确、我用过、收藏和建议调研；用户维度幂等 |
-| `radar_submissions` | 成员主动提交的 URL/文件雷达候选及审核链 |
-| `radar_sync_diagnostics` | 来源级诊断与失败分类记录 |
+| `radar_sources` / `radar_sync_runs` / `radar_sync_diagnostics` | 雷达信息源、同步运行记录与来源/候选级诊断 |
+| `radar_feedback` / `radar_annotations` / `radar_annotation_stars` | 雷达判断反馈与划词批注 |
 | `topics` / `topic_candidates` | 长期技术专题与其聚合候选 |
 | `research_topics` / `topic_issues` / `topic_issue_candidates` | 专题综述（V2 payload + 可点击引用）、热点议题与聚类候选 |
 | `topic_follows` / `topic_proposals` / `topic_proposal_candidates` | 专题关注（lastViewedAt 未读推进）与 review-only 提案 |
-| `ai_chat_sessions` / `ai_chat_messages` | 雷达/调研侧个人即时问答会话 |
-| `llm_usage_events` | 共享 LLM 调用用量审计 |
-| `llm_token_budget_events` | LLM 调用 token 额度预留、结算和过期回收 |
+| `ai_chat_sessions` / `ai_chat_messages` | 遗留雷达即时问答会话表（现役 UI 未挂载） |
+| `llm_usage_events` / `llm_token_budget_events` / `llm_budget_counters` / `llm_budget_counter_entries` | 共享 LLM 用量审计、token 额度账本与原子计数索引 |
 | `user_bookmarks` / `research_templates` | 用户收藏与调研模板 |
-| `radar_tracked_repos` / `radar_github_activities` / `radar_github_signals` | 历史 GitHub tracked/activity 链路遗留表：行数据保留供审计，运行时不再读写 |
+| `url_references` / `url_reference_state` | 跨 21 张引用表的无损 URL/UUID 候选索引（噪声物理删除保护） |
+| `radar_tracked_repos` | 置顶 GitHub 仓库治理保护表 |
 
 ### 核心关系
 
@@ -192,9 +186,9 @@ queued -> running -> succeeded
                   -> cancelled
 ```
 
-两个队列分表，但复用租约、心跳、重试和幂等 helper。worker 使用事务和 `FOR UPDATE SKIP LOCKED` 抢占；公共 lease 由 `WORKER_LEASE_SECONDS` 配置，AI 研究 job 至少使用 `DEEP_RESEARCH_TIMEOUT_SECONDS + 120` 秒（当前默认 `1800 + 120 = 1920` 秒），heartbeat 默认 15 秒、reaper 默认 30 秒；只有租约过期任务可被接管。初次执行后最多重试 3 次，退避 30/120/300 秒，且只有网络超时、429 和 5xx 可重试。
+两个队列分表，但复用租约、心跳、重试和幂等 helper。worker 使用事务和 `FOR UPDATE SKIP LOCKED` 抢占，并由 PostgreSQL `LISTEN/NOTIFY`（`ai_worker_wakeup`）加速唤醒；公共 lease 由 `WORKER_LEASE_SECONDS` 配置，AI 研究 job 至少使用 `DEEP_RESEARCH_TIMEOUT_SECONDS + 120` 秒（当前默认 `2700 + 120 = 2820` 秒），heartbeat 默认 15 秒、reaper 默认 30 秒；只有租约过期任务可被接管。初次执行后最多重试 3 次，退避 30/120/300 秒，且只有网络超时、429 和 5xx 可重试。
 
-AI job 使用请求者 + `Idempotency-Key` 唯一约束。普通 job 最长 5 分钟，deep job 使用独立的长预算；研究执行达到写作或审核边界时可以先持久化 `running` / `partial` 的只读检查点，避免 worker 重启丢失已生成正文，但检查点不创建 Research 草稿。至少 3 条可核对来源但未完成交付边界时进入 `partial`；不足 3 条来源则标记 `failed`。`summary_brief` 成功时保留 inline 输出且不创建草稿，`research_report` / `slides` / `web_brief` 成功时创建 owner-only 私有草稿。
+AI job 使用请求者 + `Idempotency-Key` 唯一约束。普通 job 默认总预算 1200 秒（`WORKER_JOB_TIMEOUT_SECONDS`），deep job 使用 2700 秒长预算（`DEEP_RESEARCH_TIMEOUT_SECONDS`）；研究执行达到写作或审核边界时可以先持久化 `running` / `partial` 的只读检查点，避免 worker 重启丢失已生成正文，但检查点不创建 Research 草稿。至少 3 条可核对来源但未完成交付边界时进入 `partial`；不足 3 条来源则标记 `failed`。`summary_brief` 成功时保留 inline 输出且不创建草稿，其余产物类型成功时创建 owner-only 私有草稿。
 
 AI 产物与审核边界：
 
@@ -284,7 +278,7 @@ private draft，并通过 `supersedesResearchId` 指向上一版。审核结果�
 - `prefer_user_sources` 先读指定资料，再自动搜索；指定资料失败可降级并标注。
 - `only_user_sources` 只使用指定资料；全部失败则 job 失败。
 - 用户指定 URL 与分享共用同一个安全抓取器；收藏和沉淀使用内部 ID，由 BFF 先做可见性检查。
-- 前端对 queued/running job 每 5 秒轮询；研究执行进入终态后，若独立事实审核仍为 `queued` / `reviewing`，继续以 3 秒短轮询，审核进入终态后停止；SSE 为可选增强。
+- 前端优先通过 `GET /api/ai-research/[jobId]/stream`（基于 PostgreSQL `LISTEN ai_job_progress`）接收轻量进度与审核状态 SSE 快照，SSE 打开时暂停客户端 5 秒轮询并保留 60 秒数据库兜底；不可用时退回短轮询。
 - AI 原始草稿、失败 job、partial/running 检查点和 evidence-only 资料快照都不自动公开；只有 owner 可读取自己的任务与草稿。
 
 ### 评论与审核
@@ -337,32 +331,34 @@ Admin 页面显隐只是体验层；Admin API 必须服务端校验角色。禁�
 | API | 关键结果 |
 |---|---|
 | `POST /api/ai-research` | 校验权限、配额、资料可见性和幂等 key；2 秒内返回 job id |
-| `GET /api/ai-research/{id}/status` | 返回 status、current_step、progress、elapsed、来源数和失败阶段 |
-| `POST /api/ai-research/{id}/cancel` | owner-only；取消 queued/running 任务并返回原状态 |
+| `GET /api/ai-research/[jobId]` / `stream` | 查询进度/状态或订阅基于 `LISTEN ai_job_progress` 的 SSE 实时快照 |
+| `POST /api/ai-research/[jobId]/cancel` | owner-only；取消 queued/running 任务并返回原状态 |
 | `GET /api/ai-research/jobs` | owner-only；按执行、产物和证据状态列出调研历史 |
-| `POST /api/content-import` | 创建 import job；原始文件进入隔离临时目录 |
-| `GET /api/content-import/{id}` | 返回状态、warnings、错误码和输出草稿 id |
+| `POST /api/ai-research/conversations/*` | 开题澄清对话创建、递增时间戳消息追加与 SSE 追问 |
+| `POST /api/imports` / `GET /api/imports/[id]` | 创建文件 import job（隔离临时目录）并查询转换状态与草稿 id |
 | `POST /api/researches/{id}/publish` | 校验 owner、状态和 AI 初始哈希；事务内发布和更新索引 |
 | `POST /api/researches/{id}/review` | owner/admin；为当前研究版本排队、重跑或读取独立事实审核 |
 | `POST /api/researches/{id}/review/decisions` | owner/admin；在当前审核 run 上追加声明处理决定，不能覆盖机器结论 |
+| `POST /api/researches/{id}/evidence-tasks` | owner/admin；触发声明级定向补证，由后台 reconciliation worker 合并后重审 |
 | `POST /api/knowledge/derive` / `POST /api/knowledge` | 从本人 AI 回答/研究稿的选中判断生成预览；确认后保存为私人知识草稿 |
 | `GET /api/search` | 搜索公开研究/雷达与本人私有研究/知识草稿；私有结果不对其他账号暴露。`matchReasons` 按“判断 → 标题 → 标签”说明命中原因（正文命中返回空数组），`matchReason` 保留为第一个理由 |
 | `GET /api/ai-research/context` | 返回关键词资料及可选语义知识候选；语义候选默认不注入调研 |
-| `POST /api/shares` | 使用统一安全抓取器，创建待审核分享 |
-| `POST /api/radar/{id}/feedback` | 相同用户、候选和反馈类型幂等 |
-| `POST /api/radar/sync` | Admin-only；触发同步并返回 run id |
+| `POST /api/shares` | 使用统一安全抓取器，创建待审核分享（`share_submissions`） |
+| `POST /api/radar-feedback` | 相同用户、候选和反馈类型幂等 |
+| `POST /api/admin/radar/sync` | Admin-only；触发雷达同步并返回 run id |
 | `POST /api/comments/{id}/nominate` | 登录成员提议将顶层评论沉淀为知识；幂等进入 nominated |
 | `GET /api/team-members` | 登录成员搜索可用团队成员，用于评论 @ 选择器 |
 | `GET/PATCH /api/me/notifications` | 查询自己的通知 / 全部标为已读 |
 | `PATCH /api/me/notifications/{id}` | 仅收件人标记单条通知已读 |
-| `POST /api/admin/radar/{id}/dismiss` | Admin-only；软屏蔽雷达条目并写审计 |
-| `POST /api/admin/radar/{id}/restore` | Admin-only；恢复软屏蔽条目并写审计 |
-| `POST /api/admin/reviews/{id}` | Admin-only；明确批准或拒绝并写审计 |
+| `POST /api/admin/radar/{id}/dismiss` / `restore` | Admin-only；软屏蔽或恢复雷达条目并写审计 |
+| `POST /api/admin/shares/{id}/review` / `comments/{id}/promote` / `topic-proposals/{id}/review` | Admin-only；分享审批、评论提炼与专题提案审核并写审计 |
+| `GET/PUT /api/admin/models` | Admin-only；读写 `routes.json` 持久模型路由覆盖及查询 provider `/models` |
 | `POST /api/ai-research/plan` | 规则推断 objective、返回 Research Brief 与匹配专题/建议上下文 |
-| `POST /api/topics/synthesize-v2` | hash-gated 重建专题 V2 综述（含可点击引用） |
+| `POST /api/admin/topics/synthesize` | Admin-only；触发专题综述重建（含可点击引用） |
 | `GET/PATCH /api/topics/{slug}/follow` / `/viewed` / `/issues`；`GET /api/me/topics` | 关注、未读推进、议题读取与我的专题聚合 |
-| `POST /api/radar/{id}/refresh` | 强制重取 Zread 文档缓存，失败保留旧缓存 |
+| `POST /api/radar/{id}/refresh` | legacy enriched 模式下重取 Zread 远端文档缓存，失败保留旧缓存 |
 | `GET /api/admin/llm-usage` | Admin 查询 LLM 用量审计汇总 |
+| `/api/reading/*` | Chrome Reader 扩展平台模式鉴权 API（PKCE 换令牌、翻译/图文问答/保存/简报/投稿） |
 
 错误响应使用稳定业务码和 `request_id`，不把供应商错误、prompt、access token、API key 或 secret 直接返回前端。
 

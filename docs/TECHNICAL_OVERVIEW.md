@@ -9,8 +9,8 @@ Deep Research 是面向个人和小团队的技术调研平台，负责：
 - 从 GitHub、arXiv、RSS、厂商更新和社区来源发现技术候选；
 - 对候选做正文抽取、AI 解读、Distilled 评分和阅读等级分层；
 - 按专题聚合候选，生成热点议题和带引用的专题综述；
-- 支持 AI 调研、研究稿、快速判断、Slides 提纲、网页简报和知识卡片；
-- 提供独立 Chrome MV3 原网页阅读助手：在公开技术网页中按需全文翻译（含图片文字覆盖）、选段解读、连续追问、续读和本地收藏；雷达与研究库同步是可选连接；
+- 支持 AI 调研七种产物（决策备忘[默认]、对比矩阵、学习路径、完整报告、快速判断、Slides 提纲、网页简报）和知识卡片；
+- 提供独立 Chrome MV3 原网页阅读助手（`apps/extension/src/` 模块化架构）：在公开技术网页中按需全文翻译（含图片文字覆盖）、选段解读、连续追问、续读和本地收藏；雷达与研究库同步是可选连接；
 - 支持登录、收藏、批注、评论、分享、全文搜索和 Admin 治理。
 - AI 开题按关键词及专题自动展示本人已有判断和研究，只有明确选择的资料才带入调研；手动搜索和可选语义检索继续可用。语义索引只接收用户确认的笔记/判断，不收 Reader 摘录或完整报告。
 - 雷达概览/详情支持记录个人判断，Reader 保存可携带经服务端校验的雷达身份并继承专题。保存确认与公开发布独立：本人已确认知识草稿可在专题和相关雷达再次出现，其他人仅能看到已发布研究。Reader 同页重读展示已有本地收藏和本人平台判断，保留来源及版本提示。“打开原文”是不拦截阅读的直链；“用 Reader 阅读”是次级入口，兼容扩展可唤起原生侧栏。安装说明只在显式请求时出现：用户可选择“未安装，前往商店”或“不用，直接阅读”，商店页面不承载动态原文返回链接。旧安装引导页直接重定向商店。
@@ -188,6 +188,8 @@ Web 的主题模式由 next-themes 和 `dr-theme` 统一管理；旧 CSS 变量�
 | Reader 文本翻译 | `TRANSLATION_LLM` | 可选快速模型；为空兼容 RESEARCH_ASSISTANT_LLM / UTILITY_LLM |
 | Reader 图像翻译 | `READING_VISION_LLM` | 默认跟随 `UTILITY_LLM`；可单独指定可接收图片的模型 |
 
+Admin 的「模型选择」（[`MODEL_ROUTING.md`](./MODEL_ROUTING.md)）按日常任务、深度研究、正文翻译和备用模型设置持久覆盖（`LLM_ROUTING_CONFIG_PATH`），支持 Gemini、Groq、OpenRouter 的 OpenAI 兼容端点及既有服务商；密钥只从服务端环境读取，免费 OpenRouter 路由不能搭配收费备用，独立 Reader 与 AnythingLLM 不受该配置控制。
+
 格式统一为 `<provider>:<model>`。当前默认模型路由为 MiniMax M4（`minimax:MiniMax-M4`）主模型、DeepSeek fallback；凭据只通过运行时环境注入。旧的 `SMART_LLM`、`FAST_LLM`、`STRATEGIC_LLM`、`BRIEF_LLM` 只作为兼容镜像，不是业务真相源。M4/M3.1 不支持关闭思考：共享客户端的工具型调用使用 `low`，重量级研究默认使用 `high`。
 
 有效 fallback 与主路由相同时会被归一化为 `None`；清空变量仍可能使用代码默认值。AnythingLLM 的对话供应商独立配置，切换模型时需分别核对 AI Engine 有效路由与 AnythingLLM 设置。生产 registry Compose 可从 VPS 私有文件 `infra/anythingllm/.env` 加载设置快照，避免容器重建丢失供应商选择；通过 AnythingLLM API/UI 修改供应商后需同步更新该文件，不得提交凭据。嵌入模型与生成模型分别管理。
@@ -226,7 +228,7 @@ Token 用量预算由 `LLM_TOKEN_BUDGET_USER_LIMIT`、`LLM_TOKEN_BUDGET_USER_PER
 
 Radar 列表和 summary surface 使用数据库生成的 `isPublicScoreValid`、`isReaderItem` 与有界 excerpt，公开分页最多 100 项。搜索使用持久向量及 GIN 候选、单次窗口计数，分页后再高亮和补齐研究详情；排序仍保留判断时效与个人草稿权限。研究库列表返回 excerpt，详情保留完整正文与安全披露，历史审核快照通过 `?include=audits` 按需加载。
 
-噪声引用保护使用同步维护的 `url_references` 候选索引（原 20 表加 `research_review_checkpoints`），最终比较复用原有 URL/UUID 规范化规则，索引回填未就绪时拒绝作出无引用判断。导入 worker 复用应用连接池，表级租约恢复规则由进程统一 reaper 执行。预算原子计数与原始账本同事务提交，用户窗口精确滚动、平台窗口按 UTC；Radar 单篇首次真实模型调用前统一预留，缓存/墓碑跳过不写额度账本。独立 CLI 保留显式连接生命周期。usage audit 单独使用非阻塞的有界异步批量队列：溢出或毒丸行告警计数后降级，瞬态故障退避重试；服务退出在关闭连接池前尝试 drain，默认 10 秒截止，逾期取消并告警未确认落盘数量。无损空间维护、迁移锁与恢复步骤见 [数据库维护手册](./operations/database-maintenance.md)。
+噪声引用保护使用同步维护的 `url_references` 候选索引（原 20 表加 `research_review_checkpoints` 作为第 21 个引用来源，覆盖 P2-1 审核 delta 自由文本 URL），最终比较复用原有 URL/UUID 规范化规则，索引回填未就绪时拒绝作出无引用判断。导入 worker 复用应用连接池，表级租约恢复规则由进程统一 reaper 执行。预算原子计数与原始账本同事务提交，用户窗口精确滚动、平台窗口按 UTC；Radar 单篇首次真实模型调用前统一预留，缓存/墓碑跳过不写额度账本。独立 CLI 保留显式连接生命周期。usage audit 单独使用非阻塞的有界异步批量队列：溢出或毒丸行告警计数后降级，瞬态故障退避重试；服务退出在关闭连接池前尝试 drain，默认 10 秒截止，逾期取消并告警未确认落盘数量。无损空间维护、迁移锁、触发器总览与恢复步骤见 [数据库维护手册](./operations/database-maintenance.md) 与 [DB 触发器契约](./contracts/database-triggers.md)。
 
 ## 5. 认证与权限
 
@@ -321,14 +323,10 @@ curl -fsS https://<host>/ai-healthz
 
 ## 8. 文档入口
 
+- [`CODEBASE_MAP.md`](./CODEBASE_MAP.md)：新工程师 1 页代码地图（活跃路径 vs 可选/遗留路径与术语表）。
 - [`ARCHITECTURE.md`](./ARCHITECTURE.md)：产品边界、数据模型、安全与部署架构。
+- [`MODEL_ROUTING.md`](./MODEL_ROUTING.md)：Admin 模型路由持久配置与免费层边界。
 - [`FUNCTIONAL_CHECKLIST.md`](./FUNCTIONAL_CHECKLIST.md)：功能验证路径与恢复场景。
-- [`contracts/`](./contracts/README.md)：API、状态、错误、环境与指标契约。
+- [`contracts/`](./contracts/README.md)：API、数据库触发器、环境与治理契约。
 - 架构决策与日期化验收记录保留在本地维护层，不随公开文档发布。
 - [`infra/README.md`](../infra/README.md)：部署与运维操作。
-
-P2-1 审核 delta 的自由文本 URL 同样纳入 `url_references` 写触发器与迁移回填：原 20 张引用表继续保持等价保护，新增 `research_review_checkpoints` 为第 21 个引用来源，避免将大 JSON 移出兼容镜像后丢失噪声清理保护。
-
-### Admin 模型选择
-
-Admin 的「模型选择」按日常任务、深度研究、正文翻译和备用模型设置持久覆盖；支持 Gemini、Groq、OpenRouter 的 OpenAI 兼容端点，既有服务商保持可选。密钥只从服务端环境读取；免费 OpenRouter 路由不能搭配收费备用。默认不改变现有环境选择。持久卷、显式模型覆盖、独立 Reader/AnythingLLM 边界见 [模型路由契约](MODEL_ROUTING.md)。
