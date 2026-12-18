@@ -3,6 +3,7 @@
  * Accepts both the OnboardingView and the Study/Settings top-chrome paths.
  */
 export async function configureCustomProvider(panel, { url, model, key = '' }) {
+  await panel.locator('main.r-shell[data-reader-hydrated="true"]').waitFor({ state: 'attached', timeout: 10_000 });
   const settingsBtn = panel.locator('[data-testid="topchrome-settings-btn"]');
   if (await settingsBtn.count()) {
     await settingsBtn.click();

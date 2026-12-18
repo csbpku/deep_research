@@ -163,7 +163,7 @@ try {
         type: 'deep-research:selection-action',
         tabId: tId,
         context,
-        action: 'ask',
+        action: 'explain',
         actionId: 'cold-selection-action',
         createdAt: Date.now(),
       },
@@ -189,11 +189,15 @@ try {
       type: 'deep-research:selection-action',
       tabId: tId,
       context,
-      action: 'ask',
+      action: 'explain',
       actionId: 'cold-selection-action',
     });
   }, { tabId, context: selectedContext });
   assert.equal(calls.length, 1, 'An action arriving during settings loading must wait');
+  assert.ok(
+    await worker.evaluate(async () => (await chrome.storage.session.get('readerPendingSelectionAction')).readerPendingSelectionAction),
+    'readerPendingSelectionAction must stay persisted while settings loading is paused',
+  );
   await reopened.evaluate(() => window.releaseReaderSettings());
   await reopened.waitForFunction(() => document.querySelector('[data-testid="chat-stream"]')?.textContent?.includes('有界队列与取消机制'), null, { timeout: 10_000 });
   assert.equal(calls.length, 2, 'A cold-panel action should submit exactly one request');
@@ -216,6 +220,10 @@ try {
     document.querySelector('#first').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
   await article.locator('[data-deep-research-toolbar] button[data-action="ask"]').click();
+  await reopened.locator('[data-testid="composer-scope-pill"]').filter({ hasText: '选段' }).waitFor({ state: 'visible', timeout: 10_000 });
+  assert.equal(calls.length, 2, 'toolbar ask prepares the composer scope without auto-sending');
+  await reopened.locator('[data-testid="composer-input"]').fill('Why bounded?');
+  await reopened.locator('[data-testid="composer-send-btn"]').click();
   await reopened.waitForFunction(() => document.querySelector('.r-toast')?.textContent?.includes('重新选择原文'), null, { timeout: 10_000 });
   assert.ok((await reopened.locator('.r-toast').innerText()).includes('selection-validation-test'));
 

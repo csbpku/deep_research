@@ -25,7 +25,7 @@ function StudyWorkspace() {
 }
 
 export function App() {
-  const { scheme, onboardingOpen, activeTab, toast, dismissToast } = useReader();
+  const { hydrated, scheme, onboardingOpen, activeTab, toast, dismissToast } = useReader();
   const toastNode = toast ? (
     <div
       className="r-toast"
@@ -49,7 +49,7 @@ export function App() {
   ) : null;
 
   return (
-    <main className="r-shell" data-reader-scheme={scheme}>
+    <main className="r-shell" data-reader-scheme={scheme} data-reader-hydrated={hydrated ? 'true' : 'false'}>
       {onboardingOpen ? (
         <>
           {toastNode}
