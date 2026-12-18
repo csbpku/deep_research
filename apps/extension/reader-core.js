@@ -1551,6 +1551,12 @@ export async function translateBlocks(provider, document, blocks, options = {}) 
       if (cacheable) await readerStore.cacheTranslations(cacheEntries);
     } catch (error) {
       if (error?.name === 'AbortError' || [401, 403, 404, 429].includes(error?.status)) throw error;
+      if (!singleRetry && group.length > 1 && !provider.platform && Number(error?.status) >= 500) {
+        for (const item of [...expected].reverse()) {
+          queue.unshift(() => translateOne(item));
+        }
+        return;
+      }
       for (const { block } of group) {
         await emitResult({ ...block, text: '', sourceText: block.text, error: error instanceof Error ? error.message : '翻译失败' });
       }

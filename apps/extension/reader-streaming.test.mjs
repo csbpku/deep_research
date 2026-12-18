@@ -142,3 +142,41 @@ test('a failed stream removes provisional IPC after pending paint receipts settl
     assert.equal((await readerStore.getJob('stream-race')).appliedTextIds.length, 0);
   } finally { globalThis.fetch = previous; }
 });
+
+test('standalone translateBlocks isolates a 503-failing block via single-block fallback without failing healthy siblings', async () => {
+  const previous = globalThis.fetch;
+  await readerStore.clearCache();
+  const threeBlocks = [
+    { id: 'b0', text: 'First healthy paragraph.' },
+    { id: 'b1', text: 'FAIL_ONCE poison paragraph.' },
+    { id: 'b2', text: 'Third healthy paragraph.' },
+  ];
+  const doc = { url: 'https://article.test/batch-503', title: 'Batch 503', blocks: threeBlocks };
+  globalThis.fetch = async (_url, init = {}) => {
+    const body = JSON.parse(String(init.body || '{}'));
+    const userMsg = String(body.messages?.at(-1)?.content || '');
+    if (userMsg.includes('FAIL_ONCE')) {
+      return Response.json({ error: { message: 'temporary dynamic test rate limit' } }, { status: 503 });
+    }
+    const text = userMsg.includes('First healthy')
+      ? '第一段译文'
+      : '第三段译文';
+    return Response.json({ choices: [{ message: { content: text } }] });
+  };
+  try {
+    const output = await translateBlocks(
+      { platform: false, providerKind: 'custom', baseUrl: 'http://127.0.0.1:41999/v1', apiKey: 'k', model: 'm-503', language: 'zh-CN' },
+      doc,
+      threeBlocks,
+    );
+    assert.equal(output[0].text, '第一段译文');
+    assert.equal(output[0].error, undefined);
+    assert.equal(output[1].text, '');
+    assert.match(String(output[1].error || ''), /rate limit|临时/);
+    assert.equal(output[2].text, '第三段译文');
+    assert.equal(output[2].error, undefined);
+  } finally {
+    globalThis.fetch = previous;
+    await readerStore.clearCache();
+  }
+});

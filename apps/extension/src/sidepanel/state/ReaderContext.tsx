@@ -161,6 +161,7 @@ export interface PageContextData {
   translatedBlockIds?: string[];
   translatedImageIds?: string[];
   radarSummaryId?: string;
+  entrySummaryId?: string;
   full?: boolean;
   [key: string]: unknown;
 }
@@ -789,7 +790,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       }
 
       try {
-        const brief = await backend.getPageBrief(ctx.url, ctx.radarSummaryId ?? null);
+        const brief = await backend.getPageBrief(ctx.url, ctx.radarSummaryId ?? ctx.entrySummaryId ?? null);
         if (pageContextRef.current?.url !== ctx.url) return;
         setPageBrief(
           brief && !syncPrefsRef.current.radarBrief
@@ -1573,6 +1574,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           message.context?.radarSummaryId ||
           message.context?.entrySummaryId ||
           pageContextRef.current?.radarSummaryId ||
+          pageContextRef.current?.entrySummaryId ||
           undefined;
         const documentVersion =
           message.saved?.documentVersion ??
@@ -2257,7 +2259,12 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
                   discussionScope: 'selection',
                   selection: message.context?.selection || existing?.selection || null,
                   radarSummaryId:
-                    pageBriefRef.current?.radar?.summaryId || message.context?.radarSummaryId || null,
+                    pageBriefRef.current?.radar?.summaryId ||
+                    message.context?.radarSummaryId ||
+                    message.context?.entrySummaryId ||
+                    pageContextRef.current?.radarSummaryId ||
+                    pageContextRef.current?.entrySummaryId ||
+                    null,
                   updatedAt: new Date().toISOString(),
                 })
                 .catch(() => {});
@@ -2322,6 +2329,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           message.context?.radarSummaryId ||
           message.context?.entrySummaryId ||
           pageContextRef.current?.radarSummaryId ||
+          pageContextRef.current?.entrySummaryId ||
           undefined;
         await getKnowledgeBackend()
           .saveKnowledge({
@@ -2646,8 +2654,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
             documentVersion: ctx.contentHash ?? null,
             ...(pageBriefRef.current?.radar?.summaryId
               ? { radarSummaryId: pageBriefRef.current.radar.summaryId }
-              : ctx.radarSummaryId
-                ? { radarSummaryId: ctx.radarSummaryId }
+              : ctx.radarSummaryId || ctx.entrySummaryId
+                ? { radarSummaryId: String(ctx.radarSummaryId || ctx.entrySummaryId) }
                 : {}),
           });
 
@@ -2690,7 +2698,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     try {
       const result = await backend.submitToRadar(ctx.url);
       showToast(t('已提交到技术雷达'), 'success');
-      const brief = await backend.getPageBrief(ctx.url, ctx.radarSummaryId ?? null).catch(() => null);
+      const brief = await backend.getPageBrief(ctx.url, ctx.radarSummaryId ?? ctx.entrySummaryId ?? null).catch(() => null);
       if (brief && pageContextRef.current?.url === ctx.url) {
         setPageBrief(brief);
       }

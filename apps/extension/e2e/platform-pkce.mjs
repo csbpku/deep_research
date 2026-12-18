@@ -398,7 +398,7 @@ try {
     node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
   await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 10_000 });
-  await worker.evaluate(async (origin) => {
+  await serviceWorker.evaluate(async (origin) => {
     const [tab] = await chrome.tabs.query({ url: `${origin}/fixture.html` });
     if (tab?.id) await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:context-action', action: 'explain' });
   }, localPlatformUrl);

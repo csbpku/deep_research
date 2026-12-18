@@ -1621,3 +1621,104 @@ test('summary prompt uses localized Chinese/English copy containing 核心结论
     cleanup();
   }
 });
+
+test('selection save and turn save fall back to pageContext.entrySummaryId when radarSummaryId is absent', async () => {
+  await readerStore.clearAll();
+  const { dom, cleanup } = setupDom();
+  const prevChrome = (globalThis as any).chrome;
+  const runtimeListeners: Array<(msg: any) => void> = [];
+  (globalThis as any).chrome = {
+    storage: {
+      local: { get: async () => ({}), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+    },
+    runtime: {
+      sendMessage: async () => ({ ok: true }),
+      onMessage: {
+        addListener(fn: (msg: any) => void) {
+          runtimeListeners.push(fn);
+        },
+        removeListener() {},
+      },
+    },
+    tabs: { query: async () => [] },
+  };
+
+  const baseBackend = createLocalBackend({ flavor: 'standalone', store: readerStore });
+  const savedPayloads: any[] = [];
+  const spyBackend: ReaderBackend = {
+    ...baseBackend,
+    async saveKnowledge(payload) {
+      savedPayloads.push(payload);
+      return baseBackend.saveKnowledge(payload);
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={spyBackend}
+          initialState={{
+            onboardingOpen: false,
+            pageContext: {
+              url: 'https://example.com/radar-entry',
+              title: 'Radar Entry Article',
+              contentHash: 'h-radar-1',
+              entrySummaryId: '60000000-0000-4000-8000-000000000001',
+            },
+            turns: [
+              { id: 'u1', role: 'user', content: 'Summarize' },
+              {
+                id: 'a1',
+                role: 'assistant',
+                content: 'Answer with evidence.',
+                structured: { answer: 'Answer with evidence.', evidence: [{ quote: 'Turn quote', claim: 'Claim' }], limitations: [] },
+              },
+            ],
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    await act(async () => {
+      for (const fn of runtimeListeners) {
+        fn({
+          type: 'deep-research:selection-action',
+          action: 'save',
+          context: {
+            url: 'https://example.com/radar-entry',
+            title: 'Radar Entry Article',
+            selection: { quote: 'Saved selection quote' },
+          },
+        });
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    await act(async () => {
+      await latestCtx!.saveTurnKnowledge('a1');
+    });
+
+    assert.equal(savedPayloads.length, 2);
+    assert.equal(savedPayloads[0].radarSummaryId, '60000000-0000-4000-8000-000000000001');
+    assert.equal(savedPayloads[1].radarSummaryId, '60000000-0000-4000-8000-000000000001');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    await readerStore.clearAll();
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
