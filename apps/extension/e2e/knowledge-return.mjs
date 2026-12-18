@@ -65,12 +65,14 @@ const server = createServer(async (request, response) => {
     return;
   }
   if (url.pathname === '/api/reading/page-brief') {
+    const targetUrl = url.searchParams.get('url') || '';
+    const isArticle = !targetUrl || targetUrl.includes('/article');
     const reply = () => {
       response.setHeader('cache-control', 'private, no-store');
       json({
-        canonicalUrl: `${origin}/article`,
+        canonicalUrl: targetUrl || `${origin}/article`,
         radar: null,
-        relatedNotes: [{
+        relatedNotes: isArticle ? [{
           id: remoteId,
           title: 'Previous platform judgement',
           conclusion: judgement().conclusion,
@@ -78,10 +80,10 @@ const server = createServer(async (request, response) => {
           matchReason: '同一来源',
           updatedAt: judgement().updatedAt,
           url: `${origin}/article`,
-        }],
+        }] : [],
       });
     };
-    if (delayRecall) pendingRecalls.push(reply); else reply();
+    if (delayRecall && isArticle) pendingRecalls.push(reply); else reply();
     return;
   }
   if (url.pathname === '/api/reading/knowledge') {
@@ -89,8 +91,10 @@ const server = createServer(async (request, response) => {
     return;
   }
   if (url.pathname === '/api/reading/save' && request.method === 'GET') {
-    const reply = () => { response.setHeader('cache-control', 'private, no-store'); json({ items: [judgement()] }); };
-    if (delayRecall) pendingRecalls.push(reply); else reply();
+    const targetUrl = url.searchParams.get('url') || '';
+    const isArticle = !targetUrl || targetUrl.includes('/article');
+    const reply = () => { response.setHeader('cache-control', 'private, no-store'); json({ items: isArticle ? [judgement()] : [] }); };
+    if (delayRecall && isArticle) pendingRecalls.push(reply); else reply();
     return;
   }
   if (url.pathname === '/api/reading/save') { json({ ok: true, draft: { id: savedId, status: 'draft' } }); return; }

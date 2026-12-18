@@ -148,9 +148,23 @@ try {
   await panel.close();
   await fixture.evaluate(() => { const p = document.querySelectorAll('p')[2]; const range = document.createRange(); range.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(range); });
   await fixture.bringToFront();
-  await worker.evaluate(async () => { const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:context-action', action: 'ask' }); });
-  await worker.evaluate(async () => { for (let i = 0; i < 30; i++) { if ((await chrome.storage.session.get('readerPendingSelectionAction')).readerPendingSelectionAction) return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('selection action was not persisted'); });
-  const sourceTab = await worker.evaluate(async () => (await chrome.storage.session.get('readerPendingSelectionAction')).readerPendingSelectionAction.tabId);
+  await worker.evaluate(() => {
+    globalThis.__origSidePanelOpen = chrome.sidePanel.open.bind(chrome.sidePanel);
+    chrome.sidePanel.open = async () => { throw new Error('Simulated closed native sidepanel'); };
+  });
+  let sourceTab;
+  try {
+    await worker.evaluate(async () => { const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:context-action', action: 'ask' }); });
+    await worker.evaluate(async () => { for (let i = 0; i < 30; i++) { if ((await chrome.storage.session.get('readerPendingSelectionAction')).readerPendingSelectionAction) return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('selection action was not persisted'); });
+    sourceTab = await worker.evaluate(async () => (await chrome.storage.session.get('readerPendingSelectionAction')).readerPendingSelectionAction.tabId);
+  } finally {
+    await worker.evaluate(() => {
+      if (globalThis.__origSidePanelOpen) {
+        chrome.sidePanel.open = globalThis.__origSidePanelOpen;
+        delete globalThis.__origSidePanelOpen;
+      }
+    });
+  }
   panel = await context.newPage(); await panel.goto(`chrome-extension://${id}/sidepanel.html?sourceTab=${sourceTab}`);
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
   await fixture.bringToFront();

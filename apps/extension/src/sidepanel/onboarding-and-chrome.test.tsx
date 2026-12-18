@@ -1018,7 +1018,7 @@ test('cold selection-action arriving before hydration waits and replays once, pa
           readerPendingSelectionAction: {
             type: 'deep-research:selection-action',
             tabId: 55,
-            action: 'ask',
+            action: 'explain',
             actionId: 'cold-sel-1',
             createdAt: Date.now(),
             context: {
@@ -1066,7 +1066,7 @@ test('cold selection-action arriving before hydration waits and replays once, pa
         fn({
           type: 'deep-research:selection-action',
           tabId: 55,
-          action: 'ask',
+          action: 'explain',
           actionId: 'cold-sel-1',
           context: {
             url: 'https://example.com/cached',

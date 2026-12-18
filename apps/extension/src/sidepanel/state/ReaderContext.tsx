@@ -1487,7 +1487,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     const chrome = getChrome();
     if (!chrome?.runtime?.onMessage?.addListener) return;
 
-    const handleMessage = (message: any) => {
+    const handleMessage = (message: any, sender?: any) => {
       if (!message || typeof message.type !== 'string') return;
       if (
         boundWindowIdRef.current !== null &&
@@ -1679,7 +1679,6 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       }
 
       if (message.type === 'deep-research:selection-action' || message.type === 'deep-research:quick-promote') {
-        void chrome.storage?.session?.remove?.('readerPendingSelectionAction').catch(() => {});
         const normalizedActionMsg = {
           ...message,
           action: message.type === 'deep-research:quick-promote' ? 'ask' : message.action,
@@ -1709,6 +1708,9 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       }
 
       if (message.type === 'deep-research:quick-saved') {
+        if (sender?.tab && !message.saved) {
+          return;
+        }
         const radarSummaryId =
           pageBriefRef.current?.radar?.summaryId ||
           message.saved?.radarSummaryId ||
@@ -2368,6 +2370,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       if (consumedSelectionActionsRef.current.has(message.actionId)) return;
       consumedSelectionActionsRef.current.add(message.actionId);
     }
+    void getChrome()?.storage?.session?.remove?.('readerPendingSelectionAction').catch(() => {});
     if (message.context?.selection?.quote) {
       const selCtx = message.context as SelectionContextData;
       imageContextRef.current = null;
@@ -2485,8 +2488,6 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       }
     }
     if (action === 'explain') {
-      await sendQuestion('', { scope: 'selection', intent: 'explain' });
-    } else if (action === 'ask' && !message.quickResult?.answer) {
       await sendQuestion('', { scope: 'selection', intent: 'explain' });
     } else if (action === 'summary') {
       await sendQuestion('', { scope: 'selection', intent: 'selection-summary' });

@@ -1040,6 +1040,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === 'deep-research:quick-saved') {
+    if (message.saved) return false;
     const context = message.context;
     const quickResult = message.quickResult || null;
     if (!context?.url || !context?.selection?.quote) {

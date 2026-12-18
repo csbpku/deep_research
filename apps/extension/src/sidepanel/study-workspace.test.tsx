@@ -595,7 +595,7 @@ test('401 from connector during sync/brief degrades to local notice without cras
   });
 
   // Wrap connector so ReaderProvider sees both onAuthExpired and can verify graceful degradation
-  let latestCtx: ReturnType<typeof useReader> | null = null;
+  let latestCtx: any = null;
   function Probe() {
     latestCtx = useReader();
     return (
@@ -995,7 +995,7 @@ test('clicking update card while initial saveKnowledge is pending awaits real ID
     },
   ];
 
-  let latestCtx: ReturnType<typeof useReader> | null = null;
+  let latestCtx: any = null;
   function Harness() {
     latestCtx = useReader();
     return <ChatStream />;
@@ -1095,7 +1095,7 @@ test('ReaderProvider handles quick-promote and quick-saved messages cleanly', as
     },
   };
 
-  let latestCtx: ReturnType<typeof useReader> | null = null;
+  let latestCtx: any = null;
   function Harness() {
     latestCtx = useReader();
     return null;
@@ -1251,7 +1251,7 @@ test('cold-start ReaderProvider awaits hydration before replaying quick-promote 
     },
   };
 
-  let latestCtx: ReturnType<typeof useReader> | null = null;
+  let latestCtx: any = null;
   function Harness() {
     latestCtx = useReader();
     return null;
@@ -1499,6 +1499,310 @@ test('ChatTurn rewrites [data-reader-citation] href to source URL and Composer e
       root.unmount();
     });
     (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('deep-research:quick-saved from sender.tab does not duplicate saveKnowledge, whereas worker broadcast reloads library once', async () => {
+  await readerStore.clearAll();
+  const prevChrome = (globalThis as any).chrome;
+  const { dom, cleanup } = setupDom();
+  const listeners: Array<(msg: any, sender?: any) => void> = [];
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async () => ({ ok: true }),
+      onMessage: {
+        addListener: (fn: (msg: any, sender?: any) => void) => listeners.push(fn),
+        removeListener: (fn: (msg: any, sender?: any) => void) => {
+          const i = listeners.indexOf(fn);
+          if (i >= 0) listeners.splice(i, 1);
+        },
+      },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  let saveCalls = 0;
+  let listCalls = 0;
+  const baseBackend = makeMemoryBackend('standalone');
+  const spyBackend: ReaderBackend = {
+    ...baseBackend,
+    async saveKnowledge(input) {
+      saveCalls += 1;
+      return baseBackend.saveKnowledge(input);
+    },
+    async listKnowledge(query) {
+      listCalls += 1;
+      return baseBackend.listKnowledge(query);
+    },
+  };
+
+  let latestCtx: any = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const root = createRoot(dom.document.getElementById('root')!);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={spyBackend}
+          initialState={{
+            flavor: 'standalone',
+            onboardingOpen: false,
+            activeTab: 'study',
+            pageContext: { url: 'https://example.com/dup', title: 'Dup', contentHash: 'h1' },
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+    const listBefore = listCalls;
+    const contextPayload = {
+      url: 'https://example.com/dup',
+      title: 'Dup',
+      contentHash: 'h1',
+      selection: { quote: 'Bounded queue', contentHash: 'h1' },
+    };
+
+    // Content-script raw message carries sender.tab -> must be ignored by open panel
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn(
+          { type: 'deep-research:quick-saved', context: contextPayload, quickResult: { answer: 'Quick' } },
+          { tab: { id: 7 } },
+        ),
+      );
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.equal(saveCalls, 0, 'open sidepanel must not duplicate saveKnowledge on content-script quick-saved');
+
+    // Background broadcast carries saved record and no sender.tab -> reloads library + shows toast cleanly
+    const savedRecord = await baseBackend.saveKnowledge({
+      id: 'worker-saved-1',
+      url: 'https://example.com/dup',
+      title: 'Dup',
+      quote: 'Bounded queue',
+      highlight: true,
+    });
+    saveCalls = 0;
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          type: 'deep-research:quick-saved',
+          saved: savedRecord,
+          context: contextPayload,
+          quickResult: { answer: 'Quick' },
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.equal(saveCalls, 0, 'worker broadcast must not save again in standalone mode');
+    assert.ok(listCalls > listBefore, 'worker broadcast must reload library');
+    assert.equal(latestCtx?.toast?.tone, 'success');
+  } finally {
+    await act(async () => root.unmount());
+    await readerStore.clearAll();
+    if (prevChrome === undefined) delete (globalThis as any).chrome;
+    else (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('deep-research:selection-action with action="ask" and no quickResult switches to study scope without sending answer-start', async () => {
+  await readerStore.clearAll();
+  const prevChrome = (globalThis as any).chrome;
+  const { dom, cleanup } = setupDom();
+  const listeners: Array<(msg: any, sender?: any) => void> = [];
+  const sentMessages: any[] = [];
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async (msg: any) => {
+        sentMessages.push(msg);
+        return { ok: true };
+      },
+      onMessage: {
+        addListener: (fn: (msg: any, sender?: any) => void) => listeners.push(fn),
+        removeListener: (fn: (msg: any, sender?: any) => void) => {
+          const i = listeners.indexOf(fn);
+          if (i >= 0) listeners.splice(i, 1);
+        },
+      },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  let latestCtx: any = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const root = createRoot(dom.document.getElementById('root')!);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={makeMemoryBackend('standalone')}
+          initialState={{
+            flavor: 'standalone',
+            onboardingOpen: false,
+            activeTab: 'library',
+            provider: { providerKind: 'openai', baseUrl: 'https://api.example.com/v1', model: 'gpt-test', apiKey: 'k' },
+            pageContext: { url: 'https://example.com/ask-scope', title: 'Ask Scope', contentHash: 'h1' },
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+    assert.equal(latestCtx?.activeTab, 'library');
+
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          type: 'deep-research:selection-action',
+          action: 'ask',
+          actionId: 'ask-scope-1',
+          context: {
+            url: 'https://example.com/ask-scope',
+            title: 'Ask Scope',
+            contentHash: 'h1',
+            selection: { quote: 'Tasks continue independently.', contentHash: 'h1' },
+          },
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    assert.equal(latestCtx?.activeTab, 'study');
+    assert.equal(latestCtx?.selectionContext?.selection?.quote, 'Tasks continue independently.');
+    assert.equal(
+      sentMessages.filter((m) => m?.type === 'deep-research:answer-start').length,
+      0,
+      'action="ask" without quickResult must not auto-start answer-start',
+    );
+  } finally {
+    await act(async () => root.unmount());
+    await readerStore.clearAll();
+    if (prevChrome === undefined) delete (globalThis as any).chrome;
+    else (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('cold selection-action preserves readerPendingSelectionAction until hydration completes and replays it', async () => {
+  await readerStore.clearAll();
+  const prevChrome = (globalThis as any).chrome;
+  const { dom, cleanup } = setupDom();
+  const listeners: Array<(msg: any, sender?: any) => void> = [];
+  const sessionStorage: Record<string, any> = {
+    readerPendingSelectionAction: {
+      type: 'deep-research:selection-action',
+      action: 'ask',
+      actionId: 'cold-keep-1',
+      createdAt: Date.now(),
+    },
+  };
+  let removedBeforeHydration: string[] = [];
+  let releaseSessionRead: (() => void) | undefined;
+  const sessionReadGate = new Promise<void>((resolve) => {
+    releaseSessionRead = resolve;
+  });
+
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async () => ({ ok: true }),
+      onMessage: {
+        addListener: (fn: (msg: any, sender?: any) => void) => listeners.push(fn),
+        removeListener: (fn: (msg: any, sender?: any) => void) => {
+          const i = listeners.indexOf(fn);
+          if (i >= 0) listeners.splice(i, 1);
+        },
+      },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      session: {
+        get: async () => {
+          await sessionReadGate;
+          return {};
+        },
+        set: async () => {},
+        remove: async (keys: string | string[]) => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          removedBeforeHydration.push(...list);
+          for (const k of list) delete sessionStorage[k];
+        },
+      },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    tabs: { query: async () => [{ id: 7, url: 'https://example.com/cold' }] },
+  };
+
+  let latestCtx: any = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const root = createRoot(dom.document.getElementById('root')!);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider backend={makeMemoryBackend('standalone')}>
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+    // Send live selection-action while mount hydration is still awaiting session.get
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          type: 'deep-research:selection-action',
+          action: 'ask',
+          actionId: 'cold-keep-1',
+          tabId: 7,
+          context: {
+            url: 'https://example.com/cold',
+            title: 'Cold',
+            selection: { quote: 'Preserved quote', contentHash: 'c1' },
+          },
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    assert.equal(
+      removedBeforeHydration.includes('readerPendingSelectionAction'),
+      false,
+      'must not remove readerPendingSelectionAction while still unhydrated',
+    );
+    assert.ok(sessionStorage.readerPendingSelectionAction);
+
+    // Finish hydration -> queued action consumes and cleans up readerPendingSelectionAction
+    await act(async () => {
+      releaseSessionRead?.();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    assert.equal(latestCtx?.selectionContext?.selection?.quote, 'Preserved quote');
+    assert.equal(removedBeforeHydration.includes('readerPendingSelectionAction'), true);
+  } finally {
+    releaseSessionRead?.();
+    await act(async () => root.unmount());
+    await readerStore.clearAll();
+    if (prevChrome === undefined) delete (globalThis as any).chrome;
+    else (globalThis as any).chrome = prevChrome;
     cleanup();
   }
 });
