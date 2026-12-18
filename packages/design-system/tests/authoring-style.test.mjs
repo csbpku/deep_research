@@ -68,9 +68,18 @@ test('reader styles never hard-code a hex colour', async () => {
 });
 
 test('reader content script uses shared tokens instead of literal rgba colours', async () => {
-  const content = await readFile(join(repoRoot, 'apps/extension/content.js'), 'utf8');
-  const literals = content.match(/rgba?\(\s*\d+/g) ?? [];
-  assert.deepEqual(literals, [], `literal rgba colours found in content.js: ${literals.join(', ')}`);
+  const files = await collect(
+    join(repoRoot, 'apps/extension/src/content'),
+    path => /\.ts$/.test(path) && !/\.test\.ts$/.test(path),
+  );
+  assert.ok(files.length > 0, 'expected modular content script sources');
+  const offenders = [];
+  for (const file of files) {
+    const content = await readFile(file, 'utf8');
+    const literals = content.match(/rgba?\(\s*\d+/g) ?? [];
+    if (literals.length) offenders.push(`${relativeToRepo(file)}: ${literals.join(', ')}`);
+  }
+  assert.deepEqual(offenders, [], `literal rgba colours found in content script: ${offenders.join(', ')}`);
 });
 
 test('the shared token files stay the single colour source for both runtimes', async () => {
@@ -103,15 +112,14 @@ test('the Reader ships the shared dark palette instead of a second one', async (
 });
 
 test('the Reader scheme follows one stored preference and never MUI colour schemes', async () => {
+  const srcFiles = await collect(
+    join(repoRoot, 'apps/extension/src'),
+    path => /\.(ts|tsx)$/.test(path) && !/\.test\.(ts|tsx)$/.test(path),
+  );
   const offenders = [];
   for (const file of [
-    'apps/extension/content.js',
-    'apps/extension/sidepanel.js',
-    'apps/extension/history.js',
+    ...srcFiles.map(relativeToRepo),
     'apps/extension/entrypoints/sidepanel/main.tsx',
-    'apps/extension/entrypoints/reading-history/main.tsx',
-    'apps/extension/components/reader-theme.tsx',
-    'apps/extension/components/material-runtime.tsx',
     'apps/extension/scripts/generate-design-system.mjs',
     'apps/extension/scripts/sync-static.mjs',
   ]) {
@@ -127,13 +135,22 @@ test('the Reader scheme follows one stored preference and never MUI colour schem
 });
 
 test('the Reader theme declares no colour schemes, so MUI never writes a scheme class', async () => {
-  const theme = await readFile(join(repoRoot, 'apps/extension/components/reader-theme.tsx'), 'utf8');
-  // With `colorSchemes`, MUI's provider writes `light`/`dark` onto <html>.
-  // Two providers then fight over the class and the document ends up in a
-  // palette the React state never selected.
-  const code = theme.split('\n').filter(line => !/^\s*(?:\/\/|\*|\/\*)/u.test(line)).join('\n');
-  assert.ok(!/\bcolorSchemes\b/u.test(code), 'the Reader theme must not declare colour schemes');
-  assert.ok(!/\bcssVariables\b/u.test(code), 'the Reader theme must not enable MUI CSS theme variables');
+  await assert.rejects(
+    readFile(join(repoRoot, 'apps/extension/components/reader-theme.tsx')),
+    { code: 'ENOENT' },
+    'the retired legacy MUI reader theme wrapper should remain removed',
+  );
+  const files = [
+    ...(await collect(join(repoRoot, 'apps/extension/src'), path => /\.(ts|tsx)$/.test(path) && !/\.test\.(ts|tsx)$/.test(path))),
+    ...(await collect(join(repoRoot, 'apps/extension/entrypoints'), path => /\.(ts|tsx)$/.test(path) && !/\.test\.(ts|tsx)$/.test(path))),
+  ];
+  const offenders = [];
+  for (const file of files) {
+    const content = await readFile(file, 'utf8');
+    const code = content.split('\n').filter(line => !/^\s*(?:\/\/|\*|\/\*)/u.test(line)).join('\n');
+    if (/\bcolorSchemes\b|\bcssVariables\b/u.test(code)) offenders.push(relativeToRepo(file));
+  }
+  assert.deepEqual(offenders, [], `the Reader theme must not declare colourSchemes or cssVariables: ${offenders.join(', ')}`);
 });
 
 test('Admin surfaces use MUI sx and no longer depend on the page-level Tailwind bridge', async () => {

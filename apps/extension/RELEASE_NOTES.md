@@ -12,6 +12,18 @@
 `main` 后先记在本文件，等攒够一批有用户价值的变更再提升版本号、打商店包并
 提交审核。合入 `main` 只影响平台和 Beta Release，不影响已安装的商店版本。
 
+## 0.3.0
+
+状态：候选发布版本（Chrome Web Store 提交审核与 Beta 同步版本）。
+
+本版本完成 Reader 侧栏 UI/UX 全面重构与 Deep Research 平台连接器解耦：
+
+- 侧栏全面迁移为轻量 React 19 原生界面，使用统一设计 token（无 Material 运行时与旧版 iframe 历史弹窗），首屏围绕独立用户即时可用（BYOK 模型配置与 60 秒示例），不展示平台术语或阻断入口。
+- 核心阅读逻辑（`LocalBackend`）与 Deep Research 平台能力（`DeepResearchConnector`）彻底解耦，并支持 `READER_FLAVOR=standalone|full` 构建隔离；独立版保持零平台主机权限与零桥接脚本。
+- 新增页内选中工具条快速浮层（Quick Popover）：支持页内即时速解、速翻、一键高亮保存与转入侧栏深聊，不必在轻量操作时强行拉开侧栏。
+- 顶栏与工作台重新分层：`翻译` 为独立顶栏弹出控制（模式/语言/规则），研究问答按轮次展开证据抽屉与边界说明；知识库与跨设备会话合并为侧栏统一“知识库”视图（支持标签管理与 Markdown 导出）。
+- Deep Research 平台模式新增 `/api/reading/me`、`/api/reading/page-brief`、`/api/reading/knowledge` 与 `/api/reading/submit-radar` 轻量连接器协议：仅同步确认笔记、会话摘要与雷达判断，不在平台数据库保存网页全文、图片字节或翻译缓存。
+
 ## 0.2.38
 
 状态：整合候选，尚未发布。

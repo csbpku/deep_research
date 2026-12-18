@@ -38,7 +38,7 @@ export function resolveExtensionManifest(env = process.env) {
 
   return {
     name: '__MSG_extensionName__',
-    version: '0.2.39',
+    version: '0.3.0',
     default_locale: 'zh_CN',
     // Stable public key keeps the manually loaded Beta extension ID stable
     // across machines, so platform PKCE can use one production allowlist.
