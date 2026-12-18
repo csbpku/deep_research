@@ -57,6 +57,7 @@ export function LibraryView() {
     sessions,
     capabilities,
     account,
+    syncPrefs,
     readingMode,
     pageContext,
     deletedUndoCount,
@@ -224,9 +225,14 @@ export function LibraryView() {
 
   const handleExport = async (format: LibraryExportFormat) => {
     if (exportingFormat) return;
+    const hasFilter = Boolean(searchQuery.trim() || selectedTag);
+    if (hasFilter && filteredNotes.length === 0) {
+      showToast(t('当前筛选条件下没有可导出的笔记。'), 'warning');
+      return;
+    }
     setExportingFormat(format);
     try {
-      const list = filteredNotes.length > 0 && (searchQuery.trim() || selectedTag) ? filteredNotes : notes;
+      const list = hasFilter ? filteredNotes : notes;
       await exportLibraryNotes(format, list);
     } finally {
       setExportingFormat(null);
@@ -640,7 +646,7 @@ export function LibraryView() {
                           >
                             {t('定位原文')}
                           </button>
-                          {capabilities.remoteKnowledgeSync && account.connected && item.source === 'local' && (
+                          {capabilities.remoteKnowledgeSync && account.connected && syncPrefs.remoteKnowledgeSync && item.source === 'local' && (
                             <button
                               type="button"
                               data-testid={`library-retry-sync-${item.id}`}
@@ -650,14 +656,16 @@ export function LibraryView() {
                               {t('重试同步')}
                             </button>
                           )}
-                          <button
-                            type="button"
-                            data-testid={`library-edit-${item.id}`}
-                            className="r-turn-action-btn"
-                            onClick={() => openInlineEdit(item)}
-                          >
-                            {t('编辑')}
-                          </button>
+                          {item.source !== 'platform' && (
+                            <button
+                              type="button"
+                              data-testid={`library-edit-${item.id}`}
+                              className="r-turn-action-btn"
+                              onClick={() => openInlineEdit(item)}
+                            >
+                              {t('编辑')}
+                            </button>
+                          )}
                           <button
                             type="button"
                             data-testid={`library-copy-${item.id}`}
@@ -666,36 +674,38 @@ export function LibraryView() {
                           >
                             {t('复制')}
                           </button>
-                          {isConfirmingDelete ? (
-                            <>
+                          {item.source !== 'platform' && (
+                            isConfirmingDelete ? (
+                              <>
+                                <button
+                                  type="button"
+                                  data-testid={`library-confirm-delete-${item.id}`}
+                                  className="r-btn r-btn-danger r-btn-sm"
+                                  onClick={() => {
+                                    setConfirmDeleteNoteId(null);
+                                    void deleteKnowledge(item);
+                                  }}
+                                >
+                                  {t('确认删除')}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="r-btn r-btn-ghost r-btn-sm"
+                                  onClick={() => setConfirmDeleteNoteId(null)}
+                                >
+                                  {t('取消')}
+                                </button>
+                              </>
+                            ) : (
                               <button
                                 type="button"
-                                data-testid={`library-confirm-delete-${item.id}`}
-                                className="r-btn r-btn-danger r-btn-sm"
-                                onClick={() => {
-                                  setConfirmDeleteNoteId(null);
-                                  void deleteKnowledge(item);
-                                }}
+                                data-testid={`library-delete-${item.id}`}
+                                className="r-turn-action-btn"
+                                onClick={() => setConfirmDeleteNoteId(item.id)}
                               >
-                                {t('确认删除')}
+                                {t('删除')}
                               </button>
-                              <button
-                                type="button"
-                                className="r-btn r-btn-ghost r-btn-sm"
-                                onClick={() => setConfirmDeleteNoteId(null)}
-                              >
-                                {t('取消')}
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              data-testid={`library-delete-${item.id}`}
-                              className="r-turn-action-btn"
-                              onClick={() => setConfirmDeleteNoteId(item.id)}
-                            >
-                              {t('删除')}
-                            </button>
+                            )
                           )}
                         </div>
                       )}
@@ -722,7 +732,7 @@ export function LibraryView() {
                 const dateLabel = formatShortDate(session.updatedAt);
                 const turnCount = session.turns.length;
                 const deviceOrLocalLabel =
-                  capabilities.crossDeviceSession && account.connected
+                  capabilities.crossDeviceSession && account.connected && syncPrefs.crossDeviceSession
                     ? t('跨设备 · {0}', session.deviceLabel || t('当前设备'))
                     : t('本地 · {0}', dateLabel || t('最近'));
 

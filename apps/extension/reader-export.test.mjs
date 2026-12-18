@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { libraryItems, libraryPage } from './reader-library.js';
 import { libraryFileName, libraryMarkdown } from './reader-export.js';
+import { readerStore } from './reader-store.js';
 
 const markdownLines = markdown => markdown.split('\n');
 const at = (month, day, hour = 12) => new Date(2026, month - 1, day, hour, 0, 0).toISOString();
@@ -165,4 +166,22 @@ test('libraryFileName stamps the local date and sanitises the prefix', () => {
   const today = new Date();
   const pad = value => String(value).padStart(2, '0');
   assert.equal(libraryFileName(), `reader-library-${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}.md`);
+});
+
+test('readerStore.exportData strips secret keys from all settings records, not only provider', async () => {
+  await readerStore.clearAll();
+  try {
+    await readerStore.setSetting('customIntegration', {
+      apiKey: 'secret-api-key',
+      nested: { token: 'secret-token', label: 'kept' },
+    });
+    const exported = await readerStore.exportData();
+    const custom = exported.settings.find(item => item.id === 'customIntegration');
+    assert.ok(custom, 'customIntegration setting should be exported');
+    assert.equal('apiKey' in custom.value, false);
+    assert.equal('token' in custom.value.nested, false);
+    assert.equal(custom.value.nested.label, 'kept');
+  } finally {
+    await readerStore.clearAll();
+  }
 });

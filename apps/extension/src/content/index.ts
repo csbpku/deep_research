@@ -129,12 +129,6 @@ export function initContentScript(): void {
         ?.catch?.(() => {});
     },
     onSelectionAction: (action, context) => {
-      if (action === 'save' && context.selection?.quote) {
-        void applyAnnotationHighlight(
-          { id: `quick-${Date.now()}`, anchor: context.selection },
-          { send: sendToBackground },
-        );
-      }
       sendToBackground({ type: 'deep-research:selection', context });
       sendToBackground({ type: 'deep-research:selection-action', action, context });
     },

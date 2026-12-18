@@ -297,6 +297,7 @@ test('DeepResearchConnector fetches /api/reading/me, /api/reading/page-brief, /a
   const account = await connector.getAccount();
   assert.equal(account.connected, true);
   assert.equal(account.user?.name, 'Alice');
+  assert.equal(connector.getCapabilities().knowledgeAugmentedAsk, false);
 
   const brief = await connector.getPageBrief('https://example.com/post');
   assert.equal(brief?.radar?.tier, 'deep_read');

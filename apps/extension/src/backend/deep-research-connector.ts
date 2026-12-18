@@ -268,7 +268,8 @@ export function createDeepResearchConnector(options: DeepResearchConnectorOption
         radarBrief: true,
         crossDeviceSession: true,
         remoteKnowledgeSync: true,
-        knowledgeAugmentedAsk: true,
+        // Personal KB retrieval is not yet implemented on /api/reading/answer{/stream}.
+        knowledgeAugmentedAsk: false,
         submitRadar: true,
         launchDeepResearch: true,
       };

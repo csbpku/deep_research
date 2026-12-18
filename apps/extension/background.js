@@ -982,11 +982,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           throw new Error('请先在设置中配置阅读模型，或连接调研平台');
         }
         if (action === 'translate') {
-          const [targetPref, config] = await Promise.all([
-            readerStore.getSetting('translationLanguage', 'interface').catch(() => 'interface'),
-            translationConfiguration(boundedContext, {}),
-          ]);
+          const targetPref = await readerStore.getSetting('translationLanguage', 'interface').catch(() => 'interface');
           const resolvedLang = resolveTranslationLanguage(targetPref, uiLanguage);
+          const config = await translationConfiguration({ ...boundedContext, targetLanguage: resolvedLang }, {});
           const readingProvider = {
             ...provider,
             ...(config.translationModel ? { model: config.translationModel } : {}),

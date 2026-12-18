@@ -860,10 +860,7 @@ export const readerStore = {
     }));
   },
   async exportData() {
-    const settings = (await all('settings')).map((setting) => {
-      if (setting.id !== 'provider' || !isRecord(setting.value)) return setting;
-      return { ...setting, value: withoutSecret(setting.value) };
-    });
+    const settings = (await all('settings')).map((setting) => withoutSecret(setting));
     return {
       version: 2,
       exportedAt: new Date().toISOString(),

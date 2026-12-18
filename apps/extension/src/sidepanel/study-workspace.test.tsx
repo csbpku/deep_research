@@ -1875,3 +1875,260 @@ test('saveTurnKnowledge with selection anchor sets highlight=false and updateKno
     cleanup();
   }
 });
+
+test('Composer standalone model menu shows 管理模型 without 连接器, and Enter without pageContext preserves draft', async () => {
+  const { dom, cleanup } = setupDom();
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+  const readToast = () => latestCtx?.toast;
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={makeMemoryBackend('standalone')}
+          initialState={{
+            flavor: 'standalone',
+            onboardingOpen: false,
+            activeTab: 'study',
+            provider: {
+              providerKind: 'openai',
+              baseUrl: 'https://api.example.com/v1',
+              apiKey: 'sk-test',
+              model: 'gpt-4o-mini',
+            },
+          }}
+        >
+          <Composer />
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    const modelBtn = container.querySelector('[data-testid="composer-model-btn"]') as HTMLButtonElement;
+    assert.ok(modelBtn);
+    await act(async () => {
+      modelBtn.click();
+    });
+    const popover = container.querySelector('[data-testid="composer-model-popover"]');
+    assert.ok(popover);
+    assert.ok(popover.textContent?.includes(t('管理模型')));
+    assert.equal(popover.textContent?.includes(t('连接器')), false);
+
+    const textarea = container.querySelector('[data-testid="composer-input"]') as HTMLTextAreaElement;
+    await act(async () => {
+      setControlValue(dom, textarea, 'Keep this draft');
+    });
+    await act(async () => {
+      textarea.dispatchEvent(new dom.window.Event('focusin', { bubbles: true }));
+      textarea.dispatchEvent(
+        Object.assign(new dom.window.Event('keydown', { bubbles: true }), {
+          key: 'Enter',
+          shiftKey: false,
+        }),
+      );
+      textarea.dispatchEvent(new dom.window.Event('focusout', { bubbles: true }));
+    });
+
+    assert.equal(textarea.value, 'Keep this draft');
+    assert.equal(readToast()?.tone, 'warning');
+  } finally {
+    await act(async () => root.unmount());
+    cleanup();
+  }
+});
+
+test('selection action save surfaces error toast on failure and applies annotation highlight only on success', async () => {
+  await readerStore.clearAll();
+  const prevChrome = (globalThis as any).chrome;
+  const { dom, cleanup } = setupDom();
+  const listeners: Array<(msg: any, sender?: any) => void> = [];
+  const sentMessages: any[] = [];
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async (msg: any) => {
+        sentMessages.push(msg);
+        return { ok: true };
+      },
+      onMessage: {
+        addListener: (fn: (msg: any, sender?: any) => void) => listeners.push(fn),
+        removeListener: (fn: (msg: any, sender?: any) => void) => {
+          const i = listeners.indexOf(fn);
+          if (i >= 0) listeners.splice(i, 1);
+        },
+      },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  let shouldFailSave = true;
+  const baseBackend = makeMemoryBackend('standalone');
+  const spyBackend: ReaderBackend = {
+    ...baseBackend,
+    async saveKnowledge(input) {
+      if (shouldFailSave) throw new Error('disk full');
+      return baseBackend.saveKnowledge(input);
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+  const readToast = () => latestCtx?.toast;
+
+  const root = createRoot(dom.document.getElementById('root')!);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={spyBackend}
+          initialState={{
+            flavor: 'standalone',
+            onboardingOpen: false,
+            activeTab: 'study',
+            pageContext: { url: 'https://example.com/save-sel', title: 'Save Sel', contentHash: 'h-save' },
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          type: 'deep-research:selection-action',
+          action: 'save',
+          actionId: 'save-fail-1',
+          context: {
+            url: 'https://example.com/save-sel',
+            title: 'Save Sel',
+            contentHash: 'h-save',
+            selection: { quote: 'Bounded queue excerpt', contentHash: 'h-save' },
+          },
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    assert.equal(readToast()?.tone, 'error');
+    assert.equal(readToast()?.message, t('保存失败，请重试。'));
+    assert.equal(
+      sentMessages.some(
+        (m) => m?.type === 'deep-research:to-page' && m?.payload?.type === 'deep-research:apply-annotations',
+      ),
+      false,
+    );
+
+    shouldFailSave = false;
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          type: 'deep-research:selection-action',
+          action: 'save',
+          actionId: 'save-ok-2',
+          context: {
+            url: 'https://example.com/save-sel',
+            title: 'Save Sel',
+            contentHash: 'h-save',
+            selection: { quote: 'Bounded queue excerpt', contentHash: 'h-save' },
+          },
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    assert.equal(readToast()?.tone, 'success');
+    assert.equal(readToast()?.message, t('已保存到知识库'));
+    assert.ok(
+      sentMessages.some(
+        (m) =>
+          m?.type === 'deep-research:to-page' &&
+          m?.payload?.type === 'deep-research:apply-annotations' &&
+          Array.isArray(m.payload.annotations) &&
+          m.payload.annotations.some((a: any) => a?.anchor?.quote === 'Bounded queue excerpt'),
+      ),
+    );
+  } finally {
+    await act(async () => root.unmount());
+    await readerStore.clearAll();
+    if (prevChrome === undefined) delete (globalThis as any).chrome;
+    else (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('ChatTurn sync badge shows 已存本地 when syncPrefs.remoteKnowledgeSync is false even while connected', async () => {
+  const { dom, cleanup } = setupDom();
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  const connectedBackend: ReaderBackend = {
+    ...makeMemoryBackend('full'),
+    getCapabilities: () => ({
+      canConnectPlatform: true,
+      radarBrief: true,
+      crossDeviceSession: true,
+      remoteKnowledgeSync: true,
+      knowledgeAugmentedAsk: false,
+      submitRadar: true,
+      launchDeepResearch: true,
+    }),
+  };
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={connectedBackend}
+          initialState={{
+            flavor: 'full',
+            readingMode: 'platform',
+            onboardingOpen: false,
+            activeTab: 'study',
+            account: { connected: true, origin: 'https://techradar.top' },
+            syncPrefs: { remoteKnowledgeSync: false },
+            pageContext: { url: 'https://example.com/chat-sync', title: 'Sync' },
+            notes: [
+              {
+                id: 'local-1',
+                source: 'local',
+                url: 'https://example.com/chat-sync',
+                title: 'Sync',
+                quote: 'Quote',
+                note: '',
+                tags: [],
+                createdAt: '2026-12-01T00:00:00.000Z',
+                updatedAt: '2026-12-01T00:00:00.000Z',
+              },
+            ],
+            turns: [
+              { id: 'u1', role: 'user', content: 'Question' },
+              { id: 'a1', role: 'assistant', content: 'Answer', savedInsightId: 'local-1' },
+            ],
+          }}
+        >
+          <ChatStream />
+        </ReaderProvider>,
+      );
+    });
+
+    assert.ok(container.textContent?.includes(t('已存本地')));
+    assert.equal(container.textContent?.includes(t('已同步研究库')), false);
+  } finally {
+    await act(async () => root.unmount());
+    cleanup();
+  }
+});

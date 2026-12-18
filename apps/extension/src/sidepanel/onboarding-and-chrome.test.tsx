@@ -2607,7 +2607,13 @@ test('completed translation job receiving dynamic contentHash change on active t
           },
         }),
       );
-      await new Promise((r) => setTimeout(r, 30));
+      const waitStart = Date.now();
+      while (
+        !sentMessages.some((m) => m?.type === 'deep-research:translation-start' && m?.jobId === 'job-dyn-done') &&
+        Date.now() - waitStart < 1000
+      ) {
+        await new Promise((r) => setTimeout(r, 5));
+      }
     });
 
     const jobAfter = await readerStore.getJob('job-dyn-done');

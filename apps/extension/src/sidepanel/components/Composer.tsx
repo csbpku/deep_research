@@ -28,6 +28,7 @@ export function Composer() {
     sendQuestion,
     stopAnswer,
     setActiveTab,
+    showToast,
   } = useReader();
 
   const [draft, setDraft] = useState('');
@@ -78,6 +79,10 @@ export function Composer() {
   const handleSend = () => {
     const text = (textareaRef.current?.value ?? draft).trim();
     if (!text || activeAnswerTask) return;
+    if (!pageContext?.url) {
+      showToast(t('请先打开一篇网页后再提问。'), 'warning');
+      return;
+    }
     setDraft('');
     if (textareaRef.current) {
       textareaRef.current.value = '';
@@ -310,7 +315,7 @@ export function Composer() {
                         setActiveTab('settings');
                       }}
                     >
-                      {t('管理模型与连接器')}
+                      {capabilities.canConnectPlatform ? t('管理模型与连接器') : t('管理模型')}
                     </button>
                   </div>
 

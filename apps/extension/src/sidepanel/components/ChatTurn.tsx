@@ -25,6 +25,7 @@ export function ChatTurn({
     notes,
     capabilities,
     account,
+    syncPrefs,
     locateEvidence,
     saveTurnKnowledge,
     updateKnowledgeNote,
@@ -282,7 +283,8 @@ export function ChatTurn({
 
         {isSaved && capabilities.remoteKnowledgeSync && (
           <span className="r-turn-sync-badge">
-            {savedRecord?.source === 'synced' || account.connected
+            {savedRecord?.source === 'synced' ||
+            (!savedRecord && capabilities.remoteKnowledgeSync && account.connected && syncPrefs.remoteKnowledgeSync)
               ? t('已同步研究库')
               : t('已存本地')}
           </span>

@@ -502,6 +502,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       },
   );
   const [provider, setProvider] = useState<ProviderConfig | null>(() => initialState?.provider ?? null);
+  const providerRef = useRef<ProviderConfig | null>(provider);
+  providerRef.current = provider;
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(
     () => initialState?.onboardingOpen === false,
   );
@@ -1202,7 +1204,10 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         ]);
         if (cancelled) return;
 
-        if (storedProvider) setProvider(storedProvider as ProviderConfig);
+        if (storedProvider) {
+          providerRef.current = storedProvider as ProviderConfig;
+          setProvider(storedProvider as ProviderConfig);
+        }
         const hydratedMode: 'local' | 'platform' =
           flavor === 'full' && storedMode === 'platform' ? 'platform' : 'local';
         readingModeRef.current = hydratedMode;
@@ -1988,13 +1993,12 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
   const setProviderModel = useCallback(async (model: string) => {
     const trimmed = model.trim();
-    if (!trimmed) return;
-    setProvider((prev) => {
-      if (!prev) return prev;
-      const updated = { ...prev, model: trimmed };
-      void saveProvider(updated).catch(() => {});
-      return updated;
-    });
+    const current = providerRef.current;
+    if (!trimmed || !current) return;
+    const updated = { ...current, model: trimmed };
+    providerRef.current = updated;
+    setProvider(updated);
+    void saveProvider(updated).catch(() => {});
   }, []);
 
   const setSchemePreference = useCallback(async (pref: ReaderColorSchemePreference) => {
@@ -2337,6 +2341,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       backend,
       capabilities.canConnectPlatform,
       capabilities.crossDeviceSession,
+      capabilities.knowledgeAugmentedAsk,
       platformOrigin,
       hydratePageSession,
       reloadLibrary,
@@ -2546,8 +2551,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           pageContextRef.current?.radarSummaryId ||
           pageContextRef.current?.entrySummaryId ||
           undefined;
-        await getKnowledgeBackend()
-          .saveKnowledge({
+        try {
+          const saved = await getKnowledgeBackend().saveKnowledge({
             url,
             title: message.context.title || pageContextRef.current?.title || url,
             quote: sel.quote,
@@ -2558,10 +2563,22 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
             ...(message.quickResult?.answer
               ? { aiAnswer: String(message.quickResult.answer) }
               : {}),
-          })
-          .catch(() => null);
-        await reloadLibrary();
-        showToast(t('已保存到知识库'), 'success');
+          });
+          if (!saved?.id) {
+            throw new Error(t('保存失败，请重试。'));
+          }
+          const nextNotes = [saved, ...notesRef.current.filter((item) => item.id !== saved.id)];
+          notesRef.current = nextNotes;
+          setNotes(nextNotes);
+          syncPageAnnotationsForNotes(
+            nextNotes,
+            pageContextRef.current ? undefined : (message.context as PageContextData),
+          );
+          await reloadLibrary();
+          showToast(t('已保存到知识库'), 'success');
+        } catch {
+          showToast(t('保存失败，请重试。'), 'error');
+        }
       }
     }
   };
@@ -2725,6 +2742,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         }
       }
       const saved = (await saveProvider({ ...input, baseUrl: normalizedBaseUrl })) as ProviderConfig;
+      providerRef.current = saved;
       setProvider(saved);
       await setReadingMode('local');
       setOnboardingOverride(false);
@@ -3039,7 +3057,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
   const deleteKnowledge = useCallback(
     async (record: KnowledgeRecord): Promise<boolean> => {
-      if (!record?.id) return false;
+      if (!record?.id || record.source === 'platform') return false;
       try {
         await Promise.all([
           readerStore.deleteInsight(record.id).catch(() => {}),
@@ -3099,6 +3117,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       let stateChanged = 0;
       setNotes((prev) =>
         prev.map((item) => {
+          if (item.source === 'platform') return item;
           const nextTags = editTags(item.tags, op);
           if (
             nextTags.length === item.tags.length &&
@@ -3544,7 +3563,10 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         getStoreSetting<string>('translationModel', '').catch(() => ''),
         getStoreSetting<Partial<UsagePricing> | null>('pricing', null).catch(() => null),
       ]);
-      if (storedProvider) setProvider(storedProvider as ProviderConfig);
+      if (storedProvider) {
+        providerRef.current = storedProvider as ProviderConfig;
+        setProvider(storedProvider as ProviderConfig);
+      }
       setTargetLanguageState(normalizeTranslationLanguage(storedLang));
       setReasoningModeState(normalizeReasoningMode(storedReasoning));
       setGlossaryTextState(
@@ -3577,6 +3599,43 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
   const clearLocalData = useCallback(async () => {
     const chrome = getChrome();
+    localTranslationAbortRef.current?.abort();
+    localTranslationAbortRef.current = null;
+    pausingJobIdRef.current = null;
+    const activeJobId = activeJobIdRef.current;
+    const wasTranslating = Boolean(activeJobId || translationModeRef.current !== 'off');
+    activeJobIdRef.current = null;
+    pendingTranslationRef.current = null;
+    translationProgressRef.current = null;
+    setTranslationProgress(null);
+    translationModeRef.current = 'off';
+    setTranslationModeState('off');
+    if (activeJobId) {
+      void chrome?.runtime
+        ?.sendMessage?.({
+          type: 'deep-research:translation-cancel',
+          jobId: activeJobId,
+          ...(Number.isInteger(activeTabIdRef.current) ? { tabId: activeTabIdRef.current } : {}),
+        })
+        .catch(() => {});
+    }
+    if (wasTranslating) {
+      void sendToPage({ type: 'deep-research:restore-translations', silent: true });
+    }
+
+    const activeTaskId = activeAnswerTaskRef.current?.id;
+    if (activeTaskId) {
+      void chrome?.runtime
+        ?.sendMessage?.({ type: 'deep-research:answer-cancel', id: activeTaskId })
+        .catch(() => {});
+    }
+    answerAbortRef.current?.abort();
+    answerAbortRef.current = null;
+    answerDetachRef.current?.abort();
+    answerDetachRef.current = null;
+    activeAnswerTaskRef.current = null;
+    setActiveAnswerTask(null);
+
     await readerStore.clearAll();
     await chrome?.storage?.local
       ?.remove?.([
@@ -3589,11 +3648,20 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       .catch(() => {});
     deletedStackRef.current = [];
     setDeletedUndoCount(0);
+    providerRef.current = null;
     setProvider(null);
     notesRef.current = [];
     setNotes([]);
     setSessions([]);
+    turnsRef.current = [];
     setTurns([]);
+    selectionContextRef.current = null;
+    setSelectionContext(null);
+    imageContextRef.current = null;
+    setImageContext(null);
+    setPageBrief(null);
+    setSessionStale(false);
+    setOnboardingDismissed(false);
     void sendToPage({ type: 'deep-research:clear-annotations' });
     setSiteRulesState({});
     setGlossaryTextState('');

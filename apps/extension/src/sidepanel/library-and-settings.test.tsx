@@ -1108,3 +1108,258 @@ test('LibraryView badge and askLibrary agree on local mode when readingMode === 
     cleanup();
   }
 });
+
+test('clearLocalData() cancels active translation jobs and resets transient study state', async () => {
+  const { dom, cleanup } = setupDom();
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  const sentMessages: any[] = [];
+  const prevChrome = (globalThis as any).chrome;
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async (msg: any) => {
+        sentMessages.push(msg);
+        return { ok: true };
+      },
+      onMessage: { addListener() {}, removeListener() {} },
+    },
+    storage: {
+      local: {
+        get: async () => ({}),
+        set: async () => {},
+        remove: async () => {},
+      },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    tabs: {
+      onActivated: { addListener() {}, removeListener() {} },
+      onUpdated: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  let ctxRef: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    ctxRef = useReader();
+    return null;
+  }
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={makeMemoryBackend('full')}
+          initialState={{
+            flavor: 'full',
+            activeTab: 'settings',
+            translationMode: 'stacked',
+            translationProgress: {
+              jobId: 'job-clear-1',
+              status: 'running',
+              textDone: 2,
+              textTotal: 5,
+              imageDone: 0,
+              imageTotal: 0,
+            },
+            activeAnswerTask: {
+              id: 'ans-clear-1',
+              userMessage: 'Question',
+              statusText: 'Running',
+              streamedText: 'Partial',
+              scope: 'page',
+              intent: 'ask',
+            },
+            selectionContext: {
+              url: 'https://example.com/a',
+              selection: { quote: 'Selected text' },
+            },
+            imageContext: {
+              url: 'https://example.com/a',
+              image: { id: 'img-1', src: 'https://example.com/a.png', alt: 'Fig' },
+            },
+            pageBrief: {
+              url: 'https://example.com/a',
+              radar: null,
+              relatedNotes: [],
+              latestRemoteSession: null,
+            },
+            sessionStale: true,
+            turns: [{ id: 't1', role: 'user', content: 'Question' }],
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    await act(async () => {
+      await ctxRef!.clearLocalData();
+    });
+
+    assert.ok(
+      sentMessages.some((m) => m?.type === 'deep-research:translation-cancel' && m?.jobId === 'job-clear-1'),
+      'clearLocalData must cancel active translation job',
+    );
+    assert.ok(
+      sentMessages.some(
+        (m) =>
+          m?.type === 'deep-research:to-page' &&
+          m?.payload?.type === 'deep-research:restore-translations' &&
+          m?.payload?.silent === true,
+      ),
+      'clearLocalData must restore page translations silently',
+    );
+    assert.equal(ctxRef!.translationMode, 'off');
+    assert.equal(ctxRef!.translationProgress, null);
+    assert.equal(ctxRef!.activeAnswerTask, null);
+    assert.equal(ctxRef!.selectionContext, null);
+    assert.equal(ctxRef!.imageContext, null);
+    assert.equal(ctxRef!.pageBrief, null);
+    assert.equal(ctxRef!.sessionStale, false);
+    assert.equal(ctxRef!.turns.length, 0);
+    assert.equal(ctxRef!.onboardingOpen, true);
+  } finally {
+    (globalThis as any).chrome = prevChrome;
+    await act(async () => {
+      root.unmount();
+    });
+    cleanup();
+  }
+});
+
+test('LibraryView respects syncPrefs toggles, hides edit/delete for platform notes, and blocks empty filtered export', async () => {
+  const { dom, cleanup } = setupDom();
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  let exportCalls = 0;
+  const connectedBackend: ReaderBackend = {
+    ...makeMemoryBackend('full'),
+    getCapabilities: () => ({
+      canConnectPlatform: true,
+      radarBrief: true,
+      crossDeviceSession: true,
+      remoteKnowledgeSync: true,
+      knowledgeAugmentedAsk: false,
+      submitRadar: true,
+      launchDeepResearch: true,
+    }),
+  };
+
+  let ctxRef: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    ctxRef = useReader();
+    return null;
+  }
+
+  const prevCreateObjectUrl = URL.createObjectURL;
+  URL.createObjectURL = () => {
+    exportCalls += 1;
+    return 'blob:test';
+  };
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={connectedBackend}
+          initialState={{
+            flavor: 'full',
+            readingMode: 'platform',
+            onboardingOpen: false,
+            activeTab: 'library',
+            account: { connected: true, origin: 'https://research.example' },
+            syncPrefs: { remoteKnowledgeSync: false, crossDeviceSession: false },
+            notes: [
+              {
+                id: 'local-1',
+                source: 'local',
+                title: 'Local Card',
+                url: 'https://example.com/local',
+                quote: 'Local quote',
+                note: 'Local note',
+                tags: ['local'],
+                createdAt: '2026-12-01T00:00:00.000Z',
+                updatedAt: '2026-12-01T00:00:00.000Z',
+              },
+              {
+                id: 'platform-1',
+                source: 'platform',
+                title: 'Platform Card',
+                url: 'https://example.com/platform',
+                quote: 'Platform quote',
+                note: 'Platform note',
+                tags: ['remote'],
+                platformResearchId: '50000000-0000-4000-8000-000000000099',
+                platformOrigin: 'https://research.example',
+                createdAt: '2026-12-02T00:00:00.000Z',
+                updatedAt: '2026-12-02T00:00:00.000Z',
+              },
+            ],
+            sessions: [
+              {
+                id: 'sess-1',
+                url: 'https://example.com/sess',
+                title: 'Session Card',
+                version: null,
+                stale: false,
+                discussionScope: 'page',
+                deviceLabel: 'Workstation',
+                turns: [{ id: 'u1', role: 'user', content: 'Hi' }],
+                updatedAt: '2026-12-02T00:00:00.000Z',
+              },
+            ],
+          }}
+        >
+          <LibraryView />
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    // syncPrefs.remoteKnowledgeSync === false hides 重试同步
+    assert.equal(Boolean(container.querySelector('[data-testid="library-retry-sync-local-1"]')), false);
+    // Remote-only platform note hides local edit and delete buttons
+    assert.equal(Boolean(container.querySelector('[data-testid="library-edit-platform-1"]')), false);
+    assert.equal(Boolean(container.querySelector('[data-testid="library-delete-platform-1"]')), false);
+    assert.ok(container.querySelector('[data-testid="library-edit-local-1"]'));
+    assert.ok(container.querySelector('[data-testid="library-delete-local-1"]'));
+    // deleteKnowledge also refuses platform notes
+    const deletedPlatform = await ctxRef!.deleteKnowledge(ctxRef!.notes.find((n) => n.id === 'platform-1')!);
+    assert.equal(deletedPlatform, false);
+
+    // Filtered export with 0 matching notes warns and does not export unfiltered notes
+    const searchInput = container.querySelector('[data-testid="library-search-input"]') as HTMLInputElement;
+    await act(async () => {
+      setControlValue(dom, searchInput, 'non-existent-filter-xyz');
+    });
+    const exportBtn = container.querySelector('[data-testid="library-export-markdown"]') as HTMLButtonElement;
+    await act(async () => {
+      exportBtn.click();
+    });
+    assert.equal(exportCalls, 0);
+    assert.equal(ctxRef!.toast?.tone, 'warning');
+    assert.equal(ctxRef!.toast?.message, t('当前筛选条件下没有可导出的笔记。'));
+
+    // Clear search filter and verify syncPrefs.crossDeviceSession === false hides 跨设备 in sessions tab
+    await act(async () => {
+      setControlValue(dom, searchInput, '');
+    });
+    const sessionsSubtab = container.querySelector('[data-library-subtab="sessions"]') as HTMLButtonElement;
+    await act(async () => {
+      sessionsSubtab.click();
+    });
+    const d = new Date('2026-12-02T00:00:00.000Z');
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const expectedDate = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    assert.equal(container.textContent?.includes(t('跨设备 · {0}', 'Workstation')), false);
+    assert.ok(container.textContent?.includes(t('本地 · {0}', expectedDate)));
+  } finally {
+    URL.createObjectURL = prevCreateObjectUrl;
+    await act(async () => {
+      root.unmount();
+    });
+    cleanup();
+  }
+});

@@ -45,7 +45,7 @@ if (baseUrl) {
     if (reqUrl.pathname === '/api/reading/page-brief') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({
-        radar: { summaryId: radarId, tier: 'DEEP_READ', reason: 'Strong concurrency analysis', interpretation: 'Explains bounded queues.', topics: ['concurrency'], detailUrl: `/radar/${radarId}` },
+        radar: { summaryId: radarId, tier: 'deep_read', reason: 'Strong concurrency analysis', interpretation: 'Explains bounded queues.', topics: ['concurrency'], detailUrl: `/radar/${radarId}` },
         relatedNotes: [{ id: 'rel-1', title: 'Related queue note', url: `${baseUrl}/source-article`, matchReason: '同一来源' }],
       }));
       return;
@@ -181,6 +181,12 @@ try {
   await panel.locator('[data-testid="composer"]').waitFor({ state: 'visible' });
   await panel.locator('[data-testid="context-ribbon-btn"]').click();
   await panel.locator('[data-testid="context-drawer"]').waitFor({ state: 'visible' });
+  const drawerText = await panel.locator('[data-testid="context-drawer"]').innerText();
+  if (mockServer) {
+    if (!drawerText.includes('精读')) throw new Error(`抽屉未显示雷达等级“精读”: ${drawerText}`);
+    if (!drawerText.includes('Explains bounded queues.')) throw new Error(`抽屉未显示雷达解读: ${drawerText}`);
+    if (!drawerText.includes('Related queue note')) throw new Error(`抽屉未显示关联笔记: ${drawerText}`);
+  }
 
   await source.bringToFront();
   const dockState = await source.evaluate(() => {

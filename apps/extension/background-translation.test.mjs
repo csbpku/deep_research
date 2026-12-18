@@ -463,3 +463,29 @@ test('deep-research:from-page forwards page-context when active tab is sidepanel
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(forwarded.length, 1);
 });
+
+test('quick-selection-action translate resolves target language before building glossary prompt', async () => {
+  const requests = [];
+  globalThis.fetch = async (_url, options) => {
+    requests.push(JSON.parse(options.body));
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: 'バックプレッシャー' }, finish_reason: 'stop' }],
+    }), { headers: { 'content-type': 'application/json' } });
+  };
+  await readerStore.setSetting('translationLanguage', 'ja');
+  await readerStore.setSetting('glossary', 'backpressure => バックプレッシャー');
+  const worker = createBackgroundHarness();
+  const res = await worker.dispatch({
+    type: 'deep-research:quick-selection-action',
+    action: 'translate',
+    context: {
+      url: 'https://example.test/article',
+      title: 'Queues',
+      body: 'Bounded queues expose backpressure.',
+      selection: { quote: 'Bounded queues expose backpressure.' },
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].messages[0].content, /Translation glossary\. Target language: "ja"/u);
+});
