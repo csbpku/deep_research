@@ -2372,7 +2372,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
                   ? 'auto'
                   : resolvedReplyLanguage,
             image: scope === 'image' ? activeImg?.image ?? null : null,
-            action: intent === 'summary' ? 'ask' : 'ask',
+            action: intent === 'explain' ? 'explain' : intent === 'translate' ? 'translate' : 'ask',
             maxTokens: intent === 'summary' ? 6000 : 5000,
           },
           {
@@ -2391,6 +2391,40 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           },
         );
         await hydratePageSession(ctx);
+        if (
+          readingModeRef.current === 'platform' &&
+          capabilities.crossDeviceSession &&
+          syncPrefsRef.current.crossDeviceSession
+        ) {
+          const localSession = await getStoreReadingSession(
+            ctx.url,
+            ctx.contentHash || null,
+          ).catch(() => null);
+          const syncedTurns = localSession?.discussion
+            ? normalizeReadingTurns(localSession.discussion)
+            : turnsRef.current;
+          await backend
+            .syncSession({
+              id:
+                localSession?.id ||
+                `${readerStore.pageKey(ctx.url)}::${ctx.contentHash || 'latest'}`,
+              url: ctx.url,
+              title: localSession?.title || ctx.title || ctx.url,
+              version: ctx.contentHash ?? localSession?.version ?? null,
+              stale: Boolean(localSession?.stale),
+              turns: syncedTurns,
+              discussionScope: scope,
+              selection: activeSel?.selection ?? localSession?.selection ?? null,
+              radarSummaryId:
+                pageBriefRef.current?.radar?.summaryId ||
+                ctx.radarSummaryId ||
+                ctx.entrySummaryId ||
+                localSession?.radarSummaryId ||
+                null,
+              updatedAt: localSession?.updatedAt || new Date().toISOString(),
+            })
+            .catch(() => {});
+        }
         await reloadLibrary();
       } catch (error: any) {
         if (error?.name !== 'AbortError') {
@@ -2406,7 +2440,9 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     },
     [
       readingMode,
+      backend,
       capabilities.canConnectPlatform,
+      capabilities.crossDeviceSession,
       platformOrigin,
       hydratePageSession,
       reloadLibrary,

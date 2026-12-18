@@ -1881,3 +1881,112 @@ test('dispatchTranslationStart falls back locally when worker returns ok:false, 
     cleanup();
   }
 });
+
+test('sendQuestion preserves explain action and syncs session to platform backend on completion', async () => {
+  await readerStore.clearAll();
+  const pageUrl = 'https://example.com/platform-sync-test';
+  await readerStore.saveSession({
+    id: 'sess-plat-1',
+    url: pageUrl,
+    title: 'Platform Sync Test',
+    version: 'h-plat-1',
+    discussion: [
+      { id: 't1', role: 'user', content: '解释这段' },
+      { id: 't2', role: 'assistant', content: '平台解释回答。' },
+    ],
+  });
+
+  const { dom, cleanup } = setupDom();
+  const prevChrome = (globalThis as any).chrome;
+  const startedInputs: any[] = [];
+  (globalThis as any).chrome = {
+    storage: {
+      local: { get: async () => ({ readerToken: 'tok-sync', readerPlatformUrl: 'http://127.0.0.1:41999' }), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+    },
+    runtime: {
+      sendMessage: async (msg: any) => {
+        if (msg?.type === 'deep-research:answer-start') {
+          startedInputs.push(msg.input);
+          return { ok: true, id: msg.input.id };
+        }
+        if (msg?.type === 'deep-research:answer-state') {
+          return { id: msg.id, status: 'completed', result: { answer: '平台解释回答。' } };
+        }
+        return { ok: true };
+      },
+      onMessage: { addListener() {}, removeListener() {} },
+    },
+    tabs: { query: async () => [] },
+  };
+
+  const baseBackend = createLocalBackend({ flavor: 'full', store: readerStore });
+  const syncedSessions: any[] = [];
+  const spyBackend: ReaderBackend = {
+    ...baseBackend,
+    flavor: 'full',
+    getCapabilities() {
+      return {
+        ...baseBackend.getCapabilities(),
+        canConnectPlatform: true,
+        crossDeviceSession: true,
+      };
+    },
+    async syncSession(session) {
+      syncedSessions.push(session);
+      return baseBackend.syncSession(session);
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={spyBackend}
+          initialState={{
+            onboardingOpen: false,
+            readingMode: 'platform',
+            account: { connected: true, origin: 'http://127.0.0.1:41999' },
+            pageContext: {
+              url: pageUrl,
+              title: 'Platform Sync Test',
+              contentHash: 'h-plat-1',
+            },
+            selectionContext: {
+              url: pageUrl,
+              selection: { quote: 'Bounded queues expose backpressure.' },
+            },
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    await act(async () => {
+      await latestCtx!.sendQuestion('', { scope: 'selection', intent: 'explain' });
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    assert.equal(startedInputs.length, 1);
+    assert.equal(startedInputs[0].action, 'explain');
+    assert.equal(syncedSessions.length, 1);
+    assert.equal(syncedSessions[0].url, pageUrl);
+    assert.equal(syncedSessions[0].turns.length, 2);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    await readerStore.clearAll();
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});

@@ -447,7 +447,7 @@ try {
       authorized: summaryRequest.token === `Bearer ${token}`,
       action: summaryRequest.input?.action,
       scope: summaryRequest.input?.context?.scope,
-      prompt: String(summaryRequest.input?.prompt || '').slice(0, 220),
+      prompt: String(summaryRequest.input?.prompt || '').slice(0, 800),
     } : null,
     platformAnswer: received.answers[0] ? {
       authorized: received.answers.find((item) => item.input?.context?.scope === 'selection')?.token === `Bearer ${token}`,

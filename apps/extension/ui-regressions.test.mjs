@@ -1761,3 +1761,54 @@ test('executeTranslationJob skips cancelled status/event when aborted for a pend
   assert.equal(completeEvents[0].job.status, 'completed');
   assert.equal(appliedIds.includes('b2'), true, 'dynamic block b2 must be translated');
 });
+
+test('deep-research:disconnect revokes readerToken against token origin before removing stored credentials', async () => {
+  const background = readFileSync(new URL('./background.js', import.meta.url), 'utf8');
+  const handler = extract(
+    background,
+    "  if (message?.type === 'deep-research:disconnect')",
+    "  if (message?.type === 'deep-research:exchange-code')",
+  );
+  const events = [];
+  const replies = [];
+  const removedKeys = [];
+  const fetchCalls = [];
+  const sandbox = {
+    message: { type: 'deep-research:disconnect' },
+    resolvePlatformOrigin: (value) => String(value || '').replace(/\/$/u, ''),
+    webAppUrl: async () => 'https://default.platform.test',
+    fetch: async (url, init) => {
+      fetchCalls.push({ url, method: init?.method, authorization: init?.headers?.authorization });
+      return { ok: true };
+    },
+    sendResponse: (res) => replies.push(res),
+    chrome: {
+      storage: {
+        local: {
+          get: async () => ({
+            readerToken: 'tok-abc',
+            readerTokenOrigin: 'http://127.0.0.1:41999',
+          }),
+          remove: async (keys) => {
+            removedKeys.push(...(Array.isArray(keys) ? keys : [keys]));
+          },
+        },
+      },
+      runtime: {
+        sendMessage: async (msg) => { events.push(msg); },
+      },
+    },
+  };
+  vm.createContext(sandbox);
+  const returned = vm.runInContext(`(function () { ${handler} })()`, sandbox);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(returned, true);
+  assert.deepEqual(fetchCalls, [{
+    url: 'http://127.0.0.1:41999/api/reading/token/revoke',
+    method: 'POST',
+    authorization: 'Bearer tok-abc',
+  }]);
+  assert.equal(removedKeys.includes('readerToken'), true);
+  assert.equal(replies[0]?.ok, true);
+  assert.equal(events[0]?.type, 'deep-research:connection-state');
+});

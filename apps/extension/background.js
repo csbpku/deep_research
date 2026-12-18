@@ -815,10 +815,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === 'deep-research:disconnect') {
-    chrome.storage.local.remove('readerToken').then(() => {
-      chrome.runtime.sendMessage({ type: 'deep-research:connection-state', connected: false, status: '已断开平台连接' }).catch(() => {});
-    }).catch(() => {});
-    return;
+    chrome.storage.local
+      .get(['readerToken', 'readerTokenOrigin', 'readerPlatformUrl'])
+      .then(async (stored) => {
+        const origin = resolvePlatformOrigin(
+          stored?.readerTokenOrigin || stored?.readerPlatformUrl || (await webAppUrl()),
+        );
+        if (stored?.readerToken) {
+          await fetch(`${origin}/api/reading/token/revoke`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${stored.readerToken}` },
+          }).catch(() => {});
+        }
+        await chrome.storage.local.remove(['readerToken', 'readerTokenOrigin']).catch(() => {});
+        chrome.runtime
+          .sendMessage({ type: 'deep-research:connection-state', connected: false, status: '已断开平台连接' })
+          .catch(() => {});
+        sendResponse?.({ ok: true });
+      })
+      .catch((error) => {
+        sendResponse?.({ ok: false, message: error instanceof Error ? error.message : '断开平台连接失败' });
+      });
+    return true;
   }
   if (message?.type === 'deep-research:exchange-code') {
     const code = typeof message.code === 'string' ? message.code : '';
