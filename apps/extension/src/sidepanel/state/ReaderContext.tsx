@@ -1343,6 +1343,9 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         }
 
         hydratedRef.current = true;
+        if (!cancelled) {
+          setHydrated(true);
+        }
         const pendingSelection = sessionData?.readerPendingSelectionAction;
         if (!cancelled && pendingSelection) {
           const fresh =
@@ -1537,6 +1540,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
       if (message.type === 'deep-research:clear-page') {
         if (pinnedTabIdRef.current !== null) return;
+        localTranslationAbortRef.current?.abort();
+        localTranslationAbortRef.current = null;
         answerDetachRef.current?.abort();
         answerDetachRef.current = null;
         pendingTranslationRef.current = null;
@@ -1606,7 +1611,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         const preserveActiveJobId =
           !urlChanged &&
           (['queued', 'running'].includes(translationProgressRef.current?.status || '') ||
-            Boolean(pendingTranslationRef.current))
+            Boolean(pendingTranslationRef.current) ||
+            hashChangedOnActiveTranslation)
             ? activeJobIdRef.current
             : null;
         void hydratePageSession(
@@ -3584,9 +3590,11 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     deletedStackRef.current = [];
     setDeletedUndoCount(0);
     setProvider(null);
+    notesRef.current = [];
     setNotes([]);
     setSessions([]);
     setTurns([]);
+    void sendToPage({ type: 'deep-research:clear-annotations' });
     setSiteRulesState({});
     setGlossaryTextState('');
     setUsageData({ days: {}, totals: {} });
@@ -3605,7 +3613,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     setLocalResetCounter((prev) => prev + 1);
     await setReadingMode('local');
     showToast(t('本地阅读数据已清除。'), 'success');
-  }, [platformOrigin, setReadingMode, showToast]);
+  }, [platformOrigin, sendToPage, setReadingMode, showToast]);
 
   const value = useMemo<ReaderContextValue>(
     () => ({

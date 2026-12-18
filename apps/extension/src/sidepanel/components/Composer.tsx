@@ -37,6 +37,7 @@ export function Composer() {
   const menuAnchorRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    setDiscoveredNames([]);
     if (!modelMenuOpen || readingMode !== 'local' || !provider?.baseUrl) return;
     const controller = new AbortController();
     void discoverProviderModels(provider, { requestPermission: false, signal: controller.signal })

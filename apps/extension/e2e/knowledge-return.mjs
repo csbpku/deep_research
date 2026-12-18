@@ -312,8 +312,15 @@ try {
   // Hold the server response across a page change. The client must cancel or
   // ignore it, never render the original page's knowledge on a different URL.
   delayRecall = true;
-  await panel.locator('[data-nav-tab="library"]').click();
-  await panel.waitForTimeout(100);
+  await article.bringToFront();
+  await worker.evaluate(async tId => {
+    await chrome.tabs.sendMessage(tId, { type: 'deep-research:request-page' });
+  }, tabId);
+  const recallWaitStart = Date.now();
+  while (pendingRecalls.length === 0 && Date.now() - recallWaitStart < 5_000) {
+    await panel.waitForTimeout(25);
+  }
+  assert.ok(pendingRecalls.length > 0, 'expected delayed /article recall in flight');
   await article.goto(`${origin}/other`);
   await worker.evaluate(async tabId => {
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
@@ -322,7 +329,9 @@ try {
   await panel.locator('[data-nav-tab="study"]').click();
   await panel.waitForFunction(() => document.querySelector('[data-testid="context-ribbon"]')?.textContent?.includes('Other Target Article'), null, { timeout: 10_000 });
   delayRecall = false;
-  pendingRecalls.splice(0).forEach(reply => reply());
+  const flushed = pendingRecalls.splice(0);
+  assert.ok(flushed.length > 0, 'expected flushed /article recall');
+  flushed.forEach(reply => reply());
   await panel.waitForTimeout(250);
   const drawerBtnAfterOther = panel.locator('[data-testid="context-ribbon-btn"]');
   if (await drawerBtnAfterOther.getAttribute('aria-expanded') !== 'true') {

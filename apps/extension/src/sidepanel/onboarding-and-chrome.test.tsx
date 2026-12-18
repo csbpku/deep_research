@@ -2516,3 +2516,109 @@ test('deleteKnowledge and undoDeleteKnowledge synchronize page annotations and h
     cleanup();
   }
 });
+
+test('completed translation job receiving dynamic contentHash change on active translation is not marked stale', async () => {
+  await readerStore.clearAll();
+  const prevChrome = (globalThis as any).chrome;
+  const { dom, cleanup } = setupDom();
+  const listeners: any[] = [];
+  const sentMessages: any[] = [];
+  (globalThis as any).chrome = {
+    runtime: {
+      onMessage: {
+        addListener: (fn: any) => listeners.push(fn),
+        removeListener: (fn: any) => {
+          const idx = listeners.indexOf(fn);
+          if (idx >= 0) listeners.splice(idx, 1);
+        },
+      },
+      sendMessage: async (msg: any) => {
+        sentMessages.push(msg);
+        return { ok: true };
+      },
+    },
+    storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {}, removeListener() {} } },
+  };
+  await readerStore.saveJob({
+    id: 'job-dyn-done',
+    documentUrl: 'https://example.com/dyn',
+    contentHash: 'h1',
+    targetLanguage: 'zh-CN',
+    status: 'completed',
+    textDone: 1,
+    textTotal: 1,
+    imageDone: 0,
+    imageTotal: 0,
+  });
+
+  let ctxRef: any = null;
+  function Probe() {
+    ctxRef = useReader();
+    return null;
+  }
+  const backend = createLocalBackend({ flavor: 'standalone', store: readerStore });
+  const root = createRoot(dom.document.getElementById('root')!);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={backend}
+          initialState={{
+            activeTab: 'study',
+            onboardingOpen: false,
+            provider: { providerKind: 'openai', baseUrl: 'https://api.example.com/v1', model: 'gpt-test', apiKey: 'k' },
+            translationMode: 'stacked',
+            translationProgress: {
+              jobId: 'job-dyn-done',
+              status: 'completed',
+              textDone: 1,
+              textTotal: 1,
+              imageDone: 0,
+              imageTotal: 0,
+            },
+            pageContext: {
+              url: 'https://example.com/dyn',
+              title: 'Dyn',
+              contentHash: 'h1',
+              full: true,
+              blocks: [{ id: 'b1', text: 'First paragraph', kind: 'p' }],
+            },
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          type: 'deep-research:page-context',
+          tabId: 1,
+          context: {
+            url: 'https://example.com/dyn',
+            title: 'Dyn',
+            contentHash: 'h2',
+            full: true,
+            blocks: [
+              { id: 'b1', text: 'First paragraph', kind: 'p' },
+              { id: 'b2', text: 'Appended paragraph', kind: 'p' },
+            ],
+          },
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    const jobAfter = await readerStore.getJob('job-dyn-done');
+    assert.notEqual(jobAfter?.status, 'stale', 'completed active job must not be marked stale on dynamic content append');
+    assert.equal(ctxRef?.sessionStale, false, 'dynamic content append on active translation must not flash sessionStale');
+    assert.ok(sentMessages.some((m) => m?.type === 'deep-research:translation-start' && m?.jobId === 'job-dyn-done'));
+  } finally {
+    await act(async () => root.unmount());
+    await readerStore.clearAll();
+    if (prevChrome === undefined) delete (globalThis as any).chrome;
+    else (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
