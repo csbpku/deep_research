@@ -116,22 +116,6 @@ class WorkerSettings:
         return os.environ.get("RADAR_SYNC_CRON_ENABLED", "1") == "1"
 
     @property
-    def radar_enrichment_recovery_enabled(self) -> bool:
-        return os.environ.get("RADAR_ENRICHMENT_RECOVERY_ENABLED", "1") == "1"
-
-    @property
-    def llm_recovery_enabled(self) -> bool:
-        return os.environ.get("LLM_RECOVERY_ENABLED", "1") == "1"
-
-    @property
-    def radar_render_review_enabled(self) -> bool:
-        return os.environ.get("RADAR_RENDER_REVIEW_ENABLED", "1") == "1"
-
-    @property
-    def radar_review_reconciliation_enabled(self) -> bool:
-        return os.environ.get("RADAR_REVIEW_RECONCILIATION_ENABLED", "1") == "1"
-
-    @property
     def submission_worker_enabled(self) -> bool:
         return os.environ.get("SUBMISSION_WORKER_ENABLED", "1") == "1"
 
@@ -154,22 +138,6 @@ class WorkerSettings:
     @property
     def radar_sync_cron_time(self) -> str:
         return os.environ.get("RADAR_SYNC_CRON_TIME", "08:00")
-
-    @property
-    def llm_recovery_interval_seconds(self) -> float:
-        return env_float("LLM_RECOVERY_INTERVAL_SECONDS", 600.0, min_value=300.0)
-
-    @property
-    def llm_recovery_limit(self) -> int:
-        return env_int("LLM_RECOVERY_LIMIT", 50, min_value=1)
-
-    @property
-    def enrichment_recovery_interval_seconds(self) -> float:
-        return env_float("RADAR_ENRICHMENT_RECOVERY_INTERVAL_SECONDS", 60.0, min_value=30.0)
-
-    @property
-    def enrichment_concurrency(self) -> int:
-        return env_int("RADAR_ENRICHMENT_CONCURRENCY", 2, min_value=1)
 
     @property
     def submission_worker_iterations(self) -> int:

@@ -3,7 +3,6 @@ import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth/session';
 import { aggregateFeedbacks, shapeCandidate } from '@/lib/radar/shape';
 import { RADAR_LIST_ORDER_BY } from '@/lib/radar/judgment-score';
-import { RADAR_PUBLIC_REVIEW_WHERE } from '@/lib/radar/visibility';
 import { RADAR_JUDGMENT_FEEDBACK_TYPES, SUMMARY_STATUS } from '@deep-research/shared/states';
 
 export type RadarInitialSearchParams = Record<string, string | string[] | undefined>;
@@ -38,25 +37,10 @@ export async function loadRadarInitialData(
         OR: [
           { source: 'user', shareSource: { is: { status: 'approved' } } },
           {
-            AND: [
-              { source: 'daily', syncRunId: { not: null }, isPublicScoreValid: true },
-              {
-                OR: [
-                  { distilledTier: 'skim' },
-                  {
-                    AND: [
-                      { distilledTier: { in: ['collection', 'deep_read'] } },
-                      {
-                        OR: [
-                          { tags: { has: 'external_reading' } },
-                          RADAR_PUBLIC_REVIEW_WHERE,
-                        ],
-                      },
-                    ],
-                  },
-                ],
-              },
-            ],
+            source: 'daily',
+            syncRunId: { not: null },
+            isPublicScoreValid: true,
+            distilledTier: { in: ['skim', 'collection', 'deep_read'] },
           },
         ],
       },
@@ -106,18 +90,8 @@ export async function loadRadarInitialData(
         sourceQualityScore: true,
         distilledScore: true,
         distilledTier: true,
-        selectionReason: true,
-        sortOrder: true,
         syncRunId: true,
         source: true,
-        enrichmentStatus: true,
-        readerQualityStatus: true,
-        readerQualityDetails: true,
-        contentReviewStatus: true,
-        contentReviewRound: true,
-        contentReviewDetails: true,
-        renderReviewStatus: true,
-        renderReviewRound: true,
         sharedBy: { select: { id: true, name: true } },
         syncRun: {
           select: {

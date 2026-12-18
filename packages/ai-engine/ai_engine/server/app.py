@@ -94,10 +94,6 @@ from ai_engine.settings import settings
 from ai_engine.server.workers import (
     RADAR_DEFAULT_TIER_MINUTES as _RADAR_DEFAULT_TIER_MINUTES,  # noqa: F401
     build_worker_specs,
-    enrichment_recovery_interval_seconds as _enrichment_recovery_interval_seconds,  # noqa: F401
-    enrichment_worker_count as _enrichment_worker_count,  # noqa: F401
-    llm_recovery_interval_seconds as _llm_recovery_interval_seconds,  # noqa: F401
-    llm_recovery_limit as _llm_recovery_limit,  # noqa: F401
     radar_polling_interval_minutes as _radar_polling_interval_minutes,  # noqa: F401
     radar_tiered_sync_loop as _radar_tiered_sync_loop,  # noqa: F401
     seconds_until_next_radar_window as _seconds_until_next_radar_window,  # noqa: F401
@@ -278,21 +274,6 @@ async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             # Stop every producer before draining audits, including siblings of
             # a worker which already failed. Never let one failure skip cleanup.
             await stop_background_workers(worker_tasks)
-            if isinstance(store, DbJobStore):
-                try:
-                    from ai_engine.radar.enrichment_worker import release_enrichment_leases
-
-                    released = await release_enrichment_leases(store.pool)
-                    if released:
-                        structlog.get_logger("ai_engine.server").info(
-                            "ai-engine.radar.enrichment.leases_released",
-                            released=released,
-                        )
-                except Exception:
-                    structlog.get_logger("ai_engine.server").warning(
-                        "ai-engine.radar.enrichment.lease_release_failed",
-                        exc_info=True,
-                    )
             try:
                 if audit_writer is not None:
                     await audit_writer.close()

@@ -6,10 +6,10 @@ const candidate = {
   id, title: '真实雷达结构：长标题与 MUI 交互回归验证', url: 'https://example.com/research',
   excerpt: '这是一条用于确定性 UI 回归的摘要，不触发任何实际业务写入。',
   interpretation: '先呈现摘要，再决定是否打开原文。', scoreReason: null, distilledScore: null,
-  tier: 'deep_read', selectionReason: null, sourceType: 'rss', sourceName: '测试来源',
+  tier: 'deep_read', sourceType: 'rss', sourceName: '测试来源',
   originalKind: 'article', tags: [], status: 'published', publishedAt: null,
   crawledAt: '2026-10-16T00:00:00Z', relevanceScore: null, timelinessScore: null,
-  sourceQualityScore: null, sortOrder: null, commentCount: 0, topics: [], issues: [],
+  sourceQualityScore: null, commentCount: 0, topics: [], issues: [],
   feedbackCounts: { favorite: 0, useful: 0, inaccurate: 0, used: 0, suggest_research: 0 }, myFeedbacks: [],
 };
 async function fixture(page: Page) {
@@ -242,7 +242,6 @@ test.describe('MUI radar migration contracts (no database writes)', () => {
     await page.route(`**/api/radar/${id}?*`, route => route.fulfill({ json: {
       ...candidate,
       interpretation: '先呈现核心判断，再决定是否继续阅读。',
-      selectionReason: '有可复用的实现细节。',
       distilledScore: score,
     } }));
 

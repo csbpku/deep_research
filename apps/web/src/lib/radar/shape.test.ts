@@ -17,8 +17,6 @@ import {
   emptyFeedbackCounts,
   RADAR_FEEDBACK_TYPES,
   parseDistilledScore,
-  parseHighlights,
-  parseArxivAnalysis,
   parseGithubItemMeta,
   shapeCandidate,
 } from './shape';
@@ -251,38 +249,6 @@ describe('parseDistilledScore', () => {
   });
 });
 
-describe('parseHighlights', () => {
-  it('shapes article enrichment and maps key_quote', () => {
-    expect(parseHighlights({
-      summary: '一句话摘要',
-      highlights: ['亮点一', '', '亮点二'],
-      key_quote: '关键原文',
-    })).toEqual({
-      summary: '一句话摘要',
-      highlights: ['亮点一', '亮点二'],
-      keyQuote: '关键原文',
-    });
-  });
-});
-
-describe('parseArxivAnalysis', () => {
-  it('shapes the five-field paper analysis', () => {
-    expect(parseArxivAnalysis({
-      tldr: '一句话结论',
-      motivation: '研究动机',
-      method: '研究方法',
-      result: '实验结果',
-      conclusion: '最终结论',
-    })).toEqual({
-      tldr: '一句话结论',
-      motivation: '研究动机',
-      method: '研究方法',
-      result: '实验结果',
-      conclusion: '最终结论',
-    });
-  });
-});
-
 describe('parseGithubItemMeta', () => {
   it('shapes GitHub item metadata and limits comment previews', () => {
     const meta = parseGithubItemMeta({
@@ -335,9 +301,8 @@ describe('shapeCandidate', () => {
         relevanceScore: null,
         timelinessScore: null,
         sourceQualityScore: null,
+        distilledTier: 'skim',
         distilledScore: null,
-        selectionReason: null,
-        sortOrder: null,
         syncRunId: null,
       },
     });
@@ -365,14 +330,9 @@ describe('shapeCandidate', () => {
         timelinessScore: null,
         sourceQualityScore: null,
         distilledScore: null,
-        selectionReason: null,
-        sortOrder: null,
         syncRunId: 'run-1',
         originalMarkdown: 'Cached full source text that must stay private.',
         originalMeta: { zread: { content: 'Cached generated document.' } },
-        repoSummary: 'A historical repository summary.',
-        highlights: { summary: 'Cached highlights.' },
-        tldr: 'Cached paper analysis.',
       },
     });
 
@@ -381,9 +341,6 @@ describe('shapeCandidate', () => {
     expect(shaped.excerpt).not.toContain('Cached full source text');
     expect(shaped.originalMarkdown).toBeNull();
     expect(shaped.originalMeta).toBeNull();
-    expect(shaped.repoSummary).toBeNull();
-    expect(shaped.highlights).toBeNull();
-    expect(shaped.tldr).toBeNull();
   });
 
   it('does not expose legacy GitHub activity data in the detail payload', () => {
@@ -404,15 +361,13 @@ describe('shapeCandidate', () => {
         relevanceScore: null,
         timelinessScore: null,
         sourceQualityScore: null,
+        distilledTier: 'skim',
         distilledScore: null,
-        selectionReason: null,
-        sortOrder: null,
         syncRunId: null,
         originalMeta: {
           zread: { status: 'complete' },
           githubUpdates: { items: [{ title: 'legacy activity' }] },
         },
-        contentReviewStatus: 'approved',
       },
     });
 

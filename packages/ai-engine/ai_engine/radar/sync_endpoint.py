@@ -21,10 +21,6 @@ from fastapi import (
 from pydantic import BaseModel, Field
 
 from ai_engine.adapters.base import ResearchEngineAdapter
-from ai_engine.radar.enrichment_access import (
-    request_enrichment_run,
-    run_enrichment_for_pending,
-)
 from ai_engine.radar.sync_runner import retry_radar_run, run_radar_pipeline
 from ai_engine.radar.distilled_scorer import ScoringMonitor, score_with_llm
 from ai_engine.radar.admin_alerts import emit_admin_alert
@@ -44,17 +40,6 @@ class RadarSyncAccepted(BaseModel):
     runId: str
     status: str = "queued"
     requestId: str
-
-
-class RadarEnrichmentBody(BaseModel):
-    summary_ids: list[str] = Field(
-        min_length=1,
-        max_length=50,
-        alias="summaryIds",
-    )
-    force: bool = True
-
-    model_config = {"populate_by_name": True}
 
 
 class RadarRunView(BaseModel):
@@ -82,8 +67,8 @@ class RadarRunView(BaseModel):
     scoredCount: int
     pendingScoreCount: int
     sourcePendingScoreCount: int = 0
-    enrichedCount: int
-    pendingEnrichmentCount: int
+    enrichedCount: int = 0
+    pendingEnrichmentCount: int = 0
     skippedExisting: int
     skippedRuleNoise: int
     skippedDistilledNoise: int
@@ -171,81 +156,6 @@ async def _has_active_run(pool: Any) -> bool:
     return row is not None
 
 
-@router.post("/enrich", status_code=status.HTTP_202_ACCEPTED)
-async def enqueue_radar_enrichment(
-    body: RadarEnrichmentBody,
-    pool: Any = Depends(_pool),
-    _token: None = Depends(_require_internal_token),
-) -> dict[str, Any]:
-    """Queue explicit deep-dive enrichment for selected radar candidates."""
-    if not _enrichment_allowed():
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "RADAR_ENRICHMENT_PAUSED",
-                "message": "雷达 enrichment 当前已暂停，原文保留在数据库中。",
-            },
-        )
-    summary_ids = tuple(dict.fromkeys(body.summary_ids))
-    run_id, queued_ids = await request_enrichment_run(
-        pool,
-        summary_ids=summary_ids,
-        force=body.force,
-    )
-
-    async def _run_body() -> None:
-        completed_ids: list[str] = []
-        enriched = await run_enrichment_for_pending(
-            pool,
-            limit=len(summary_ids),
-            summary_ids=summary_ids,
-            force=body.force,
-            run_id=run_id,
-            completed_ids=completed_ids,
-        )
-        rescored = 0
-        if completed_ids:
-            from ai_engine.radar.candidate_postprocessor import score_missing_candidates
-
-            rescored = await score_missing_candidates(
-                pool,
-                limit=len(completed_ids),
-                summary_ids=tuple(completed_ids),
-                rescore=True,
-            )
-        structlog.get_logger("ai_engine.radar").info(
-            "ai-engine.radar.manual_enrichment_done",
-            requested=len(summary_ids),
-            enriched=enriched,
-            rescored=rescored,
-        )
-    async def _run() -> None:
-        try:
-            await _run_body()
-        except Exception as exc:
-            structlog.get_logger("ai_engine.radar").warning(
-                "ai-engine.radar.enrichment_task_failed",
-                error_type=type(exc).__name__,
-            )
-        finally:
-            async with pool.connection() as conn:
-                placeholders = ",".join(["%s"] * len(summary_ids))
-                await conn.execute(
-                    'UPDATE "summaries" SET "tags" = array_remove("tags", \'migration_queued_v2\'), '
-                    '"updatedAt" = now() WHERE "id" IN (' + placeholders + ')',
-                    summary_ids,
-                )
-                await conn.commit()
-
-    asyncio.create_task(_run())
-    return {
-        "status": "queued",
-        "runId": run_id,
-        "summaryIds": list(summary_ids),
-        "queuedSummaryIds": queued_ids,
-    }
-
-
 # Alert when at least this share of the latest per-source runs failed outright.
 _SOURCE_FAILURE_ALERT_RATIO = 0.5
 
@@ -290,12 +200,6 @@ def _emit_run_alerts(
             [str(pipeline_result.enrichment_error)[:300], context],
         )
     _emit_scoring_alerts(monitor_alerts, context)
-
-
-def _enrichment_allowed() -> bool:
-    from ai_engine.radar.runtime_flags import radar_enrichment_enabled
-
-    return radar_enrichment_enabled()
 
 
 async def _run_background(
@@ -469,33 +373,6 @@ async def list_radar_runs(
         where_clause = 'WHERE r."createdAt" >= %s AND r."createdAt" < %s '
         params.extend((start_at, start_at + timedelta(days=1)))
     params.append(bounded_limit)
-    high_value = '(c."distilledTier" IN (\'collection\', \'deep_read\') '
-    high_value += 'OR c."distilledTargetTier" IN (\'collection\', \'deep_read\'))'
-    complete_enrichment = (
-        'c."enrichmentStatus" = \'ready\' '
-        'AND c."readerQualityStatus" = \'ready\' '
-        'AND COALESCE(c."originalMeta"->>\'enrichmentVersion\', \'\') = \'2.0\' '
-        'AND (c."originalKind" <> \'github_repo\' OR ('
-        'COALESCE(c."originalMeta"->\'zread\'->>\'provider\', \'\') '
-        '<> \'github-readme-fallback\' '
-        'AND c."originalMeta"->\'zread\'->>\'status\' = \'complete\' '
-        'AND lower(COALESCE(c."originalMeta"->\'zread\'->>\'truncated\', \'false\')) '
-        'NOT IN (\'1\', \'true\', \'yes\', \'on\') '
-        'AND lower(COALESCE(c."originalMeta"->\'zread\'->>\'mixedCommits\', \'false\')) '
-        'NOT IN (\'1\', \'true\', \'yes\', \'on\') '
-        'AND CASE WHEN NOT (c."originalMeta"->\'zread\' ? \'missingPages\') THEN TRUE '
-        'WHEN jsonb_typeof(c."originalMeta"->\'zread\'->\'missingPages\') = \'array\' '
-        'THEN jsonb_array_length(c."originalMeta"->\'zread\'->\'missingPages\') = 0 '
-        'ELSE FALSE END '
-        'AND CASE WHEN jsonb_typeof(c."originalMeta"->\'zread\'->\'pages\') = \'array\' '
-        'THEN jsonb_array_length(c."originalMeta"->\'zread\'->\'pages\') ELSE 0 END > 0 '
-        'AND CASE '
-        'WHEN COALESCE(c."originalMeta"->\'zread\'->>\'pageCount\', \'\') ~ \'^[0-9]+$\' '
-        'AND COALESCE(c."originalMeta"->\'zread\'->>\'expectedPageCount\', \'\') ~ \'^[0-9]+$\' '
-        'THEN (c."originalMeta"->\'zread\'->>\'pageCount\')::numeric >= '
-        '(c."originalMeta"->\'zread\'->>\'expectedPageCount\')::numeric '
-        'ELSE FALSE END))'
-    )
     async with pool.connection() as conn:
         rows = await (
             await conn.execute(
@@ -508,9 +385,8 @@ async def list_radar_runs(
                 'COUNT(c."id")::int AS "candidateCount", '
                 'COUNT(c."id") FILTER (WHERE c."distilledScore" IS NOT NULL)::int AS "scoredCount", '
                 'COUNT(c."id") FILTER (WHERE c."distilledScore" IS NULL)::int AS "pendingScoreCount", '
-                f'COUNT(c."id") FILTER (WHERE {high_value} AND {complete_enrichment})::int AS "enrichedCount", '
-                f'COUNT(c."id") FILTER (WHERE {high_value} AND NOT ({complete_enrichment}) '
-                'AND NOT (\'external_reading\' = ANY(COALESCE(c."tags", ARRAY[]::text[]))))::int AS "pendingEnrichmentCount" '
+                '0::int AS "enrichedCount", '
+                '0::int AS "pendingEnrichmentCount" '
                 'FROM "radar_sync_runs" r '
                 'JOIN "radar_sources" s ON s."id" = r."sourceId" '
                 'LEFT JOIN "summaries" c ON c."syncRunId" = r."id" '

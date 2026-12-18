@@ -59,7 +59,7 @@ beforeEach(() => {
 });
 
 describe('GET /api/ai-research/context', () => {
-  it.each([null, 'needs_manual_review'])('never uses hidden cached text from a summary-only bookmark: %s', async (contentReviewStatus) => {
+  it.each(['deep_read', 'collection'])('never uses hidden cached text from a summary-only bookmark: %s', async (distilledTier) => {
     const summaryId = '88888888-8888-4888-8888-888888888888';
     mocks.bookmarkFindMany.mockResolvedValue([{
       id: '77777777-7777-4777-8777-777777777777', note: null, targetType: 'radar_candidate',
@@ -68,15 +68,14 @@ describe('GET /api/ai-research/context', () => {
     const summary = {
       id: summaryId, title: 'GraphRAG source', body: 'PRIVATE-CACHED-TEXT'.repeat(50),
       interpretation: null, url: 'https://example.com/graphrag', status: 'candidate',
-      source: 'daily', syncRunId: 'run-1', distilledTier: 'deep_read', distilledScore: validRadarScore,
-      enrichmentStatus: 'ready', readerQualityStatus: 'ready', contentReviewStatus,
-      renderReviewStatus: 'approved', tags: [], shareSource: null,
+      source: 'daily', syncRunId: 'run-1', distilledTier, distilledScore: { ...validRadarScore, tier: distilledTier },
+      tags: [], shareSource: null,
     };
     mocks.summaryFindMany.mockResolvedValue([summary]);
     const body = await (await GET(request('GraphRAG'))).json();
     expect(body.items).toEqual([expect.objectContaining({ title: summary.title, snippet: '', isExcerpt: true })]);
     expect(JSON.stringify(body)).not.toContain('PRIVATE-CACHED-TEXT');
-    expect(mocks.summaryFindMany.mock.calls[0][0].select.renderReviewStatus).toBe(true);
+    expect(mocks.summaryFindMany.mock.calls[0][0].select.distilledTier).toBe(true);
 
     const noBodyMatch = await (await GET(request('PRIVATE-CACHED-TEXT'))).json();
     expect(noBodyMatch.items).toEqual([]);

@@ -28,10 +28,6 @@ from ai_engine.server.app import (
     _make_draft_factory,
     _merge_auto_radar_refs,
     _is_idempotency_replay,
-    _enrichment_recovery_interval_seconds,
-    _enrichment_worker_count,
-    _llm_recovery_interval_seconds,
-    _llm_recovery_limit,
     _claims_from_review_inventory,
     _research_deliverable_status,
     _store_singleton,
@@ -51,30 +47,6 @@ def test_api_documentation_is_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _api_documentation_enabled() is False
     monkeypatch.setenv("AI_ENGINE_OPENAPI_ENABLED", "1")
     assert _api_documentation_enabled() is True
-
-
-def test_recovery_config_is_bounded_and_tolerates_invalid_env(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("LLM_RECOVERY_INTERVAL_SECONDS", "invalid")
-    monkeypatch.setenv("LLM_RECOVERY_LIMIT", "invalid")
-    assert _llm_recovery_interval_seconds() == 600.0
-    assert _llm_recovery_limit() == 50
-
-    monkeypatch.setenv("LLM_RECOVERY_INTERVAL_SECONDS", "1")
-    monkeypatch.setenv("LLM_RECOVERY_LIMIT", "0")
-    assert _llm_recovery_interval_seconds() == 300.0
-    assert _llm_recovery_limit() == 1
-
-    monkeypatch.setenv("RADAR_ENRICHMENT_RECOVERY_INTERVAL_SECONDS", "invalid")
-    assert _enrichment_recovery_interval_seconds() == 60.0
-    monkeypatch.setenv("RADAR_ENRICHMENT_RECOVERY_INTERVAL_SECONDS", "1")
-    assert _enrichment_recovery_interval_seconds() == 30.0
-
-    monkeypatch.setenv("RADAR_ENRICHMENT_CONCURRENCY", "invalid")
-    assert _enrichment_worker_count() == 2
-    monkeypatch.setenv("RADAR_ENRICHMENT_CONCURRENCY", "0")
-    assert _enrichment_worker_count() == 1
 
 
 def test_review_timeout_keeps_inventory_as_unresolved_claims() -> None:

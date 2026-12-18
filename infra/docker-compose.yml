@@ -5,7 +5,6 @@
 #   - web (apps/web)：Next.js 15 + BFF + Prisma client
 #   - ai-engine (packages/ai-engine)：FastAPI + workers
 #   - anythingllm：可选 AI 讨论后端，仅暴露在 Compose 内网
-#   - render-review（可选 browser-review profile）：Node + Chromium sidecar，执行真实页面审核
 #   - nginx (1.27-alpine)：TLS 终止 + 反代
 #
 # 重要约定（架构 §十三 §3）：
@@ -119,7 +118,6 @@ services:
       AUTH_ALLOW_INSECURE_HTTP: ${AUTH_ALLOW_INSECURE_HTTP:-0}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-shaobo.chen@shopee.com}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?set in .env}
-      RADAR_RENDER_REVIEW_ENABLED: ${RADAR_RENDER_REVIEW_ENABLED:-0}
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-5}
       TIME_VALUE_USD_PER_HOUR: ${TIME_VALUE_USD_PER_HOUR:-50}
     ports:
@@ -212,12 +210,7 @@ services:
       WEWE_AUTH_CODE: ${WEWE_AUTH_CODE:-}
       # Radar deep-dive feature flag (Phase 0+)
       RADAR_DEEPDIVE_ENABLED: ${RADAR_DEEPDIVE_ENABLED:-true}
-      # Browser mode is the product default. In this mode
-      # new radar rows use source metadata and keep the original URL; automatic
-      # article/Zread capture and enrichment are skipped. Historical rows and
-      # the legacy code remain available for a later explicit rollback.
-      RADAR_READING_MODE: ${RADAR_READING_MODE:-browser}
-      RADAR_ENRICHMENT_ENABLED: ${RADAR_ENRICHMENT_ENABLED:-0}
+      # Browser reading mode: source metadata and URLs only; full source text lives in external reading.
       BUDGET_TEAM_DAILY: ${BUDGET_TEAM_DAILY:-0}
       BUDGET_USER_DAILY: ${BUDGET_USER_DAILY:-0}
       DEEP_RESEARCH_TIMEOUT_SECONDS: ${DEEP_RESEARCH_TIMEOUT_SECONDS:-2700}
@@ -234,13 +227,6 @@ services:
       WORKER_HEARTBEAT_SECONDS: ${WORKER_HEARTBEAT_SECONDS:-15}
       WORKER_MAX_RETRIES: ${WORKER_MAX_RETRIES:-3}
       WORKER_REAPER_INTERVAL_SECONDS: ${WORKER_REAPER_INTERVAL_SECONDS:-30}
-      LLM_RECOVERY_ENABLED: ${LLM_RECOVERY_ENABLED:-1}
-      LLM_RECOVERY_INTERVAL_SECONDS: ${LLM_RECOVERY_INTERVAL_SECONDS:-600}
-      LLM_RECOVERY_LIMIT: ${LLM_RECOVERY_LIMIT:-50}
-      RADAR_CONTENT_RECOVERY_LIMIT: ${RADAR_CONTENT_RECOVERY_LIMIT:-5}
-      RADAR_CONTENT_RECOVERY_MAX_ATTEMPTS: ${RADAR_CONTENT_RECOVERY_MAX_ATTEMPTS:-3}
-      RADAR_CONTENT_RECOVERY_COOLDOWN_MINUTES: ${RADAR_CONTENT_RECOVERY_COOLDOWN_MINUTES:-15}
-      RADAR_CONTENT_RECOVERY_ITEM_TIMEOUT_SECONDS: ${RADAR_CONTENT_RECOVERY_ITEM_TIMEOUT_SECONDS:-300}
       LLM_USAGE_AUDIT_ENABLED: ${LLM_USAGE_AUDIT_ENABLED:-true}
       LLM_ROUTING_CONFIG_PATH: /data/llm-config/routes.json
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
@@ -261,8 +247,6 @@ services:
       LLM_TOKEN_BUDGET_RESERVATION_TTL_SECONDS: ${LLM_TOKEN_BUDGET_RESERVATION_TTL_SECONDS:-3600}
       LLM_QUOTA_COOLDOWN_SECONDS: ${LLM_QUOTA_COOLDOWN_SECONDS:-3600}
       LLM_QUOTA_STATUS_QUERY_ENABLED: ${LLM_QUOTA_STATUS_QUERY_ENABLED:-1}
-      RADAR_ENRICHMENT_RECOVERY_ENABLED: ${RADAR_ENRICHMENT_RECOVERY_ENABLED:-1}
-      RADAR_ENRICHMENT_RECOVERY_INTERVAL_SECONDS: ${RADAR_ENRICHMENT_RECOVERY_INTERVAL_SECONDS:-60}
       DB_POOL_MIN_SIZE: ${DB_POOL_MIN_SIZE:-2}
       DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-10}
       DB_POOL_TIMEOUT_SECONDS: ${DB_POOL_TIMEOUT_SECONDS:-90}
@@ -271,34 +255,6 @@ services:
       RADAR_BRIEF_TIMEOUT_SECONDS: ${RADAR_BRIEF_TIMEOUT_SECONDS:-300}
       RADAR_LLM_CONCURRENCY: ${RADAR_LLM_CONCURRENCY:-8}
       RADAR_SCORING_CONCURRENCY: ${RADAR_SCORING_CONCURRENCY:-8}
-      RADAR_ENRICHMENT_CONCURRENCY: ${RADAR_ENRICHMENT_CONCURRENCY:-2}
-      RADAR_ENRICHMENT_HEARTBEAT_SECONDS: ${RADAR_ENRICHMENT_HEARTBEAT_SECONDS:-60}
-      # 0 delegates the budget to the durable source worker/Zread CLI. Set a
-      # positive value only when an operator explicitly wants an outer cap.
-      RADAR_ENRICHMENT_ITEM_TIMEOUT_SECONDS: ${RADAR_ENRICHMENT_ITEM_TIMEOUT_SECONDS:-0}
-      RADAR_ENRICHMENT_LEASE_SECONDS: ${RADAR_ENRICHMENT_LEASE_SECONDS:-900}
-      # GitHub repo enrichment order: public Zread -> local zread CLI -> README.
-      # The CLI is installed in the AI image; its checkout/drafts survive
-      # container replacement through this dedicated volume.
-      ZREAD_REMOTE_ENABLED: ${ZREAD_REMOTE_ENABLED:-1}
-      # Quarantined package: GHSA-3429-mj25-c5wf; old .env cannot re-enable it.
-      ZREAD_CLI_ENABLED: "0"
-      ZREAD_CLI_BIN: ${ZREAD_CLI_BIN:-zread}
-      ZREAD_CLI_WORK_DIR: ${ZREAD_CLI_WORK_DIR:-/data/zread}
-      ZREAD_CLI_TIMEOUT_SECONDS: ${ZREAD_CLI_TIMEOUT_SECONDS:-7200}
-      # Browser rendering is an opt-in production capability. Content review,
-      # reader quality and enrichment remain enabled when this is off.
-      RADAR_RENDER_REVIEW_ENABLED: ${RADAR_RENDER_REVIEW_ENABLED:-0}
-      RADAR_RENDER_REVIEW_SERVICE_URL: ${RADAR_RENDER_REVIEW_SERVICE_URL:-http://render-review:4100}
-      # This is the Compose-internal Web address; do not inherit a native
-      # developer value such as 127.0.0.1 into the sidecar.
-      RADAR_RENDER_REVIEW_BASE_URL: http://web:3000
-      # Same shared secret as the render-review sidecar (sent as x-render-review-token).
-      RENDER_REVIEW_TOKEN: ${RENDER_REVIEW_TOKEN:-${INTERNAL_SERVICE_TOKEN:?set in .env}}
-      RADAR_RENDER_REVIEW_INTERVAL_SECONDS: ${RADAR_RENDER_REVIEW_INTERVAL_SECONDS:-30}
-      RADAR_RENDER_REVIEW_BATCH_SIZE: ${RADAR_RENDER_REVIEW_BATCH_SIZE:-1}
-      RADAR_RENDER_REVIEW_TIMEOUT_SECONDS: ${RADAR_RENDER_REVIEW_TIMEOUT_SECONDS:-150}
-      RADAR_RENDER_REVIEW_STALE_MINUTES: ${RADAR_RENDER_REVIEW_STALE_MINUTES:-30}
       HUGGINGFACE_BASE_URL: ${HUGGINGFACE_BASE_URL:-https://huggingface.co}
       HUGGINGFACE_TIMEOUT_SECONDS: ${HUGGINGFACE_TIMEOUT_SECONDS:-30}
       HUGGINGFACE_FETCH_RETRIES: ${HUGGINGFACE_FETCH_RETRIES:-2}
@@ -356,25 +312,6 @@ services:
       resources:
         limits:
           memory: 900M
-
-  render-review:
-    profiles: ["browser-review"]
-    build:
-      context: ..
-      dockerfile: infra/render-review.Dockerfile
-    restart: unless-stopped
-    logging: *json-logging
-    environment:
-      RENDER_REVIEW_PORT: 4100
-      RADAR_RENDER_REVIEW_BASE_URL: http://web:3000
-      # Callers must send this in the x-render-review-token header; the sidecar
-      # refuses to start without it. Defaults to INTERNAL_SERVICE_TOKEN so no new
-      # secret is required. baseUrl is restricted to this allowlist (comma-separated origins).
-      RENDER_REVIEW_TOKEN: ${RENDER_REVIEW_TOKEN:-${INTERNAL_SERVICE_TOKEN:?set in .env}}
-      RENDER_REVIEW_ALLOWED_BASE_URLS: ${RENDER_REVIEW_ALLOWED_BASE_URLS:-http://web:3000}
-      RADAR_RENDER_REVIEW_TIMEOUT_SECONDS: ${RADAR_RENDER_REVIEW_TIMEOUT_SECONDS:-150}
-    expose:
-      - "4100"
 
   nginx:
     image: nginx:1.27-alpine

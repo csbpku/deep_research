@@ -19,38 +19,25 @@ async def _noop_run(*_args: object, **_kwargs: object) -> None:
     return None
 
 
-def test_build_worker_specs_gates_legacy_enrichment_workers(
+def test_build_worker_specs_includes_expected_active_workers_without_legacy_enrichment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app_stub = SimpleNamespace(state=SimpleNamespace(db_pool=None))
     monkeypatch.setenv("ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED", "0")
 
-    browser_specs = build_worker_specs(
+    specs = build_worker_specs(
         app_stub,  # type: ignore[arg-type]
         run_ai_job_once=_noop_run,
         review_one_item=_noop_run,
-        enrichment_enabled=False,
     )
-    browser_enabled = {spec.name: spec.enabled() for spec in browser_specs}
-    assert browser_enabled["lease-reaper"] is True
-    assert browser_enabled["ai-job-worker"] is True
-    assert browser_enabled["radar-enrichment-recovery"] is False
-    assert browser_enabled["llm-recovery"] is False
-    assert browser_enabled["radar-render-review"] is False
-    assert browser_enabled["radar-review-reconciliation"] is False
-    assert browser_enabled["personal-knowledge-index-worker"] is False
-
-    enriched_specs = build_worker_specs(
-        app_stub,  # type: ignore[arg-type]
-        run_ai_job_once=_noop_run,
-        review_one_item=_noop_run,
-        enrichment_enabled=True,
-    )
-    enriched_enabled = {spec.name: spec.enabled() for spec in enriched_specs}
-    assert enriched_enabled["radar-enrichment-recovery"] is True
-    assert enriched_enabled["llm-recovery"] is True
-    assert enriched_enabled["radar-render-review"] is True
-    assert enriched_enabled["radar-review-reconciliation"] is True
+    enabled = {spec.name: spec.enabled() for spec in specs}
+    assert enabled["lease-reaper"] is True
+    assert enabled["ai-job-worker"] is True
+    assert enabled["personal-knowledge-index-worker"] is False
+    assert "radar-enrichment-recovery" not in enabled
+    assert "llm-recovery" not in enabled
+    assert "radar-render-review" not in enabled
+    assert "radar-review-reconciliation" not in enabled
 
 
 def test_build_worker_specs_respects_individual_disable_flags(
@@ -64,7 +51,6 @@ def test_build_worker_specs_respects_individual_disable_flags(
         app_stub,  # type: ignore[arg-type]
         run_ai_job_once=_noop_run,
         review_one_item=_noop_run,
-        enrichment_enabled=False,
     )
     enabled = {spec.name: spec.enabled() for spec in specs}
     assert enabled["share-submission-worker"] is False
@@ -89,7 +75,6 @@ async def test_build_worker_specs_honors_app_share_submission_hook(
         app_stub,  # type: ignore[arg-type]
         run_ai_job_once=_noop_run,
         review_one_item=_noop_run,
-        enrichment_enabled=False,
         share_submission_worker_loop=lambda inst: app_module._share_submission_worker_loop(inst),
     )
     share_spec = next(spec for spec in specs if spec.name == "share-submission-worker")

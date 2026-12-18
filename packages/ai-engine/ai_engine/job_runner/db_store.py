@@ -491,7 +491,15 @@ class DbJobStore(JobStore):
 
                     row = await conn.execute(
                         f"""
-                        SELECT s.title, s.url, s.interpretation, s.body
+                        SELECT s.title, s.url, s.interpretation,
+                          CASE
+                            WHEN EXISTS (
+                              SELECT 1 FROM users requester
+                              WHERE requester.id = %s AND requester.role = 'admin'
+                            ) OR (s."distilledTier" = 'skim' AND NOT ('external_reading' = ANY(COALESCE(s.tags, ARRAY[]::text[]))))
+                            THEN s.body
+                            ELSE NULL
+                          END AS body
                         FROM summaries s
                         LEFT JOIN share_submissions share ON share."publishedSummaryId" = s.id
                         WHERE s.id = %s
@@ -510,20 +518,7 @@ class DbJobStore(JobStore):
                                 (
                                   s.source::text = 'daily'
                                   AND {RADAR_PUBLIC_SCORE_SQL}
-                                  AND (
-                                    s."distilledTier" = 'skim'
-                                    OR (
-                                      s."distilledTier" IN ('collection', 'deep_read')
-                                      AND (
-                                        'external_reading' = ANY(COALESCE(s.tags, ARRAY[]::text[]))
-                                        OR (
-                                          s."enrichmentStatus" = 'ready'
-                                          AND s."readerQualityStatus" = 'ready'
-                                          AND s."contentReviewStatus" = 'approved'
-                                        )
-                                      )
-                                    )
-                                  )
+                                  AND s."distilledTier" IN ('skim', 'collection', 'deep_read')
                                 )
                                 OR (
                                   s.source::text = 'user'
@@ -535,7 +530,7 @@ class DbJobStore(JobStore):
                             )
                           )
                         """,
-                        (value, requester_id),
+                        (requester_id, value, requester_id),
                     )
                 else:
                     row = await conn.execute(

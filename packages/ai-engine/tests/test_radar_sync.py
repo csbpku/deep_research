@@ -33,7 +33,6 @@ from ai_engine.radar.sync_runner import (
     _scoreability,
     _shell_content_label,
     _strip_reasoning_markup,
-    browser_reading_mode_enabled,
     RadarSyncResult,
     SourceRunResult,
     run_radar_pipeline,
@@ -45,14 +44,6 @@ from ai_engine.radar.sync_runner import (
 )
 from ai_engine.contracts.states import AI_JOB_STATUS
 from ai_engine.radar.distilled_scorer import compute_score
-
-
-@pytest.fixture(autouse=True)
-def legacy_enrichment_mode_for_existing_sync_contracts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Keep historical sync tests explicit while production defaults to browser mode."""
-    monkeypatch.setenv("RADAR_READING_MODE", "enriched")
 
 
 @pytest.mark.parametrize(
@@ -170,11 +161,7 @@ def _candidate(url: str = "https://example.com/item") -> RadarCandidate:
     )
 
 
-@pytest.mark.parametrize("reading_mode", ["browser", "enriched"])
-async def test_content_only_feed_never_persists_through_diagnostic_shell(
-    monkeypatch: pytest.MonkeyPatch, reading_mode: str,
-) -> None:
-    monkeypatch.setenv("RADAR_READING_MODE", reading_mode)
+async def test_content_only_feed_never_persists_through_diagnostic_shell() -> None:
     pool = _Pool([])
     excerpt = "Private feed content " * 100
     candidate = RadarCandidate(title="Title", url="https://example.com/item",
@@ -191,11 +178,9 @@ async def test_content_only_feed_never_persists_through_diagnostic_shell(
     assert excerpt[:100] not in str(pool.connection_value.executions)
 
 
-@pytest.mark.parametrize("reading_mode", ["browser", "enriched"])
 async def test_rss_excerpt_survives_timeout_without_persisting_original(
-    monkeypatch: pytest.MonkeyPatch, reading_mode: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("RADAR_READING_MODE", reading_mode)
     monkeypatch.setattr("ai_engine.radar.sync_runner.RADAR_FETCH_RETRIES", 0)
     source = _source()
     source["config"] = {"feedUrl": "https://example.com/feed"}
@@ -249,7 +234,7 @@ async def test_rss_excerpt_survives_timeout_without_persisting_original(
     assert len(inserts) == 1
     params = inserts[0][1]
     assert params[15].startswith("RSS 来源片段初筛")
-    assert params[23] is None
+    assert params[22] is None
     assert "evidence_feed_excerpt" in params[10]
     assert feed_text not in str(pool.connection_value.executions)
     assert feed_text[:120] not in str(pool.connection_value.executions)
@@ -504,10 +489,7 @@ async def test_sync_writes_candidate_fields_and_cost(
     assert "'daily'" in sql
     assert params[5] == "rss"
     assert params[14] == "1.2"
-    assert (
-        "仅用于排序，不自动发布" in params[15]
-        or "仅用于排序和是否值得继续抓取" in params[15]
-    )
+    assert "评分仅供初筛" in params[15] or "仅用于排序" in params[15]
 
 
 async def test_vendor_changelog_distinct_entries_survive_legacy_page_identity_and_repeat() -> None:
@@ -663,7 +645,7 @@ async def test_sync_routes_each_new_score_by_source_and_document_url(
         entry for entry in pool.connection_value.executions
         if 'INSERT INTO "summaries"' in entry[0]
     )
-    assert params[20] == expected_profile
+    assert params[19] == expected_profile
     assert second.runs[0].skipped_existing == 1
     assert len(seen) == 1
 
@@ -735,60 +717,7 @@ async def test_sync_keeps_useful_short_judgement_instead_of_clearing_it() -> Non
         item for item in pool.connection_value.executions
         if 'INSERT INTO "summaries"' in item[0]
     )
-    assert params[21] == judgement
-
-
-async def test_sync_persists_high_score_as_target_but_only_skim_deliverable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # This assertion exercises the historical enrichment contract. Browser
-    # reading is the production default now, so make the legacy mode explicit
-    # instead of coupling the test to the rollout default.
-    monkeypatch.setenv("RADAR_READING_MODE", "enriched")
-    pool = _Pool([_source()])
-
-    async def fetcher(config: dict[str, Any]) -> list[RadarCandidate]:
-        return [_candidate("https://example.com/high-value")]
-
-    async def high_score(title: str, content: str, **kwargs: Any) -> Any:
-        del title, content, kwargs
-        return compute_score(
-            {
-                "信息增量": 3,
-                "分析深度": 3,
-                "可行动性": 3,
-                "事实可信度": 3,
-                "时效性": 3,
-                "表达质量": 3,
-                "综合信号": 3,
-                "direct_relevance": 3,
-                "relevance_evidence": "substantive source",
-            },
-            source_type="rss",
-        )
-
-    result = await run_radar_sync(
-        pool,
-        triggered_by="admin",
-        adapter=FakeAdapter(),
-        fetchers={"rss": fetcher},
-        document_fetcher=_safe_fetch,
-        distilled_scorer=high_score,
-    )
-
-    assert result.runs[0].total_new == 1
-    insert_sql, params = next(
-        item for item in pool.connection_value.executions
-        if 'INSERT INTO "summaries"' in item[0]
-    )
-    assert '"distilledTargetTier"' in insert_sql
-    assert params[18] == "skim"
-    assert params[19] in {"deep_read", "collection"}
-    assert params[25] is True
-    assert params[27] is not None
-    assert params[28] == "pending"
-    assert params[29] == "pending"
-    assert insert_sql.count("%s") == len(params)
+    assert params[20] == judgement
 
 
 async def test_create_run_initializes_lease_and_heartbeat() -> None:
@@ -814,13 +743,8 @@ async def test_create_run_initializes_lease_and_heartbeat() -> None:
     assert params[4] >= 60
 
 
-async def test_existing_github_repo_is_deduplicated_without_tracked_repo_side_effects(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from ai_engine.radar import enrichment_worker
-
+async def test_existing_github_repo_is_deduplicated_without_tracked_repo_side_effects() -> None:
     pool = _Pool([_source("github-source", "github")])
-    enrichment_calls: list[str] = []
     snapshot = RepoSnapshot(
         owner_repo="acme/agent",
         description="Updated description",
@@ -841,14 +765,6 @@ async def test_existing_github_repo_is_deduplicated_without_tracked_repo_side_ef
             repo_snapshot=snapshot,
         )]
 
-    async def unexpected_inline_enrichment(*args: Any, **kwargs: Any) -> None:
-        enrichment_calls.append(str(kwargs.get("summary_id", "")))
-
-    monkeypatch.setattr(
-        enrichment_worker,
-        "enrich_github_candidate",
-        unexpected_inline_enrichment,
-    )
     pool.connection_value.canonical_urls.add("https://github.com/acme/agent")
     result = await run_radar_sync(
         pool,
@@ -865,7 +781,6 @@ async def test_existing_github_repo_is_deduplicated_without_tracked_repo_side_ef
         or 'radar_github_signals' in sql
         for sql, _params in pool.connection_value.executions
     )
-    assert enrichment_calls == []
 
 
 async def test_sync_duplicate_canonical_url_rerun_does_not_insert() -> None:
@@ -1053,12 +968,11 @@ async def test_new_noise_with_prior_research_url_is_preserved(monkeypatch: pytes
                    for sql, _ in pool.connection_value.executions)
 
 
-@pytest.mark.parametrize("reading_mode,description_repeat", [("enriched", 1), ("browser", 1), ("browser", 10)])
+@pytest.mark.parametrize("description_repeat", [1, 10])
 async def test_github_repo_metadata_fallback_still_gets_one_distilled_score(
-    monkeypatch: pytest.MonkeyPatch, reading_mode: str, description_repeat: int,
+    description_repeat: int,
 ) -> None:
     """A blocked repo page must not bypass the repo's tier decision."""
-    monkeypatch.setenv("RADAR_READING_MODE", reading_mode)
     pool = _Pool([_source("github-source", "github")])
     calls: list[tuple[str, str, dict[str, Any]]] = []
 
@@ -1213,59 +1127,8 @@ async def test_run_radar_sync_limits_candidate_concurrency() -> None:
     assert result.runs[0].total_new == 6
 
 
-async def test_run_radar_pipeline_enriches_only_current_runs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from ai_engine.radar import enrichment_worker, sync_runner
-
-    pool = _Pool([_source("source-1", "rss")])
-    sync_result = RadarSyncResult(
-        batch_id="batch-1",
-        runs=(
-            SourceRunResult(
-                run_id="run-1",
-                source_id="source-1",
-                status="completed",
-                total_fetched=2,
-                total_new=2,
-                total_skipped=0,
-                total_failed=0,
-                token_input_total=0,
-                token_output_total=0,
-                cost_usd=0,
-            ),
-        ),
-    )
-    captured: dict[str, object] = {}
-
-    async def fake_sync(pool: Any, **kwargs: Any) -> RadarSyncResult:
-        return sync_result
-
-    async def fake_enrichment(pool: Any, **kwargs: Any) -> int:
-        captured["enrichment"] = kwargs
-        return 2
-
-    monkeypatch.setattr(sync_runner, "run_radar_sync", fake_sync)
-    monkeypatch.setattr(
-        enrichment_worker,
-        "run_enrichment_for_pending",
-        fake_enrichment,
-    )
-    result = await run_radar_pipeline(pool, triggered_by="admin")
-
-    assert result.enriched_count == 2
-    assert captured["enrichment"] == {
-        "limit": 2,
-        "sync_run_ids": ("run-1",),
-    }
-
-
-async def test_browser_reading_mode_uses_full_text_transiently_without_persisting_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_browser_reading_mode_uses_full_text_transiently_without_persisting_it() -> None:
     """Sync may read full text for scoring while Reader remains the reading surface."""
-    monkeypatch.setenv("RADAR_READING_MODE", "browser")
-    assert browser_reading_mode_enabled()
     pool = _Pool([_source(source_type="github")])
     full_text = (
         "The repository implements a production-grade agent runtime with "
@@ -1331,26 +1194,20 @@ async def test_browser_reading_mode_uses_full_text_transiently_without_persistin
     )
     assert "external_reading" in insert_params[10]
     assert insert_params[18] in {"deep_read", "collection"}
-    assert insert_params[18] == insert_params[19]
     assert "originalMarkdown" in insert_sql
-    assert insert_params[23] is None
+    assert insert_params[22] is None
     # The content kind describes the source shape, not whether the full text
     # is cached, so external reading mode must still record it.  Without it
     # the platform cannot tell a repository from a web page and hides
     # repository-only reading entry points.
-    assert insert_params[24] == "github_repo"
-    assert insert_params[25] is False
-    assert insert_params[26] is None
-    assert insert_params[27] is None
-    assert "CASE WHEN %s THEN now() ELSE NULL END" in insert_sql
+    assert insert_params[23] == "github_repo"
+    assert insert_params[24] is None
+    assert insert_params[25] is None
     assert insert_sql.count("%s") == len(insert_params)
     assert full_text not in str(insert_params)
 
 
-async def test_browser_reading_mode_uses_arxiv_abstract_without_full_html(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("RADAR_READING_MODE", "browser")
+async def test_browser_reading_mode_uses_arxiv_abstract_without_full_html() -> None:
     pool = _Pool([_source("arxiv-source", "arxiv")])
     abstract = (
         "This paper evaluates retrieval-augmented agents on a benchmark, "
@@ -1427,12 +1284,12 @@ async def test_browser_reading_mode_uses_arxiv_abstract_without_full_html(
         if 'INSERT INTO "summaries"' in item[0]
     )
     assert "external_reading" in insert_params[10]
-    assert insert_params[18] == insert_params[19]
+    assert insert_params[18] in {"deep_read", "collection"}
     assert insert_params[15].startswith("来源摘要初筛：")
     assert "evidence_source_abstract" in insert_params[10]
-    assert insert_params[23] is None
-    assert insert_params[24] == "arxiv"
-    assert insert_params[27] is None
+    assert insert_params[22] is None
+    assert insert_params[23] == "arxiv"
+    assert insert_params[25] is None
     assert full_paper not in str(insert_params)
 
 
@@ -2419,13 +2276,11 @@ def test_finish_run_partial_without_error_does_not_touch_health() -> None:
     asyncio.run(_scenario())
 
 
-def test_changelog_fragments_are_not_enriched_as_full_web_pages() -> None:
-    from ai_engine.radar.enrichment_worker import DEFAULT_ENRICHMENT_KINDS
+def test_changelog_fragments_classify_as_entry() -> None:
     from ai_engine.radar.sync_runner import _classify_original_kind
 
     kind = _classify_original_kind("vendor_changelog", "https://example.com/changes#entry")
     assert kind == "vendor_changelog_entry"
-    assert kind not in DEFAULT_ENRICHMENT_KINDS
     assert _classify_original_kind("vendor_changelog", "https://example.com/entry") == "web_share"
 
 
@@ -2569,16 +2424,14 @@ async def test_pipeline_does_not_retry_sources_after_quota_stop(
     assert result.enriched_count == 0
 
 
-@pytest.mark.parametrize("reading_mode", ["browser", "enriched"])
 @pytest.mark.parametrize("retry_count", [1, 2])
 async def test_pipeline_preserves_quota_stop_from_source_retry(
-    monkeypatch: pytest.MonkeyPatch, reading_mode: str, retry_count: int,
+    monkeypatch: pytest.MonkeyPatch, retry_count: int,
 ) -> None:
     from dataclasses import replace
 
-    from ai_engine.radar import candidate_postprocessor, enrichment_worker, sync_runner
+    from ai_engine.radar import candidate_postprocessor, sync_runner
 
-    monkeypatch.setenv("RADAR_READING_MODE", reading_mode)
     monkeypatch.setattr(sync_runner, "RADAR_SOURCE_RETRIES", retry_count)
     monkeypatch.setattr(sync_runner, "RADAR_SOURCE_RETRY_BACKOFF_SECONDS", 0)
     monkeypatch.setattr(sync_runner, "RADAR_RATE_LIMIT_RETRY_BACKOFF_SECONDS", 0)
@@ -2597,10 +2450,8 @@ async def test_pipeline_preserves_quota_stop_from_source_retry(
         RadarSyncResult("retry-batch", (stopped,), quota_stopped=True),
     ])
     score = AsyncMock(return_value=0)
-    enrich = AsyncMock(return_value=0)
     monkeypatch.setattr(sync_runner, "run_radar_sync", sync)
     monkeypatch.setattr(candidate_postprocessor, "score_missing_candidates", score)
-    monkeypatch.setattr(enrichment_worker, "run_enrichment_for_pending", enrich)
 
     result = await run_radar_pipeline(object())
 
@@ -2610,7 +2461,6 @@ async def test_pipeline_preserves_quota_stop_from_source_retry(
     assert result.sync.runs == (failed, stopped)
     assert result.enriched_count == 0
     score.assert_not_awaited()
-    enrich.assert_not_awaited()
 
 
 def test_rate_limit_text_is_not_treated_as_quota_exhaustion() -> None:

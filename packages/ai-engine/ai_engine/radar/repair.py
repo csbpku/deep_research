@@ -40,7 +40,6 @@ from ai_engine.radar.distilled_scorer import (
     DIM_NAMES, DISTILLED_VERSION, SYSTEM_PROMPT, _normalize_dim_key, _parse_llm_response,
     build_user_prompt, compute_score,
 )
-from ai_engine.radar.enrichment_contract import effective_tier, is_enrichment_ready
 from ai_engine.radar.noise_policy import NOISE_POLICY, confirmed_noise
 from ai_engine.radar.reviewed_noise import REVIEWED_ZERO_NOISE_POLICY, reviewed_zero_noise
 from ai_engine.radar.source_disposal import (
@@ -326,7 +325,7 @@ async def acquire_evidence(row: dict[str, Any]) -> Evidence:
     if parts.hostname == 'dev.to':
         return await devto_article_evidence(row)
     cached = str(row.get('originalMarkdown') or '')
-    verified_cache = (row.get('readerQualityStatus') == 'ready'
+    verified_cache = (bool(cached)
                       and row.get('originalBytes') == len(cached.encode())
                       and row.get('originalSha256') == hashlib.sha256(cached.encode()).hexdigest())
     if verified_cache and _usable_content(cached, source_type=source_type, url=url):
@@ -466,13 +465,9 @@ async def derive(row: dict[str, Any], evidence: Evidence, call: Any, *, fields: 
         if not g.valid_score({'distilledScore': value, 'distilledTier': score.tier}):
             raise RepairFailure('MODEL_UNASSESSABLE', '模型七维结果全零，需新证据或修正请求后重试；未写占位分数',
                                 retryable=False)
-        deliverable = effective_tier(score.tier, enrichment_ready=is_enrichment_ready(
-            enrichment_status=row.get('enrichmentStatus'), reader_quality_status=row.get('readerQualityStatus'),
-            original_kind=row.get('originalKind'), original_meta=row.get('originalMeta')),
-            external_reading='external_reading' in (row.get('tags') or []))
+        deliverable = 'deep_read' if score.tier == 'collection' else score.tier
         changes.update(distilledScore=value, distilledTotal=score.tier_score if score.tier_score is not None else score.total,
-                       distilledTier=deliverable,
-                       distilledTargetTier=score.tier, distilledProfile=score.profile_id)
+                       distilledTier=deliverable, distilledProfile=score.profile_id)
     if fields in {'both', 'summary'} and needs_summary(row):
         normalized_source = re.sub(r'\s+', ' ', evidence.text)
         quote_options = []

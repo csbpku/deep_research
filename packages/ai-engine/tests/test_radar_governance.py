@@ -156,16 +156,12 @@ class TriggerConnection:
         return Cursor()
 
 
-@pytest.mark.parametrize('retire_enrichment', [False, True])
-async def test_governance_audits_actual_trigger_values_and_rollback_fields(retire_enrichment) -> None:
+async def test_governance_audits_actual_trigger_values_and_rollback_fields() -> None:
     before = {'id':str(uuid4()), 'updatedAt':'2026-10-15T00:00:00+00:00', 'tags':['tier_skim'],
-              'distilledTier':'skim', 'enrichmentStatus':'pending',
-              'enrichmentNextRetryAt':'2026-10-15T01:00:00+00:00'}
+              'distilledTier':'skim'}
     requested = {'tags':['tier_skim','external_reading'],'distilledTier':'deep_read'}
     after = {**before,**requested,'tags':['external_reading','tier_deep_read'],
              'updatedAt':'2026-10-15T02:00:00+00:00'}
-    if retire_enrichment:
-        after.update(enrichmentStatus=None,enrichmentNextRetryAt=None)
     op = {'table':'summaries','id':before['id'],'reason':'verified_legacy_external_reading',
           'expectedUpdatedAt':before['updatedAt'],'before':before,'after':requested}
     conn = TriggerConnection(before,after)
@@ -173,16 +169,10 @@ async def test_governance_audits_actual_trigger_values_and_rollback_fields(retir
     audit = conn.audits[0]
     assert audit['after']['tags']==after['tags']
     assert audit['requestedAfter']==requested
-    if retire_enrichment:
-        assert audit['before']['enrichmentStatus']=='pending'
-        assert audit['after']['enrichmentStatus'] is None
-        assert audit['after']['enrichmentNextRetryAt'] is None
     restored = {**before,'updatedAt':'2026-10-15T03:00:00+00:00'}
     rollback = TriggerConnection(after,restored,audit)
     assert await g.apply_one(rollback,'actor','batch',op,rollback=True)=='rolled_back'
     assert rollback.audits[0]['after']['tags']==before['tags']
-    if retire_enrichment:
-        assert rollback.audits[0]['after']['enrichmentStatus']=='pending'
 
 
 @pytest.mark.parametrize('later_change', [None,'tags','version'])

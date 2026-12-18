@@ -12,10 +12,6 @@ def test_settings_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         "AI_ENGINE_ADAPTER",
         "AI_ENGINE_OPENAPI_ENABLED",
         "AI_JOB_MAX_CONCURRENCY",
-        "LLM_RECOVERY_INTERVAL_SECONDS",
-        "LLM_RECOVERY_LIMIT",
-        "RADAR_ENRICHMENT_RECOVERY_INTERVAL_SECONDS",
-        "RADAR_ENRICHMENT_CONCURRENCY",
         "FACT_REVIEW_TIMEOUT_SECONDS",
         "SHARE_WORKER_ENABLED",
         "RADAR_TICK_SECONDS",
@@ -27,10 +23,6 @@ def test_settings_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.research.ai_job_max_concurrency == 2
     assert settings.research.fact_review_timeout_base_seconds == 300
     assert settings.workers.share_worker_enabled is True
-    assert settings.workers.llm_recovery_interval_seconds == 600.0
-    assert settings.workers.llm_recovery_limit == 50
-    assert settings.workers.enrichment_recovery_interval_seconds == 60.0
-    assert settings.workers.enrichment_concurrency == 2
     assert settings.workers.radar_tick_seconds == 60.0
 
 
@@ -38,20 +30,12 @@ def test_settings_read_live_monkeypatch_and_clamp(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("AI_ENGINE_ADAPTER", "fake")
     monkeypatch.setenv("AI_ENGINE_OPENAPI_ENABLED", "true")
     monkeypatch.setenv("AI_JOB_MAX_CONCURRENCY", "0")
-    monkeypatch.setenv("LLM_RECOVERY_INTERVAL_SECONDS", "12")
-    monkeypatch.setenv("LLM_RECOVERY_LIMIT", "-5")
-    monkeypatch.setenv("RADAR_ENRICHMENT_RECOVERY_INTERVAL_SECONDS", "5")
-    monkeypatch.setenv("RADAR_ENRICHMENT_CONCURRENCY", "invalid")
     monkeypatch.setenv("RADAR_TICK_SECONDS", "2")
     monkeypatch.setenv("SHARE_WORKER_ENABLED", "0")
 
     assert settings.api.adapter == "fake"
     assert settings.api.openapi_enabled is True
     assert settings.research.ai_job_max_concurrency == 1
-    assert settings.workers.llm_recovery_interval_seconds == 300.0
-    assert settings.workers.llm_recovery_limit == 1
-    assert settings.workers.enrichment_recovery_interval_seconds == 30.0
-    assert settings.workers.enrichment_concurrency == 2
     assert settings.workers.radar_tick_seconds == 15.0
     assert settings.workers.share_worker_enabled is False
 

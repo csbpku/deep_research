@@ -2,14 +2,13 @@ import { SEARCH_STALENESS_BOOST, STALENESS_THRESHOLDS } from './staleness-policy
 import { describe, expect, it } from 'vitest';
 
 import { buildSearchSql, shapeSearchRow } from './query';
-import { RADAR_PUBLIC_REVIEW_SQL } from '../radar/visibility';
 
 describe('buildSearchSql public and knowledge contracts', () => {
-  it('uses stored score validity and the unchanged public review predicate', () => {
+  it('uses stored score validity and tier redaction predicate', () => {
     const { rowsSql } = buildSearchSql({ q: 'repository', type: 'radar', page: 1, perPage: 20 });
     expect(rowsSql).toContain('s."isPublicScoreValid"');
-    expect(rowsSql).toContain(RADAR_PUBLIC_REVIEW_SQL);
-    expect(rowsSql).toContain('radar_search_body(s.body, s."distilledTier", s."contentReviewStatus", s.tags)');
+    expect(rowsSql).toContain(`s."distilledTier" IN ('skim','collection','deep_read')`);
+    expect(rowsSql).toContain('radar_search_body(s.body, s."distilledTier", s.tags)');
   });
 
   it('ranks stale judgements before paging using the shared staleness policy', () => {

@@ -172,8 +172,6 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
         timelinessScore: true,
         sourceQualityScore: true,
         distilledScore: true,
-        selectionReason: true,
-        sortOrder: true,
         syncRunId: true,
         source: true,
         sharedBy: { select: { id: true, name: true } },

@@ -16,7 +16,6 @@ from uuid import UUID
 
 from ai_engine.radar import repair
 from ai_engine.radar.distilled_scorer import SERIAL_KEYS
-from ai_engine.radar.enrichment_contract import is_enrichment_ready
 from ai_engine.radar.score_validity import has_public_radar_score
 from ai_engine.radar.title_quality import is_navigation_title
 
@@ -127,14 +126,12 @@ def audit_row(row: dict[str, Any], *, now: datetime, protections: list[str],
     external = 'external_reading' in (row.get('tags') or [])
     issues = []
     if not scored:
-        if any(row.get(k) is not None for k in ('distilledTotal', 'distilledTier', 'distilledTargetTier')):
+        if any(row.get(k) is not None for k in ('distilledTotal', 'distilledTier')):
             issues.append('无有效评分却有展示分数或等级')
     else:
         target, delivered = score.get('tier'), row.get('distilledTier')
-        if row.get('distilledTargetTier') not in (None, target):
-            issues.append('目标等级与评分矛盾')
-        if delivered != target and not (target in {'collection', 'deep_read'} and delivered == 'skim'
-                                         and not external):
+        expected_delivered = 'deep_read' if target == 'collection' else target
+        if delivered != expected_delivered:
             issues.append('交付等级与评分矛盾')
         expected = score.get('tierScore') if score.get('tierScore') is not None else score.get('total')
         if not _number(row.get('distilledTotal')) or abs(row['distilledTotal'] - expected) > 0.02:
@@ -145,7 +142,7 @@ def audit_row(row: dict[str, Any], *, now: datetime, protections: list[str],
             issues.append('评分配置不一致或缺失')
     check('score_fields', 'invalid' if issues else 'passed' if scored else 'not_applicable',
           {'issues': issues, **{k: row.get(k) for k in
-                             ('distilledTotal', 'distilledTier', 'distilledTargetTier', 'distilledProfile')}},
+                             ('distilledTotal', 'distilledTier', 'distilledProfile')}},
           '复核后条件写入展示字段，保留有效评分' if issues else '')
     meta = row.get('originalMeta')
     meta = meta if isinstance(meta, dict) else {}
@@ -170,31 +167,21 @@ def audit_row(row: dict[str, Any], *, now: datetime, protections: list[str],
                      'hashMatch': row.get('originalSha256') == hashlib.sha256(original.encode()).hexdigest()}
         check('cached_original', 'passed' if all(integrity.values()) else 'invalid', integrity,
               '' if all(integrity.values()) else '核对缓存与元数据；不可将该缓存作为完整性证明')
-    target = score.get('tier') or row.get('distilledTargetTier') or row.get('distilledTier')
+    target = score.get('tier') or row.get('distilledTier')
     if external:
         check('reading_path', 'passed' if _url(row.get('canonicalUrl')) else 'invalid',
               {'mode': 'external', 'cacheAndOldReviewsRequired': False})
     elif target not in {'collection', 'deep_read'}:
         check('reading_path', 'not_applicable', {'mode': 'skim_or_pending'})
     else:
-        ready = is_enrichment_ready(enrichment_status=row.get('enrichmentStatus'),
-                                    reader_quality_status=row.get('readerQualityStatus'),
-                                    original_kind=row.get('originalKind'), original_meta=meta)
-        usable = ready and bool(original) and row.get('contentReviewStatus') == 'approved'
-        check('reading_path', 'passed' if usable else 'missing',
-              {'mode': 'server', 'sourceContractReady': ready, 'cachedBodyPresent': bool(original),
-               **{k: row.get(k) for k in ('enrichmentStatus', 'readerQualityStatus', 'contentReviewStatus',
-                                         'renderReviewStatus')}},
-              '' if usable else '验证原文后迁移外部阅读，或补齐站内阅读门槛；不改写旧审核结果')
+        check('reading_path', 'passed' if _url(row.get('canonicalUrl')) else 'invalid',
+              {'mode': 'browser_fallback', 'cachedBodyPresent': bool(original)})
     active = row.get('status') in {'candidate', 'published'}
     # Mirrors default list gate, not a claim that an HTTP/browser request passed.
     reader_item = (row.get('originalKind') not in {'github_issue', 'github_pr', 'github_release'}
                    and not any(s in str(row.get('canonicalUrl')) for s in ('/issues/', '/pull/', '/releases/tag/')))
     visible = bool(active and reader_item and lineage_ok and row.get('distilledTier') in TIERS - {'noise'}
-                   and (row.get('source') == 'user' or (has_public_radar_score(row)
-                        and (row.get('distilledTier') == 'skim' or external or (
-                            row.get('enrichmentStatus') == row.get('readerQualityStatus') == 'ready'
-                            and row.get('contentReviewStatus') == 'approved')))))
+                   and (row.get('source') == 'user' or has_public_radar_score(row)))
     blocked = []
     if not active:
         blocked.append('非活跃状态')

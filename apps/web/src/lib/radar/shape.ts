@@ -61,36 +61,14 @@ export type RadarCandidateShape = {
   sourceQualityScore: number | null;
   distilledScore: DistilledScore | null;
   summaryDate: string;
-  selectionReason: string | null;
-  sortOrder: number | null;
   sharedBy: { id: string; name: string } | null;
   feedbackCounts: RadarFeedbackCount;
   myFeedbacks: RadarFeedbackType[];
   commentCount: number;
-  // Phase 2A deep-dive: original source + enrichment metadata. Optional
-  // — pre-Phase-0 rows will be null across the board.
   originalKind: string | null;
   originalMarkdown: string | null;
   originalMeta: unknown;
-  readerQualityStatus: string | null;
-  readerQualityDetails: unknown;
-  contentReviewStatus: string | null;
-  contentReviewDetails: unknown;
-  contentReviewRound: number;
-  renderReviewStatus: string | null;
-  renderReviewRound: number;
   githubItemMeta: RadarGithubItemMeta | null;
-  repoSummary: string | null;
-  highlights: {
-    summary: string;
-    highlights: string[];
-    keyQuote: string | null;
-  } | null;
-  arxivAnalysis: RadarArxivAnalysis | null;
-  // Phase 2B deep-dive: arxiv paper parsed structure.
-  tldr: string | null;
-  sections: Array<{ title: string; level: number; startOffset: number; page?: number }> | null;
-  figures: Array<{ page: number; caption?: string; dataUrl?: string }> | null;
   authors: string[];
   topics: Array<{ id: string; slug: string; name: string; tier: string }>;
   issues: Array<{ id: string; title: string; kind: 'event' | 'problem'; importanceScore: number; topic: { id: string; slug: string; name: string } }>;
@@ -137,26 +115,11 @@ export function shapeCandidate(input: {
     sourceQualityScore: number | null;
     distilledScore: unknown;
     distilledTier?: string | null;
-    selectionReason: string | null;
-    sortOrder: number | null;
     syncRunId: string | null;
     source?: string;
     originalKind?: string | null;
     originalMarkdown?: string | null;
     originalMeta?: unknown;
-    readerQualityStatus?: string | null;
-    readerQualityDetails?: unknown;
-    contentReviewStatus?: string | null;
-    contentReviewDetails?: unknown;
-    contentReviewRound?: number;
-    renderReviewStatus?: string | null;
-    renderReviewRound?: number;
-    repoSummary?: string | null;
-    highlights?: unknown;
-    arxivAnalysis?: unknown;
-    tldr?: string | null;
-    sections?: unknown;
-    figures?: unknown;
     authors?: string[];
     sharedBy?: { id: string; name: string } | null;
     syncRun?: {
@@ -175,15 +138,9 @@ export function shapeCandidate(input: {
   const s = input.summary;
   const counts = input.feedbackCounts ?? emptyFeedbackCounts();
   const mine = input.myFeedbacks ?? [];
-  const externalReading = s.tags.includes('external_reading');
-  // A public summary does not imply permission to expose its cached source.
-  // Keep this policy at the shared serializer so list/detail/admin consumers
-  // cannot leak the body through an excerpt or enrichment field.
   const redactCachedContent = redactsRadarCachedContent(s);
   const excerpt = excerptOf(redactCachedContent ? s.interpretation ?? '' : s.body, 1200);
   const distilledScore = parseDistilledScore(s.distilledScore);
-  const highlights = parseHighlights(s.highlights);
-  const arxivAnalysis = parseArxivAnalysis(s.arxivAnalysis);
   const githubItemMeta = parseGithubItemMeta(s.originalMeta);
   return {
     id: s.id,
@@ -214,8 +171,6 @@ export function shapeCandidate(input: {
     sourceQualityScore: s.sourceQualityScore,
     distilledScore,
     summaryDate: s.summaryDate.toISOString().slice(0, 10),
-    selectionReason: s.selectionReason,
-    sortOrder: s.sortOrder,
     sharedBy: s.sharedBy ?? null,
     feedbackCounts: counts,
     myFeedbacks: mine,
@@ -223,39 +178,12 @@ export function shapeCandidate(input: {
     originalKind: s.originalKind ?? null,
     originalMarkdown: redactCachedContent ? null : s.originalMarkdown ?? null,
     originalMeta: redactCachedContent ? null : sanitizeOriginalMeta(s.originalMeta ?? null),
-    readerQualityStatus: externalReading ? null : s.readerQualityStatus ?? null,
-    readerQualityDetails: externalReading ? null : s.readerQualityDetails ?? null,
-    contentReviewStatus: externalReading ? null : s.contentReviewStatus ?? null,
-    // Review findings carry raw body slices as evidence; hide them whenever
-    // the cached source itself is hidden from this reader.
-    contentReviewDetails: externalReading || redactCachedContent ? null : s.contentReviewDetails ?? null,
-    contentReviewRound: externalReading ? 0 : s.contentReviewRound ?? 0,
-    renderReviewStatus: externalReading ? null : s.renderReviewStatus ?? null,
-    renderReviewRound: externalReading ? 0 : s.renderReviewRound ?? 0,
     githubItemMeta: redactCachedContent ? null : githubItemMeta,
-    repoSummary: redactCachedContent ? null : s.repoSummary ?? null,
-    highlights: redactCachedContent ? null : highlights,
-    arxivAnalysis: redactCachedContent ? null : arxivAnalysis,
-    tldr: redactCachedContent ? null : s.tldr ?? null,
-    sections: !redactCachedContent && Array.isArray(s.sections)
-      ? (s.sections as Array<{ title: string; level: number; startOffset: number; page?: number }>)
-      : null,
-    figures: !redactCachedContent && Array.isArray(s.figures)
-      ? (s.figures as Array<{ page: number; caption?: string; dataUrl?: string }>)
-      : null,
     authors: !redactCachedContent && Array.isArray(s.authors) ? s.authors : [],
     topics: (s.topicLinks ?? []).map((tl) => tl.topic),
     issues: (s.issueCandidates ?? []).map((ic) => ic.issue),
   };
 }
-
-export type RadarArxivAnalysis = {
-  tldr: string;
-  motivation: string;
-  method: string;
-  result: string;
-  conclusion: string;
-};
 
 export type RadarGithubItemMeta = {
   kind: 'issue' | 'pr' | 'release';
@@ -326,22 +254,6 @@ export function parseGithubItemMeta(value: unknown): RadarGithubItemMeta | null 
   };
 }
 
-export function parseArxivAnalysis(value: unknown): RadarArxivAnalysis | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const raw = value as Record<string, unknown>;
-  const text = (key: keyof RadarArxivAnalysis) =>
-    typeof raw[key] === 'string' ? raw[key].trim() : '';
-  const analysis = {
-    tldr: text('tldr'),
-    motivation: text('motivation'),
-    method: text('method'),
-    result: text('result'),
-    conclusion: text('conclusion'),
-  };
-  return Object.values(analysis).some(Boolean) ? analysis : null;
-}
-
-/** Accept current camelCase scores and the snake_case payload written by early v2 syncs. */
 export function parseDistilledScore(value: unknown): DistilledScore | null {
   const current = DistilledScoreSchema.safeParse(value);
   if (current.success) return current.data;
@@ -382,21 +294,6 @@ export function parseDistilledScore(value: unknown): DistilledScore | null {
   };
   const legacy = DistilledScoreSchema.safeParse(normalized);
   return legacy.success ? legacy.data : null;
-}
-
-export function parseHighlights(value: unknown): RadarCandidateShape['highlights'] {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const raw = value as Record<string, unknown>;
-  const points = Array.isArray(raw.highlights)
-    ? raw.highlights.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    : [];
-  const summary = typeof raw.summary === 'string' ? raw.summary.trim() : '';
-  const keyQuoteRaw = raw.key_quote ?? raw.keyQuote;
-  const keyQuote = typeof keyQuoteRaw === 'string' && keyQuoteRaw.trim()
-    ? keyQuoteRaw.trim()
-    : null;
-  if (!summary && points.length === 0 && !keyQuote) return null;
-  return { summary, highlights: points, keyQuote };
 }
 
 /** 取前 N 个字符；保留换行前的整段语义边界（句号/问号/感叹号/换行）。 */

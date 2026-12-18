@@ -40,10 +40,6 @@ type Candidate = {
     title: string;
     url: string;
     interpretation: string | null;
-    tldr: string | null;
-    repoSummary: string | null;
-    arxivAnalysis: unknown;
-    highlights: unknown;
     originalKind: string | null;
   };
 };
@@ -308,7 +304,7 @@ export function TopicProposalsTab() {
                                     <Typography variant="body2" sx={{ fontWeight: 500 }}>{candidate.summary.title}</Typography>
                                     <Typography variant="metadata" color="text.secondary">{sourceLabel(candidate.summary.url)}</Typography>
                                   </Box>
-                                  <Typography component="span" variant="metadata" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>{candidate.evidence || candidate.summary.interpretation || candidate.summary.tldr || '暂无提取证据，请打开原文核对。'}</Typography>
+                                  <Typography component="span" variant="metadata" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>{candidate.evidence || candidate.summary.interpretation || '暂无提取证据，请打开原文核对。'}</Typography>
                                 </Box>
                               )}
                             />

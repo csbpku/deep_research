@@ -13,10 +13,10 @@ const fallbackCandidate = {
   url: 'https://example.com/knowledge-reuse',
   excerpt: '来源摘录只提供背景，不能自动成为用户自己的判断。',
   interpretation: 'AI 摘要：需要用独立实验确认来源中的性能主张。',
-  scoreReason: null, distilledScore: null, tier: 'deep_read', selectionReason: null,
+  scoreReason: null, distilledScore: null, tier: 'deep_read',
   sourceType: 'rss', sourceName: '隔离验收来源', originalKind: 'article',
   tags: [], status: 'published', publishedAt: null, crawledAt: '2026-10-20T00:00:00Z',
-  relevanceScore: null, timelinessScore: null, sourceQualityScore: null, sortOrder: null,
+  relevanceScore: null, timelinessScore: null, sourceQualityScore: null,
   commentCount: 0, topics: [], issues: [], feedbackCounts: zeroCounts, myFeedbacks: [],
 };
 type RadarFixture = Omit<typeof fallbackCandidate, 'interpretation'> & { interpretation: string | null };

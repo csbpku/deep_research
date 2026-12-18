@@ -26,14 +26,6 @@ COALESCE((
             s."source" = 'daily' AND s."syncRunId" IS NOT NULL
             AND s."distilledScore" IS NOT NULL
             AND {RADAR_PUBLIC_SCORE_SQL}
-            AND (
-                'external_reading' = ANY(s."tags")
-                OR (
-                    s."enrichmentStatus" = 'ready'
-                    AND s."readerQualityStatus" = 'ready'
-                    AND s."contentReviewStatus" = 'approved'
-                )
-            )
         )
     )
 ), false)

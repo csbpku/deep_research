@@ -31,7 +31,6 @@ import {
 import { ERROR_CODES } from '@deep-research/shared/errors';
 import { RADAR_JUDGMENT_FEEDBACK_TYPES, SUMMARY_STATUS } from '@deep-research/shared/states';
 import { RADAR_LIST_ORDER_BY } from '../../../lib/radar/judgment-score';
-import { RADAR_PUBLIC_REVIEW_WHERE } from '../../../lib/radar/visibility';
 
 export const GET = apiHandler<[NextRequest]>(async (req) => {
   const requestId = withRequestId(req.headers);
@@ -154,17 +153,7 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
         source: 'daily',
         syncRunId: { not: null },
         isPublicScoreValid: true,
-        OR: [
-          { distilledTier: 'skim' },
-          {
-            distilledTier: { in: ['collection', 'deep_read'] },
-            tags: { has: 'external_reading' },
-          },
-          {
-            distilledTier: { in: ['collection', 'deep_read'] },
-            ...RADAR_PUBLIC_REVIEW_WHERE,
-          },
-        ],
+        distilledTier: { in: ['skim', 'collection', 'deep_read'] },
       },
     ],
   };
@@ -291,18 +280,8 @@ export const GET = apiHandler<[NextRequest]>(async (req) => {
         sourceQualityScore: true,
         distilledScore: true,
         distilledTier: true,
-        selectionReason: true,
-        sortOrder: true,
         syncRunId: true,
         source: true,
-        enrichmentStatus: true,
-        readerQualityStatus: true,
-        readerQualityDetails: true,
-        contentReviewStatus: true,
-        contentReviewRound: true,
-        contentReviewDetails: true,
-        renderReviewStatus: true,
-        renderReviewRound: true,
         sharedBy: { select: { id: true, name: true } },
         syncRun: {
           select: {

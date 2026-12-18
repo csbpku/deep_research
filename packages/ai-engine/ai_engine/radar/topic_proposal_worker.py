@@ -83,16 +83,9 @@ def _prompt(rows: list[dict[str, Any]], *, cluster_hint: str | None = None) -> s
     ])
     for row in rows:
         evidence = []
-        for key in ("interpretation", "tldr", "repoSummary"):
-            value = str(row.get(key) or "").strip()
-            if value:
-                evidence.append(value[:500])
-        analysis = row.get("arxivAnalysis")
-        if isinstance(analysis, dict):
-            evidence.extend(str(analysis.get(k) or "")[:350] for k in ("tldr", "motivation", "result"))
-        highlights = row.get("highlights")
-        if isinstance(highlights, list):
-            evidence.extend(str(item)[:250] for item in highlights[:3])
+        interp = str(row.get("interpretation") or "").strip()
+        if interp:
+            evidence.append(interp[:500])
         text = " | ".join(part for part in evidence if part)[:600]
         tags = row.get("tags")
         tag_text = ""
@@ -102,7 +95,7 @@ def _prompt(rows: list[dict[str, Any]], *, cluster_hint: str | None = None) -> s
                 tag_text = "，标签：" + ",".join(topic_tags[:8])
         lines.append(
             f"[{row['id']}] 标题：{str(row.get('title') or '')[:300]}\n"
-            f"发布方：{row['sourceKey']}{tag_text}\n证据：{text or '无 enrichment，仅有标题'}"
+            f"发布方：{row['sourceKey']}{tag_text}\n证据：{text or '仅有标题与元数据'}"
         )
     return "\n".join(lines)
 
@@ -112,8 +105,7 @@ async def _fetch_rows(pool: Any, since: datetime, limit: int) -> list[dict[str, 
         rows = await (
             await conn.execute(
                 """
-                SELECT "id", "title", "url", "originalKind", "interpretation", "tldr",
-                       "repoSummary", "arxivAnalysis", "highlights", "tags"
+                SELECT "id", "title", "url", "originalKind", "interpretation", "tags"
                 FROM "summaries"
                 WHERE "status" IN ('candidate', 'published')
                   AND ("publishedAt" >= %s OR "createdAt" >= %s)

@@ -53,8 +53,6 @@ interface RadarCandidate {
   timelinessScore: number | null;
   sourceQualityScore: number | null;
   distilledScore: DistilledScore | null;
-  selectionReason: string | null;
-  sortOrder: number | null;
   feedbackCounts: RadarFeedbackCounts;
   myFeedbacks: RadarFeedbackType[];
   commentCount: number;
@@ -191,9 +189,6 @@ export function RadarCandidateCard({
         {isAdminQueue ? <StatusBadge kind="radar" value={candidate.status} /> : null}
         {showPipelinePending ? (
           <Chip size="small" label="内容管线待处理" sx={{ color: 'warning.main', bgcolor: 'var(--dr-color-warning-container)' }} />
-        ) : null}
-        {isAdminQueue && candidate.sortOrder !== null ? (
-          <Typography variant="metadata" color="text.secondary">#{candidate.sortOrder}</Typography>
         ) : null}
         {/* 读者判断新旧看的是原文发布时间；入库时间只在没有发布时间时兜底，
             并通过 title 保留完整入库时间供排障使用。 */}

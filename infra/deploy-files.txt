@@ -1,6 +1,5 @@
 docker-compose.yml
 docker-compose.registry.yml
-docker-compose.registry-render-review.yml
 docker-compose.certbot.yml
 docker-compose.radar-repair.yml
 certbot.Dockerfile

@@ -34,7 +34,6 @@ class WorkerSpec:
     name: str
     enabled: Callable[[], bool]
     runner: Callable[[], Coroutine[Any, Any, None]]
-    legacy_enrichment_only: bool = False
 
 
 def seconds_until_next_radar_window(
@@ -101,23 +100,6 @@ def radar_polling_interval_minutes(source_type: str, config: Mapping[str, Any]) 
     if explicit is not None and explicit > 0:
         return max(5, min(explicit, 24 * 60))
     return RADAR_DEFAULT_TIER_MINUTES.get(source_type, 60)
-
-
-def llm_recovery_interval_seconds() -> float:
-    return settings.workers.llm_recovery_interval_seconds
-
-
-def llm_recovery_limit() -> int:
-    return settings.workers.llm_recovery_limit
-
-
-def enrichment_recovery_interval_seconds() -> float:
-    return settings.workers.enrichment_recovery_interval_seconds
-
-
-def enrichment_worker_count() -> int:
-    """Return the number of independent durable enrichment consumers."""
-    return settings.workers.enrichment_concurrency
 
 
 async def share_submission_worker_loop(app_instance: FastAPI) -> None:
@@ -376,181 +358,6 @@ async def radar_sync_loop(app_instance: FastAPI) -> None:
     await radar_tiered_sync_loop(app_instance)
 
 
-async def enrichment_recovery_loop(app_instance: FastAPI) -> None:
-    """Reclaim crashed enrichment leases independently of long source calls."""
-    from ai_engine.radar.enrichment_worker import recover_expired_enrichment_leases
-
-    interval = enrichment_recovery_interval_seconds()
-    limit = llm_recovery_limit()
-    log = structlog.get_logger("ai_engine.radar.enrichment_recovery")
-    log.info(
-        "ai-engine.radar.enrichment_recovery.started",
-        interval_seconds=interval,
-        limit=limit,
-    )
-    while True:
-        try:
-            recovered = await recover_expired_enrichment_leases(
-                app_instance.state.db_pool,
-                limit=limit,
-            )
-            if recovered:
-                log.info(
-                    "ai-engine.radar.enrichment_recovery.completed",
-                    recovered=recovered,
-                )
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.warning(
-                "ai-engine.radar.enrichment_recovery.failed",
-                error_type=type(exc).__name__,
-                error_message=str(exc)[:500],
-            )
-        try:
-            await asyncio.sleep(interval)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.warning(
-                "ai-engine.radar.enrichment_recovery.sleep_failed",
-                error_type=type(exc).__name__,
-            )
-
-
-async def llm_recovery_loop(app_instance: FastAPI) -> None:
-    """Retry recoverable radar work after a temporary local/network outage."""
-    from ai_engine.radar.candidate_postprocessor import score_missing_candidates
-    from ai_engine.radar.content_pending_recovery import (
-        recover_content_pending_candidates,
-    )
-    from ai_engine.radar.enrichment_worker import run_enrichment_for_pending
-
-    interval = llm_recovery_interval_seconds()
-    limit = llm_recovery_limit()
-    worker_count = enrichment_worker_count()
-    consumer_idle_interval = min(30.0, enrichment_recovery_interval_seconds())
-    log = structlog.get_logger("ai_engine.llm_recovery")
-    log.info(
-        "ai-engine.llm_recovery.started",
-        interval_seconds=interval,
-        limit=limit,
-        enrichment_workers=worker_count,
-    )
-
-    stats = {"enriched": 0}
-    stats_lock = asyncio.Lock()
-
-    async def _enrichment_consumer(worker_index: int) -> None:
-        while True:
-            try:
-                completed_ids: list[str] = []
-                enriched = await run_enrichment_for_pending(
-                    app_instance.state.db_pool,
-                    limit=1,
-                    concurrency=1,
-                    completed_ids=completed_ids,
-                )
-                if enriched:
-                    rescored = await score_missing_candidates(
-                        app_instance.state.db_pool,
-                        limit=len(completed_ids),
-                        summary_ids=tuple(completed_ids),
-                        rescore=True,
-                    )
-                    async with stats_lock:
-                        stats["enriched"] += enriched
-                    log.info(
-                        "ai-engine.llm_recovery.enrichment_rescored",
-                        worker_index=worker_index,
-                        enriched=enriched,
-                        rescored=rescored,
-                    )
-                else:
-                    await asyncio.sleep(consumer_idle_interval)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                log.warning(
-                    "ai-engine.llm_recovery.enrichment_consumer_failed",
-                    worker_index=worker_index,
-                    error_type=type(exc).__name__,
-                    error_message=str(exc)[:500],
-                )
-                await asyncio.sleep(consumer_idle_interval)
-
-    consumers = [
-        asyncio.create_task(
-            _enrichment_consumer(index),
-            name=f"radar-enrichment-consumer-{index}",
-        )
-        for index in range(worker_count)
-    ]
-    try:
-        while True:
-            try:
-                lock = getattr(app_instance.state, "radar_sync_lock", None)
-                if lock is None:
-                    raise RuntimeError("radar sync lock is not initialized")
-                async with lock:
-                    content_recovery = await recover_content_pending_candidates(
-                        app_instance.state.db_pool,
-                    )
-                    scored = await score_missing_candidates(
-                        app_instance.state.db_pool,
-                        limit=limit,
-                    )
-                async with stats_lock:
-                    enriched = stats["enriched"]
-                    stats["enriched"] = 0
-                log.info(
-                    "ai-engine.llm_recovery.completed",
-                    interval_seconds=interval,
-                    limit=limit,
-                    scored=scored,
-                    enriched=enriched + content_recovery.enriched,
-                    content_recovery=content_recovery.to_dict(),
-                    rescored=0,
-                    enrichment_workers=worker_count,
-                )
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                log.warning(
-                    "ai-engine.llm_recovery.failed",
-                    error_type=type(exc).__name__,
-                    error_message=str(exc)[:500],
-                    interval_seconds=interval,
-                )
-            try:
-                await asyncio.sleep(interval)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                log.warning(
-                    "ai-engine.llm_recovery.sleep_failed",
-                    error_type=type(exc).__name__,
-                )
-    finally:
-        for consumer in consumers:
-            consumer.cancel()
-        await asyncio.gather(*consumers, return_exceptions=True)
-
-
-async def render_review_loop(app_instance: FastAPI) -> None:
-    """Run real-browser review after content review queues an enriched row."""
-    from ai_engine.radar.render_review_worker import render_review_loop as run_loop
-
-    await run_loop(app_instance.state.db_pool)
-
-
-async def review_reconciliation_loop(app_instance: FastAPI) -> None:
-    """Converge persisted high-value radar review state after restarts."""
-    from ai_engine.radar.review_reconciliation import review_reconciliation_loop as run_loop
-
-    await run_loop(app_instance.state.db_pool)
-
-
 async def evidence_reconciliation_loop(app_instance: FastAPI) -> None:
     """Finish claim-scoped evidence handoffs after the browser is gone."""
     from ai_engine.evidence_reconciliation import reconciliation_loop
@@ -658,7 +465,6 @@ def build_worker_specs(
     *,
     run_ai_job_once: Callable[[JobStore, Any, str], Awaitable[Any]],
     review_one_item: Callable[[JobStore, ReviewWorkItem], Awaitable[None]],
-    enrichment_enabled: bool | None = None,
     share_submission_worker_loop: Callable[[FastAPI], Coroutine[Any, Any, None]] | None = None,
 ) -> list[WorkerSpec]:
     """Build the full declarative list of background worker specs."""
@@ -666,10 +472,8 @@ def build_worker_specs(
         personal_knowledge_index_enabled,
         personal_knowledge_index_worker_loop,
     )
-    from ai_engine.radar.runtime_flags import radar_enrichment_enabled
 
     share_loop = share_submission_worker_loop or globals()["share_submission_worker_loop"]
-    enrich_active = radar_enrichment_enabled() if enrichment_enabled is None else enrichment_enabled
     w = settings.workers
     specs: list[WorkerSpec] = [
         WorkerSpec(
@@ -706,30 +510,6 @@ def build_worker_specs(
             name="radar-sync-cron",
             enabled=lambda: w.radar_sync_cron_enabled,
             runner=lambda: radar_sync_loop(app_instance),
-        ),
-        WorkerSpec(
-            name="radar-enrichment-recovery",
-            enabled=lambda: enrich_active and w.radar_enrichment_recovery_enabled,
-            runner=lambda: enrichment_recovery_loop(app_instance),
-            legacy_enrichment_only=True,
-        ),
-        WorkerSpec(
-            name="llm-recovery",
-            enabled=lambda: enrich_active and w.llm_recovery_enabled,
-            runner=lambda: llm_recovery_loop(app_instance),
-            legacy_enrichment_only=True,
-        ),
-        WorkerSpec(
-            name="radar-render-review",
-            enabled=lambda: enrich_active and w.radar_render_review_enabled,
-            runner=lambda: render_review_loop(app_instance),
-            legacy_enrichment_only=True,
-        ),
-        WorkerSpec(
-            name="radar-review-reconciliation",
-            enabled=lambda: enrich_active and w.radar_review_reconciliation_enabled,
-            runner=lambda: review_reconciliation_loop(app_instance),
-            legacy_enrichment_only=True,
         ),
         WorkerSpec(
             name="radar-submission-worker",

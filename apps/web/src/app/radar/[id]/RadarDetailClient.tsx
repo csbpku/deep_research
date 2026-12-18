@@ -45,7 +45,6 @@ export interface RadarDetail {
   interpretation: string | null;
   scoreReason: string | null;
   distilledScore: DistilledScore | null;
-  selectionReason: string | null;
   feedbackCounts: RadarFeedbackCounts;
   myFeedbacks: RadarFeedbackType[];
   isAuthenticated: boolean;

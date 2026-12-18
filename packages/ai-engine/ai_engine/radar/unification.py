@@ -37,7 +37,7 @@ MAX_CALLS_PER_ITEM = 2
 JSON_FIELDS = {'distilledScore', 'originalMeta'}
 FIELDS = set(g.SUMMARY_FIELDS) | {'body', 'scoreVersion', 'scoreReason', 'originalMeta',
     'originalMarkdown', 'originalBytes', 'originalSha256', 'contentSha256',
-    'originalFetchedAt', 'enrichmentStatus', 'enrichmentNextRetryAt'}
+    'originalFetchedAt'}
 
 
 def cache_anomaly(row: dict[str, Any]) -> bool:
@@ -58,8 +58,7 @@ def version_changes(row: dict[str, Any]) -> dict[str, Any]:
     score = row.get('distilledScore') or {}
     if not r.has_score(row) or score.get('tier') != 'collection':
         return {}
-    return {'distilledScore': {**score, 'tier': 'deep_read'},
-            'distilledTargetTier': 'deep_read', 'distilledTier': 'deep_read'}
+    return {'distilledScore': {**score, 'tier': 'deep_read'}, 'distilledTier': 'deep_read'}
 
 
 def taxonomy_only(old: dict[str, Any], new: dict[str, Any]) -> bool:
@@ -74,11 +73,7 @@ def reading_changes(row: dict[str, Any]) -> dict[str, Any]:
     tags = [t for t in row.get('tags') or [] if not t.startswith('tier_')]
     if 'external_reading' not in tags:
         tags.append('external_reading')
-    changes: dict[str, Any] = {'tags': tags + ['tier_' + tier], 'distilledTier': tier,
-                              'distilledTargetTier': tier}
-    if row.get('enrichmentStatus') in {'pending', 'retryable', 'manual'}:
-        changes.update(enrichmentStatus=None, enrichmentNextRetryAt=None)
-    return changes
+    return {'tags': tags + ['tier_' + tier], 'distilledTier': tier}
 
 
 async def snapshot(pool: Any, actor: str, directory: Path, *, review_legacy_noise: bool = False,
@@ -91,7 +86,7 @@ async def snapshot(pool: Any, actor: str, directory: Path, *, review_legacy_nois
             await conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
             actor = await g.verify_admin(conn, actor)
             rows = [dict(x) for x in await (await conn.execute('''SELECT s.id,s.title,s."canonicalUrl",s."updatedAt",s."createdAt",
-                s.tags,s.status,s."distilledScore",s."distilledTier",s."distilledTargetTier",
+                s.tags,s.status,s."distilledScore",s."distilledTier",
                 s."userNote"<>'' AS "directNote",s."sharedByUserId" IS NOT NULL AS "directShare",
                 md5(to_jsonb(s)::text) fingerprint
                 FROM summaries s WHERE ''' + r.SCOPE_SQL + ' ORDER BY s."createdAt" DESC,s.id')).fetchall()]
@@ -239,16 +234,14 @@ async def rollback(pool: Any, actor: str, audit_id: str, *, scores_only: bool = 
                 original = restore.get('distilledScore')
                 if not isinstance(original, dict) or original.get('tier') == 'noise':
                     raise ValueError('score-only restoration is restricted to originally retained scores')
-                score_fields = {'distilledScore', 'distilledTotal', 'distilledTier', 'distilledTargetTier',
+                score_fields = {'distilledScore', 'distilledTotal', 'distilledTier',
                                 'distilledProfile', 'scoreVersion', 'scoreReason'}
                 restore = {k: v for k, v in restore.items() if k in score_fields}
                 tier = 'deep_read' if original['tier'] == 'collection' else original['tier']
                 restore['distilledScore'] = {**original, 'tier': tier}
-                restore['distilledTargetTier'] = tier
+                restore['distilledTier'] = tier
                 if 'status' in meta['before']:
                     restore['status'] = meta['before']['status']
-                if 'external_reading' in (row.get('tags') or []):
-                    restore['distilledTier'] = tier
                 restore['tags'] = [t for t in row.get('tags') or []
                                    if not t.startswith('tier_') and t != 'reference_only_noise'] + ['tier_' + tier]
             fields = list(restore)
@@ -395,10 +388,9 @@ async def run(pool: Any, actor: str, directory: Path, *, limit: int = 100) -> di
                         originalFetchedAt=datetime.now(timezone.utc))
                     changes['originalMeta'] = {**(changes.get('originalMeta') or row.get('originalMeta') or {}),
                         'cacheReplacement': {'evidenceKind': evidence.kind, 'complete': evidence.complete,
-                            'sha256': evidence.sha256, 'historicalReviewSourceSha256': row.get('originalSha256'),
-                            'historicalContentReviewStatus': row.get('contentReviewStatus')}}
+                            'sha256': evidence.sha256, 'historicalReviewSourceSha256': row.get('originalSha256')}}
                 if confirmed_noise(effective.get('distilledScore')):
-                    changes.update(distilledTier='noise', distilledTargetTier='noise')
+                    changes.update(distilledTier='noise')
                     if target['protectedBy'] or row.get('userNote') or row.get('sharedByUserId'):
                         changes.update(status='archived', tags=list(dict.fromkeys([*(changes.get('tags') or row.get('tags') or []),
                                                                                   'reference_only_noise'])))
