@@ -191,8 +191,8 @@ try {
   }, tabId);
   const ribbonBtn = panel.locator('[data-testid="context-ribbon-btn"]');
   await ribbonBtn.waitFor({ state: 'visible' });
-  // Collapsed by default: badge displays local note count without crowding the chat stream.
-  assert.match((await ribbonBtn.innerText()).trim(), /本页笔记\s*1|1/);
+  // Collapsed by default: badge displays local note count (1 insight + 1 annotation) without crowding the chat stream.
+  assert.match((await ribbonBtn.innerText()).trim(), /本页笔记\s*2/);
   await ribbonBtn.click();
   const drawer = panel.locator('[data-testid="context-drawer"]');
   await drawer.waitFor({ state: 'visible' });

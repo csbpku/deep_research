@@ -1172,6 +1172,7 @@ export function restoreTranslations({
     node.removeAttribute('data-deep-research-layout');
     node.remove();
   });
+  removeSelectionTranslation();
   paragraphMenuLocked = false;
   focusedTranslationId = null;
   contextParagraphId = null;

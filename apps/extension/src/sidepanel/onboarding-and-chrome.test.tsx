@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { parseHTML } from 'linkedom';
 
 import { t } from '../../i18n.js';
+import { readerStore } from '../../reader-store.js';
 import { ReaderProvider, useReader } from './state/ReaderContext.tsx';
 import { TopChrome } from './components/TopChrome.tsx';
 import { TranslationPopover } from './components/TranslationPopover.tsx';
@@ -950,6 +951,182 @@ test('siteRules always automatically starts full-document translation on page-co
     await act(async () => {
       root.unmount();
     });
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('cold selection-action arriving before hydration waits and replays once, pause preserves paused status, and anchor/translation toasts surface cleanly', async () => {
+  const { dom, cleanup } = setupDom();
+  const listeners: Array<(msg: any) => void> = [];
+  const sentMessages: any[] = [];
+  const prevChrome = (globalThis as any).chrome;
+  let releaseStorage!: () => void;
+  const storageGate = new Promise<void>((resolve) => {
+    releaseStorage = resolve;
+  });
+
+  await readerStore.clearAll();
+  await readerStore.saveJob({
+    id: 'job-recover',
+    documentUrl: 'https://example.com/cached',
+    contentHash: 'h-rec',
+    targetLanguage: 'zh-CN',
+    status: 'queued',
+    recoveryRequired: true,
+    inputReady: true,
+    textDone: 0,
+    textTotal: 1,
+    imageDone: 0,
+    imageTotal: 0,
+  });
+
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async (msg: any) => {
+        sentMessages.push(msg);
+        return { ok: true };
+      },
+      onMessage: {
+        addListener(fn: (msg: any) => void) {
+          listeners.push(fn);
+        },
+        removeListener() {},
+      },
+    },
+    storage: {
+      local: {
+        get: async () => {
+          await storageGate;
+          return {};
+        },
+        set: async () => {},
+      },
+      session: {
+        get: async () => ({
+          'readerContext:55': {
+            type: 'deep-research:page-context',
+            context: {
+              url: 'https://example.com/cached',
+              title: 'Cached Article',
+              contentHash: 'h-rec',
+              full: true,
+              blocks: [{ id: 'b1', text: 'First paragraph', kind: 'p' }],
+            },
+          },
+          readerPendingSelectionAction: {
+            type: 'deep-research:selection-action',
+            tabId: 55,
+            action: 'ask',
+            actionId: 'cold-sel-1',
+            createdAt: Date.now(),
+            context: {
+              url: 'https://example.com/cached',
+              title: 'Cached Article',
+              contentHash: 'h-rec',
+              selection: { quote: 'Cold quote', contentHash: 'h-rec' },
+            },
+          },
+        }),
+        set: async () => {},
+        remove: async () => {},
+      },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    tabs: {
+      query: async () => [{ id: 55, windowId: 1, url: 'https://example.com/cached', active: true }],
+      onActivated: { addListener() {}, removeListener() {} },
+      onUpdated: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider backend={makeMemoryBackend('standalone')}>
+          <Probe />
+        </ReaderProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    // Cold selection-action emitted while hydration is still blocked must wait, not fire prematurely or poison dedup
+    await act(async () => {
+      for (const fn of listeners) {
+        fn({
+          type: 'deep-research:selection-action',
+          tabId: 55,
+          action: 'ask',
+          actionId: 'cold-sel-1',
+          context: {
+            url: 'https://example.com/cached',
+            title: 'Cached Article',
+            contentHash: 'h-rec',
+            selection: { quote: 'Cold quote', contentHash: 'h-rec' },
+          },
+        });
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(sentMessages.filter((m) => m?.type === 'deep-research:answer-start').length, 0);
+
+    await readerStore.setSetting('provider', { providerKind: 'custom', baseUrl: 'http://127.0.0.1:8799/v1', model: 'm1', apiKey: '' });
+
+    await act(async () => {
+      releaseStorage();
+      await new Promise((r) => setTimeout(r, 35));
+    });
+
+    assert.equal(sentMessages.filter((m) => m?.type === 'deep-research:answer-start').length, 1);
+    assert.ok(sentMessages.some((m) => m?.type === 'deep-research:translation-start' && m?.jobId === 'job-recover'));
+
+    // Pause preserves 'paused' state even when background echoes translation-complete { cancelled: true }
+    await act(async () => {
+      await latestCtx!.pauseTranslation();
+      for (const fn of listeners) {
+        fn({
+          type: 'deep-research:translation-complete',
+          jobId: 'job-recover',
+          cancelled: true,
+          job: { status: 'cancelled', textDone: 0, textTotal: 1, imageDone: 0, imageTotal: 0 },
+        });
+      }
+    });
+    assert.equal(latestCtx!.translationProgress?.status, 'paused');
+
+    // Anchor resolved & translation complete surface expected toasts
+    await act(async () => {
+      for (const fn of listeners) {
+        fn({ type: 'deep-research:anchor-resolved' });
+      }
+    });
+    assert.match(latestCtx!.toast?.message || '', /已回到原文证据|Source evidence located/);
+
+    await act(async () => {
+      for (const fn of listeners) {
+        fn({
+          type: 'deep-research:translation-complete',
+          jobId: 'job-recover',
+          cancelled: false,
+          job: { status: 'completed', textDone: 1, textTotal: 1, imageDone: 0, imageTotal: 0 },
+        });
+      }
+    });
+    assert.match(latestCtx!.toast?.message || '', /全文翻译完成|Article translated/);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    await readerStore.clearAll();
     (globalThis as any).chrome = prevChrome;
     cleanup();
   }

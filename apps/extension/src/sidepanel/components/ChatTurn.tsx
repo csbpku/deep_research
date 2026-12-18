@@ -62,7 +62,16 @@ export function ChatTurn({
   useEffect(() => {
     if (turn.role !== 'assistant' || !answerRef.current) return;
     renderMarkdown(answerRef.current, displayText);
-  }, [turn.role, displayText]);
+    const fallbackUrl = pageContext?.url || '';
+    answerRef.current.querySelectorAll('[data-reader-citation]').forEach((refEl) => {
+      const index = Number(refEl.getAttribute('data-reader-citation')) - 1;
+      const item = Number.isInteger(index) && index >= 0 ? evidence[index] : undefined;
+      const resolvedHref = item?.url || fallbackUrl;
+      if (resolvedHref && /^https?:\/\//iu.test(resolvedHref)) {
+        (refEl as HTMLAnchorElement).href = resolvedHref;
+      }
+    });
+  }, [turn.role, displayText, evidence, pageContext?.url]);
 
   useEffect(() => {
     const wasOpen = prevEditorOpenRef.current;

@@ -143,6 +143,17 @@ export function Composer() {
             </span>
           )}
 
+          {hasImage && !activeAnswerTask && (
+            <button
+              type="button"
+              data-testid="explain-image-btn"
+              className="r-btn r-btn-ghost r-btn-sm"
+              onClick={() => void sendQuestion('', { scope: 'image', intent: 'explain' })}
+            >
+              {t('解读图示')}
+            </button>
+          )}
+
           {activeAnswerTask && (
             <span className="r-muted-text">{t('生成中…')}</span>
           )}

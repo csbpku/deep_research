@@ -423,3 +423,43 @@ test('quick-saved validates context, saves locally with version/radar, and syncs
   assert.equal(syncRequests[0].url, 'https://platform.test/api/reading/save');
   assert.equal(platformSave.saved.platformResearchId, '80000000-0000-4000-8000-000000000002');
 });
+
+test('deep-research:from-page forwards page-context when active tab is sidepanel UI page, not another webpage tab', async () => {
+  const worker = createBackgroundHarness();
+  worker.tabs.set(1, { id: 1, windowId: 1, active: false, url: 'https://example.test/article' });
+  worker.tabs.set(2, { id: 2, windowId: 1, active: true, url: 'chrome-extension://reader-unit/sidepanel.html' });
+  const forwarded = [];
+  worker.chrome.runtime.sendMessage = async (msg) => {
+    forwarded.push(msg);
+    return { ok: true };
+  };
+
+  for (const listener of worker.chrome.runtime.onMessage.listeners) {
+    listener(
+      {
+        type: 'deep-research:from-page',
+        payload: { type: 'deep-research:page-context', context: { url: 'https://example.test/article', title: 'Article' } },
+      },
+      { tab: { id: 1, windowId: 1, active: false, url: 'https://example.test/article' } },
+      () => {},
+    );
+  }
+  await waitFor(() => forwarded.length === 1, 200);
+  assert.equal(forwarded[0].type, 'deep-research:page-context');
+  assert.equal(forwarded[0].tabId, 1);
+
+  // Another active webpage tab still blocks background tab replacement
+  worker.tabs.set(2, { id: 2, windowId: 1, active: true, url: 'https://example.test/other' });
+  for (const listener of worker.chrome.runtime.onMessage.listeners) {
+    listener(
+      {
+        type: 'deep-research:from-page',
+        payload: { type: 'deep-research:page-context', context: { url: 'https://example.test/article', title: 'Article' } },
+      },
+      { tab: { id: 1, windowId: 1, active: false, url: 'https://example.test/article' } },
+      () => {},
+    );
+  }
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(forwarded.length, 1);
+});

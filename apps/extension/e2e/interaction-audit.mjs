@@ -276,7 +276,7 @@ try {
   assert.equal(JSON.stringify(exportedFile).includes('audit-key'), false, '导出绝不包含 API Key');
   await page.locator('[data-testid="settings-clear-data-btn"]').click();
   await page.locator('[data-testid="settings-confirm-clear-data-btn"]').click();
-  await page.locator('.r-toast').filter({ hasText: '清空' }).waitFor();
+  await page.locator('.r-toast').filter({ hasText: '数据已清除' }).waitFor();
   assert.equal((await data()).insights.length, 0);
   await fileInput.setInputFiles(`${artifacts}/export.json`);
   await page.locator('.r-toast').filter({ hasText: '导入' }).waitFor();

@@ -244,14 +244,14 @@ export function initContentScript(): void {
         if (!context) return;
         setLastSelectionContext(context);
         sendToBackground({ type: 'deep-research:selection', context });
-        sendToBackground({ type: 'deep-research:selection-action', action, context });
+        sendToBackground({ type: 'deep-research:selection-action', action, surface: 'page', context });
         overlay.removeSelectionToolbar();
       });
       return;
     }
     event.preventDefault();
     sendToBackground({ type: 'deep-research:selection', context: cached });
-    sendToBackground({ type: 'deep-research:selection-action', action, context: cached });
+    sendToBackground({ type: 'deep-research:selection-action', action, surface: 'page', context: cached });
     overlay.removeSelectionToolbar();
   };
 

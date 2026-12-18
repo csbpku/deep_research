@@ -624,3 +624,16 @@ test('resolveAnchorRange and applyAnnotationHighlight support cross-paragraph qu
     cleanup();
   }
 });
+
+test('restoreTranslations also removes standalone [data-deep-research-selection-translation] nodes', () => {
+  const { dom, cleanup } = setupDom(
+    '<!doctype html><html><body><article><p id="p1">Original text</p><div data-deep-research-selection-translation="true">译文弹层</div></article></body></html>',
+  );
+  try {
+    assert.ok(dom.document.querySelector('[data-deep-research-selection-translation]'));
+    restoreTranslations({ silent: true });
+    assert.equal(dom.document.querySelector('[data-deep-research-selection-translation]'), null);
+  } finally {
+    cleanup();
+  }
+});

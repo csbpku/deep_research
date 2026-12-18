@@ -147,7 +147,7 @@ try {
   checks.push('authentication failure surfaces error cleanly');
   await configure(page, '/unsupported');
   await page.locator('[data-testid="settings-discover-models-btn"]').click();
-  await status(page, /读取模型列表失败|404/);
+  await status(page, /没有提供模型列表|读取模型列表失败|404/);
   await page.locator('[data-testid="settings-model-input"]').fill('manual-chat');
   const callsBeforeSave = chatCalls;
   await page.locator('[data-testid="settings-save-provider-btn"]').click();

@@ -897,7 +897,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // Keep their cached context, but never let them replace the visible tab.
     if (pageTabId !== undefined) {
       chrome.tabs.query({ active: true, windowId: sender.tab.windowId }).then(([activeTab]) => {
-        if (activeTab?.id !== pageTabId) return;
+        const extBase = typeof chrome.runtime?.getURL === 'function' ? chrome.runtime.getURL('') : '';
+        const activeIsExtensionUi =
+          Boolean(extBase) &&
+          typeof activeTab?.url === 'string' &&
+          activeTab.url.startsWith(extBase) &&
+          !(typeof isBundledDemoUrl === 'function' && isBundledDemoUrl(activeTab.url, `${extBase}demo.html`));
+        if (activeTab?.id !== pageTabId && !activeIsExtensionUi) return;
         if (['deep-research:selection-action', 'deep-research:quick-promote'].includes(forwarded.type) && forwarded.context?.selection?.quote) {
           const pending = { ...forwarded, actionId: crypto.randomUUID(), createdAt: Date.now() };
           void chrome.storage.session.set({ readerPendingSelectionAction: pending }).then(() => chrome.runtime.sendMessage(pending)).catch(() => {});

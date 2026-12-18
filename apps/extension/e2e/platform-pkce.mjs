@@ -76,6 +76,11 @@ const server = createServer(async (request, response) => {
     return;
   }
   const auth = request.headers.authorization || '';
+  if (url.pathname === '/api/reading/me' && request.method === 'GET') {
+    const valid = auth === `Bearer ${token}`;
+    json(response, valid ? 200 : 401, valid ? { ok: true, user: { id: 'u1', name: 'PKCE Tester', email: 'pkce@test.local' } } : { ok: false, message: 'unauthorized' });
+    return;
+  }
   if (url.pathname === '/api/reading/answer/stream' && request.method === 'POST') {
     let raw = '';
     for await (const chunk of request) raw += chunk;

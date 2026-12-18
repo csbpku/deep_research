@@ -1418,3 +1418,87 @@ test('ReaderProvider syncs locally-saved quick-saved insight to platform when re
     cleanup();
   }
 });
+
+test('ChatTurn rewrites [data-reader-citation] href to source URL and Composer exposes explain-image-btn for image scope', async () => {
+  const { dom, cleanup } = setupDom();
+  const sentMessages: any[] = [];
+  const prevChrome = (globalThis as any).chrome;
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async (msg: any) => {
+        sentMessages.push(msg);
+        return { ok: true };
+      },
+      onMessage: { addListener() {}, removeListener() {} },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    tabs: {
+      query: async () => [{ id: 1, url: 'https://example.com/async', active: true }],
+      onActivated: { addListener() {}, removeListener() {} },
+      onUpdated: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={makeMemoryBackend('standalone')}
+          initialState={{
+            flavor: 'standalone',
+            onboardingOpen: false,
+            activeTab: 'study',
+            pageContext: { url: 'https://example.com/async', title: 'Async', contentHash: 'h1' },
+            imageContext: { url: 'https://example.com/async', title: 'Async', image: { id: 'img-1', src: 'https://example.com/fig.svg', alt: 'Diagram' } },
+            turns: [
+              { id: 'u1', role: 'user', content: 'Why?' },
+              {
+                id: 'a1',
+                role: 'assistant',
+                content: 'Because [1].',
+                structured: {
+                  answer: 'Because [1].',
+                  evidence: [{ quote: 'Queue quote', claim: 'Claim' }],
+                  limitations: [],
+                  warnings: [],
+                },
+              },
+            ],
+          }}
+        >
+          <>
+            <ChatStream />
+            <Composer />
+          </>
+        </ReaderProvider>,
+      );
+    });
+
+    const citationLink = container.querySelector('[data-reader-citation="1"]') as HTMLAnchorElement;
+    assert.ok(citationLink);
+    assert.equal(citationLink.getAttribute('href'), 'https://example.com/async');
+
+    const explainBtn = container.querySelector('[data-testid="explain-image-btn"]') as HTMLButtonElement;
+    assert.ok(explainBtn);
+    await act(async () => {
+      explainBtn.click();
+    });
+    const answerStart = sentMessages.find((m) => m?.type === 'deep-research:answer-start');
+    assert.ok(answerStart);
+    assert.equal(answerStart.input.scope, 'image');
+    assert.equal(answerStart.input.intent, 'explain');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});

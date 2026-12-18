@@ -11,24 +11,28 @@ const extraParagraphs = Array.from({ length: 48 }, (_, i) => `<p>Section ${i + 1
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="180"><rect width="400" height="180" fill="white"/><text x="40" y="85" font-size="30">Queue → Workers</text></svg>';
 const server = createServer(async (req, res) => {
   res.setHeader('access-control-allow-origin', '*');
+  res.setHeader('access-control-allow-headers', 'authorization, content-type');
+  res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+  if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
   if (req.url === '/diagram.svg') { res.setHeader('content-type', 'image/svg+xml'); res.end(svg); return; }
   if (req.url === '/article') { res.setHeader('content-type', 'text/html'); res.end(`<article><h1>Worker architecture</h1><p>A queue feeds two workers.</p>${extraParagraphs}<img src="/diagram.svg" alt="Queue to workers diagram"></article>`); return; }
   let raw = ''; for await (const chunk of req) raw += chunk;
+  const parsedBody = raw ? JSON.parse(raw) : {};
   if (req.url === '/api/reading/translate') {
-    const input = JSON.parse(raw); requests.push({ type: 'text', ...input });
+    const input = parsedBody; requests.push({ type: 'text', ...input });
     await new Promise(resolve => setTimeout(resolve, 250));
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ translations: input.blocks.map(block => ({ id: block.id, text: `[${input.language}] ${block.text}` })) }));
   } else if (req.url === '/api/reading/translate-image') {
-    const input = JSON.parse(raw); requests.push({ type: 'image', ...input });
+    const input = parsedBody; requests.push({ type: 'image', ...input });
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ hasReadableText: true, regions: [], confidence: 1, fallbackTranslation: `[${input.language}] Queue to workers` }));
   } else if (req.url === '/api/reading/answer/stream') {
-    const input = JSON.parse(raw); requests.push({ type: 'answer', ...input });
+    const input = parsedBody; requests.push({ type: 'answer', ...input });
     res.setHeader('content-type', 'text/event-stream');
     res.end(`event: done\ndata: ${JSON.stringify({ reading: { answer: input.prompt.includes('in ja') ? '日本語の翻訳' : 'An English answer.', evidence: [], limitations: [] } })}\n\n`);
   } else if (req.url === '/api/reading/answer-image') {
-    requests.push(JSON.parse(raw));
+    requests.push(parsedBody);
     await new Promise(resolve => setTimeout(resolve, 500));
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ suggestion: JSON.stringify({ answer: `The queue feeds the workers. Turn ${requests.length}.`, evidence: [{ quote: 'A queue feeds two workers.', claim: 'Queue flow' }], limitations: [] }) }));

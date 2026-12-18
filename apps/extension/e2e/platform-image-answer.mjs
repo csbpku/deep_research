@@ -70,8 +70,7 @@ try {
   await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible' });
   await worker.evaluate(({ tabId, src }) => chrome.tabs.sendMessage(tabId, { type: 'deep-research:select-image', src }), { tabId, src: `${origin}/diagram.svg` });
   await panel.waitForFunction(() => /图示|Figure|Image/u.test(document.querySelector('[data-testid="composer-scope-pill"]')?.textContent || ''), null, { timeout: 10_000 });
-  await panel.locator('[data-testid="composer-input"]').fill('Explain this diagram.');
-  await panel.locator('[data-testid="composer-send-btn"]').click();
+  await panel.locator('[data-testid="explain-image-btn"]').click();
   await panel.locator('[data-testid="composer-stop-btn"]').waitFor({ state: 'visible' });
   await panel.locator('[data-testid="pending-answer"]').filter({ hasText: 'The queue feeds the workers.' }).waitFor();
   assert.equal(await panel.locator('[data-testid="composer-stop-btn"]').isVisible(), true, 'partial image answer renders before completion');
