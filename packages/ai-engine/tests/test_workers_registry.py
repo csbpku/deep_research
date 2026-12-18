@@ -73,6 +73,31 @@ def test_build_worker_specs_respects_individual_disable_flags(
 
 
 @pytest.mark.asyncio
+async def test_build_worker_specs_honors_app_share_submission_hook(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ai_engine.server.app as app_module
+
+    called: list[object] = []
+
+    async def fake_share_loop(app_instance: object) -> None:
+        called.append(app_instance)
+
+    app_stub = SimpleNamespace(state=SimpleNamespace(db_pool=None))
+    monkeypatch.setattr(app_module, "_share_submission_worker_loop", fake_share_loop)
+    specs = build_worker_specs(
+        app_stub,  # type: ignore[arg-type]
+        run_ai_job_once=_noop_run,
+        review_one_item=_noop_run,
+        enrichment_enabled=False,
+        share_submission_worker_loop=lambda inst: app_module._share_submission_worker_loop(inst),
+    )
+    share_spec = next(spec for spec in specs if spec.name == "share-submission-worker")
+    await share_spec.runner()
+    assert called == [app_stub]
+
+
+@pytest.mark.asyncio
 async def test_start_and_stop_background_workers_isolates_failures() -> None:
     cancelled: list[str] = []
 

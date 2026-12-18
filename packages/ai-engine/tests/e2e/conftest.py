@@ -86,8 +86,6 @@ def truncate_all() -> Iterator[None]:
         "admin_actions",
         "ai_research_sources",
         "ai_research_jobs",
-        "ai_chat_messages",
-        "ai_chat_sessions",
         "comment_stars",
         "comments",
         "research_audit",

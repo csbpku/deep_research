@@ -101,6 +101,7 @@ from ai_engine.server.workers import (
     radar_polling_interval_minutes as _radar_polling_interval_minutes,  # noqa: F401
     radar_tiered_sync_loop as _radar_tiered_sync_loop,  # noqa: F401
     seconds_until_next_radar_window as _seconds_until_next_radar_window,  # noqa: F401
+    share_submission_worker_loop as _share_submission_worker_loop,
     start_background_workers,
     stop_background_workers,
 )
@@ -265,6 +266,7 @@ async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             app_instance,
             run_ai_job_once=_run_ai_job_once,
             review_one_item=_review_one_item,
+            share_submission_worker_loop=lambda inst: _share_submission_worker_loop(inst),
         )
         worker_tasks = start_background_workers(worker_specs)
     from ai_engine.blocking import parser_scheduler
@@ -771,7 +773,6 @@ async def _token_budget_unavailable_handler(
 
 from ai_engine.radar.sync_endpoint import router as radar_router  # noqa: E402
 from ai_engine.radar.topic_endpoint import router as topic_router  # noqa: E402
-from ai_engine.server.chat import _anythingllm_usage, router as chat_router  # noqa: E402
 from ai_engine.server.research_chat import router as research_chat_router  # noqa: E402
 from ai_engine.server.personal_knowledge import router as personal_knowledge_router  # noqa: E402
 
@@ -783,7 +784,6 @@ app.include_router(model_routing_router)
 app.include_router(governance_router)
 app.include_router(radar_router)
 app.include_router(topic_router)
-app.include_router(chat_router)
 app.include_router(research_chat_router)
 app.include_router(personal_knowledge_router)
 
@@ -1730,6 +1730,32 @@ async def _generate_full_draft_operation(
         provider=last_result.provider,
         finish_reason=last_result.finish_reason,
         truncated=False,
+    )
+
+
+def _anythingllm_usage(payload: dict[str, Any]) -> tuple[int | None, int | None, str | None]:
+    """Extract usage across AnythingLLM response versions when available."""
+    usage = payload.get("usage") or payload.get("metrics") or payload.get("tokenUsage")
+    if not isinstance(usage, dict):
+        usage = payload
+
+    def pick(*names: str) -> int | None:
+        for name in names:
+            value = usage.get(name)
+            if isinstance(value, (int, float)) and value >= 0:
+                return int(value)
+        return None
+
+    return (
+        pick("prompt_tokens", "input_tokens", "promptTokens", "inputTokens"),
+        pick("completion_tokens", "output_tokens", "completionTokens", "outputTokens"),
+        str(
+            payload.get("model")
+            or payload.get("modelName")
+            or (usage.get("model") if isinstance(usage, dict) else "")
+            or ""
+        )
+        or None,
     )
 
 

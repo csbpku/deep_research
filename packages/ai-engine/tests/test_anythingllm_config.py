@@ -4,8 +4,7 @@ from typing import Any
 
 import pytest
 
-from ai_engine.server.app import ResearchAssistantBody, _anythingllm_enabled_for
-from ai_engine.server.chat import _anythingllm_chat_enabled, _anythingllm_usage
+from ai_engine.server.app import ResearchAssistantBody, _anythingllm_enabled_for, _anythingllm_usage
 
 
 def _configured(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -13,24 +12,6 @@ def _configured(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ANYTHINGLLM_API_KEY", "test-key")
     monkeypatch.setenv("ANYTHINGLLM_WORKSPACE", "my-workspace")
     monkeypatch.setenv("ANYTHINGLLM_ENABLED", "true")
-
-
-def test_anythingllm_allowlist_is_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
-    _configured(monkeypatch)
-    monkeypatch.setenv("ANYTHINGLLM_RADAR_IDS", "radar-1")
-
-    assert _anythingllm_chat_enabled({"id": "radar-1"}) is True
-    assert _anythingllm_chat_enabled({"id": "radar-2"}) is False
-
-
-def test_anythingllm_empty_allowlist_enables_all_configured_radars(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _configured(monkeypatch)
-    monkeypatch.setenv("ANYTHINGLLM_RADAR_IDS", "")
-
-    assert _anythingllm_chat_enabled({"id": "radar-1"}) is True
-    assert _anythingllm_chat_enabled({"id": "radar-2"}) is True
 
 
 def test_anythingllm_empty_allowlist_enables_all_research_guides(

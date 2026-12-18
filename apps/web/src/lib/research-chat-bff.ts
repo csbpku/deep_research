@@ -1,10 +1,50 @@
 // Server-only helpers for AI research follow-up chat.
 
+import { NextResponse } from 'next/server';
+import { ERROR_CODES } from '@deep-research/shared/errors';
 import { prisma } from '@/lib/db';
 import { getWebEnv } from '@/lib/env';
-import { fetchAiEngine } from '@/lib/ai-bff/fetch-ai-engine';
+import { aiEngineServiceAuthHeaders, fetchAiEngine } from '@/lib/ai-bff/fetch-ai-engine';
+import { toApiErrorResponse } from '@/lib/errors';
+import { log, serializeError } from '@/lib/log';
 import { buildEvidenceDigest, cleanResearchReportForReader } from '@/lib/research-report';
 import { matchingCapturedSnapshot } from '@/lib/research-source-snapshot';
+
+export function chatEngineUrl(path: string): string {
+  return `${getWebEnv().AI_ENGINE_URL.replace(/\/$/u, '')}${path}`;
+}
+
+export async function streamChatEngine(
+  url: string,
+  init: RequestInit,
+  requestId: string,
+  scope: string,
+): Promise<Response | NextResponse> {
+  try {
+    const res = await fetch(url, {
+      ...init,
+      headers: {
+        ...init.headers,
+        'x-request-id': requestId,
+        accept: 'text/event-stream',
+        ...aiEngineServiceAuthHeaders(),
+      },
+      ...(init.signal ? { signal: init.signal } : {}),
+    });
+    return res;
+  } catch (err) {
+    log.warn(scope, 'upstream SSE fetch failed', {
+      requestId,
+      err: serializeError(err),
+      upstream: url,
+    });
+    return toApiErrorResponse({
+      code: ERROR_CODES.AI_ENGINE_UNAVAILABLE,
+      message: 'ai-engine 不可达',
+      requestId,
+    });
+  }
+}
 
 /**
  * A bounded, reader-visible evidence packet for follow-up questions.

@@ -13,9 +13,9 @@ import { toApiErrorResponse } from '../../../../../../../lib/errors';
 import { withRequestId } from '../../../../../../../lib/log';
 import {
   chatEngineUrl,
+  loadResearchReportForJob,
   streamChatEngine,
-} from '../../../../../../../lib/chat-bff';
-import { loadResearchReportForJob } from '../../../../../../../lib/research-chat-bff';
+} from '../../../../../../../lib/research-chat-bff';
 import { appendResearchMessages } from '../../../../../../../lib/ai-research-message-store';
 
 const IdParam = z.object({ id: z.string().uuid() });

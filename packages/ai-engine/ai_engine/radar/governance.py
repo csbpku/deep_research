@@ -31,7 +31,7 @@ SUMMARY_FIELDS = (
 REFERENCE_TABLES = (
     'comments', 'user_bookmarks', 'radar_feedback', 'radar_annotations', 'share_submissions', 'researches', 'research_sources',
     'research_citations', 'ai_research_jobs', 'ai_research_sources',
-    'ai_chat_sessions', 'ai_chat_messages', 'ai_research_conversations',
+    'ai_research_conversations',
     'ai_research_conversation_messages', 'radar_submissions', 'topic_candidates',
     'topic_issue_candidates', 'topic_proposal_candidates', 'topics', 'radar_tracked_repos',
     'research_review_checkpoints',

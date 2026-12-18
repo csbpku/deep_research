@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   jobFindUnique: vi.fn(),
@@ -15,9 +15,17 @@ vi.mock('@/lib/db', () => ({
 vi.mock('@/lib/env', () => ({
   getWebEnv: () => ({ AI_ENGINE_URL: 'http://ai-engine.test' }),
 }));
-vi.mock('@/lib/ai-bff/fetch-ai-engine', () => ({ fetchAiEngine: mocks.fetchAiEngine }));
+vi.mock('@/lib/ai-bff/fetch-ai-engine', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/ai-bff/fetch-ai-engine')>()),
+  fetchAiEngine: mocks.fetchAiEngine,
+}));
 
-import { loadResearchReportForJob } from './research-chat-bff';
+import { loadResearchReportForJob, streamChatEngine } from './research-chat-bff';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 beforeEach(() => vi.resetAllMocks());
 
@@ -120,4 +128,27 @@ it('fairly limits total follow-up evidence to 120000 characters', async () => {
   const result = await loadResearchReportForJob('job', 'req');
   expect(result?.evidence).toHaveLength(32);
   expect(result?.evidence.map((source) => source.excerpt.length)).toEqual(Array(32).fill(3750));
+});
+
+describe('streamChatEngine', () => {
+  it('adds internal authentication and forwards abort signals', async () => {
+    vi.stubEnv('INTERNAL_SERVICE_TOKEN', 'reader-test-service-token');
+    const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const ac = new AbortController();
+
+    await streamChatEngine(
+      'http://ai.test/chat/stream',
+      { method: 'POST', signal: ac.signal },
+      'req-stream',
+      'test.stream',
+    );
+
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({
+      'x-internal-token': 'reader-test-service-token',
+      'x-request-id': 'req-stream',
+      accept: 'text/event-stream',
+    });
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(ac.signal);
+  });
 });

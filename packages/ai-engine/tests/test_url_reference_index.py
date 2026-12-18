@@ -107,9 +107,9 @@ async def test_json_urls_unicode_boundaries_and_coarse_key_false_positives(conn:
     assert await compare(conn, rows)
     await conn.execute('DELETE FROM researches')
     for before, after in [('', ''), (' ', ' '), ('a', ''), ('é', ''), ('𐐀', ''), ('☃', ''), ('', 'z'), ('\\n', '')]:
-        await insert(conn, 'ai_chat_messages', before + sid + after)
+        await insert(conn, 'ai_research_conversation_messages', before + sid + after)
         await compare(conn, [{'id': sid, 'canonicalUrl': 'https://unrelated.invalid/'}])
-        await conn.execute('DELETE FROM ai_chat_messages')
+        await conn.execute('DELETE FROM ai_research_conversation_messages')
 
 
 async def test_url_whitespace_and_github_casefold_match_the_original(conn: Any) -> None:

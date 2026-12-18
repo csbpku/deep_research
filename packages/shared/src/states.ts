@@ -110,21 +110,6 @@ export const RADAR_JUDGMENT_FEEDBACK_TYPES = [
   'inaccurate',
 ] as const satisfies readonly RadarFeedbackType[];
 
-// Week 6：AI 多轮追问会话状态（架构 §六点一）
-export const AI_CHAT_SESSION_STATUS = {
-  ACTIVE: 'active',
-  CLOSED: 'closed',
-} as const;
-export type AiChatSessionStatus =
-  (typeof AI_CHAT_SESSION_STATUS)[keyof typeof AI_CHAT_SESSION_STATUS];
-
-// Week 6：AI 多轮追问消息角色（架构 §六点一）
-export const AI_CHAT_ROLE = {
-  USER: 'user',
-  ASSISTANT: 'assistant',
-} as const;
-export type AiChatRole = (typeof AI_CHAT_ROLE)[keyof typeof AI_CHAT_ROLE];
-
 // ADR 0010: 研究目标 / 报告类型 / 综述状态
 
 export const RESEARCH_OBJECTIVE = {

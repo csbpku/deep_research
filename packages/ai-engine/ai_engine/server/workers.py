@@ -659,6 +659,7 @@ def build_worker_specs(
     run_ai_job_once: Callable[[JobStore, Any, str], Awaitable[Any]],
     review_one_item: Callable[[JobStore, ReviewWorkItem], Awaitable[None]],
     enrichment_enabled: bool | None = None,
+    share_submission_worker_loop: Callable[[FastAPI], Coroutine[Any, Any, None]] | None = None,
 ) -> list[WorkerSpec]:
     """Build the full declarative list of background worker specs."""
     from ai_engine.personal_knowledge_index import (
@@ -667,6 +668,7 @@ def build_worker_specs(
     )
     from ai_engine.radar.runtime_flags import radar_enrichment_enabled
 
+    share_loop = share_submission_worker_loop or globals()["share_submission_worker_loop"]
     enrich_active = radar_enrichment_enabled() if enrichment_enabled is None else enrichment_enabled
     w = settings.workers
     specs: list[WorkerSpec] = [
@@ -678,7 +680,7 @@ def build_worker_specs(
         WorkerSpec(
             name="share-submission-worker",
             enabled=lambda: w.share_worker_enabled,
-            runner=lambda: share_submission_worker_loop(app_instance),
+            runner=lambda: share_loop(app_instance),
         ),
         WorkerSpec(
             name="ai-job-worker",
