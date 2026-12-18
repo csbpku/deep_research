@@ -1181,5 +1181,6 @@
   "同一来源": "Same source",
   "同一专题": "Same topic",
   "其他设备": "Other device",
-  "请总结这页的核心结论，给出清晰要点与引用。": "Summarize this article clearly with key takeaways and citations."
+  "请总结这页的核心结论，给出清晰要点与引用。": "Summarize this article clearly with key takeaways and citations.",
+  "请先配置可用阅读模型后再开启全文翻译。": "Configure a reading model before starting full-page translation."
 }

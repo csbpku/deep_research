@@ -19,15 +19,22 @@ import {
 import { readerStore } from '../../../reader-store.js';
 import {
   PROVIDER_PRESETS,
+  applyTextTranslations,
   boundTaskContext,
   discoverModels,
   loadProvider,
+  makeDocument,
+  mergeProcessedIds,
+  mergeTranslationFailures,
   messageText,
   providerReady,
   readingAnswerText,
   requestChat,
   saveProvider,
+  translateBlocks,
+  translateImage,
 } from '../../../reader-core.js';
+import { platformTranslationProvider, translatePlatformImage } from '../../../platform-translation.js';
 import { normalizeReasoningMode } from '../../../model-policy.js';
 import {
   ModelConnectionError,
@@ -45,7 +52,7 @@ import { editTags, libraryItem } from '../../../reader-library.js';
 import { libraryFileName, libraryMarkdown } from '../../../reader-export.js';
 import { exportNotion, exportObsidian } from '../../../export-formats.js';
 import { SITE_RULES_KEY, normalizeSiteRules, setSiteRule, siteRuleFor } from '../../../site-rules.js';
-import { parseGlossary, serializeGlossary } from '../../../glossary.js';
+import { glossaryPrompt as buildGlossaryPrompt, parseGlossary, serializeGlossary } from '../../../glossary.js';
 import {
   USAGE_KEY,
   mergeUsage,
@@ -1325,7 +1332,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         languageOverride ?? targetLanguageRef.current,
         getUiLanguage(),
       );
-      const bounded = boundTaskContext({ ...ctx, targetLanguage: resolvedLang }, { preserveAllBlocks: true });
+      const bounded: any = boundTaskContext({ ...ctx, targetLanguage: resolvedLang }, { preserveAllBlocks: true });
       const executionMode = isPlatform ? 'platform' : 'local';
 
       const nextProgress: TranslationProgressState = {
@@ -1340,7 +1347,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       translationProgressRef.current = nextProgress;
       setTranslationProgress(nextProgress);
 
-      await chrome.runtime
+      const accepted = await chrome.runtime
         .sendMessage({
           type: 'deep-research:translation-start',
           jobId,
@@ -1349,8 +1356,287 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           reapply,
         })
         .catch(() => ({ ok: false }));
+      if (accepted?.ok) return;
+
+      // Panel-local fallback when the worker handoff rejects or is unavailable.
+      const localAbort = new AbortController();
+      const persisted =
+        typeof readerStore.getJob === 'function'
+          ? await readerStore.getJob(jobId).catch(() => null)
+          : null;
+      const blocks: any[] = Array.isArray(bounded.blocks) ? bounded.blocks : [];
+      const images: any[] = Array.isArray(bounded.images) ? bounded.images : [];
+      const reconciledFailures: FailedTranslationItem[] = mergeTranslationFailures(
+        persisted?.failedItems,
+        [],
+        [],
+        bounded,
+      );
+      const translatableBlocks = blocks.filter((block) => block.kind !== 'code');
+      const skippedCodeBlocks = blocks.length - translatableBlocks.length;
+      const textTotal = bounded.full
+        ? blocks.length
+        : Math.max(
+            Number(persisted?.textTotal) || 0,
+            new Set([
+              ...(Array.isArray(persisted?.processedTextIds) ? persisted.processedTextIds : []),
+              ...blocks.map((block) => block.id).filter(Boolean),
+            ]).size,
+          );
+      const imageTotal = Math.max(
+        Number(persisted?.imageTotal) || 0,
+        new Set([
+          ...(Array.isArray(persisted?.processedImageIds) ? persisted.processedImageIds : []),
+          ...images.map((image) => image.id).filter(Boolean),
+        ]).size,
+      );
+
+      try {
+        let baseProvider: any = null;
+        if (isPlatform) {
+          const storedAuth = await chrome?.storage?.local
+            ?.get?.(['readerToken', 'readerPlatformUrl'])
+            .catch(() => ({}));
+          const token = String(storedAuth?.readerToken || '');
+          const origin = resolvePlatformOrigin(
+            String(storedAuth?.readerPlatformUrl || platformOriginRef.current || ''),
+          );
+          if (token) {
+            baseProvider = await platformTranslationProvider(
+              origin,
+              token,
+              resolvedLang,
+              localAbort.signal,
+            );
+          }
+        } else {
+          baseProvider = await loadProvider().catch(() => null);
+        }
+        if (!providerReady(baseProvider)) {
+          throw new Error(t('请先配置可用阅读模型后再开启全文翻译。'));
+        }
+
+        const [storedGlossary, storedTranslationModel] = await Promise.all([
+          getStoreSetting<string>('glossary', '').catch(() => ''),
+          getStoreSetting<string>('translationModel', '').catch(() => ''),
+        ]);
+        const glossaryPromptText = buildGlossaryPrompt(
+          parseGlossary(typeof storedGlossary === 'string' ? storedGlossary : ''),
+          resolvedLang,
+        );
+        const preferredModel =
+          typeof storedTranslationModel === 'string' && storedTranslationModel.trim()
+            ? storedTranslationModel.trim()
+            : '';
+        const readingProvider = {
+          ...baseProvider,
+          ...(!baseProvider.platform && preferredModel ? { model: preferredModel } : {}),
+          language: resolvedLang,
+        };
+        const visionProvider = { ...baseProvider, language: resolvedLang };
+        const doc = makeDocument(bounded);
+
+        const runningProgress: TranslationProgressState = {
+          jobId,
+          status: 'running',
+          textDone: Math.max(
+            Number(persisted?.textDone) || 0,
+            Array.isArray(persisted?.processedTextIds) ? persisted.processedTextIds.length : 0,
+          ),
+          textTotal,
+          imageDone: Math.max(
+            Number(persisted?.imageDone) || 0,
+            Array.isArray(persisted?.processedImageIds) ? persisted.processedImageIds.length : 0,
+          ),
+          imageTotal,
+          targetLanguage: resolvedLang,
+          failedItems: reconciledFailures,
+        };
+        translationProgressRef.current = runningProgress;
+        setTranslationProgress(runningProgress);
+
+        const sendTranslationsToTab = (payload: Record<string, unknown>) =>
+          sendToPage({ ...payload, documentUrl: bounded.url }, tabId);
+
+        const translations: any[] = await translateBlocks(readingProvider, doc, translatableBlocks, {
+          signal: localAbort.signal,
+          glossaryPrompt: glossaryPromptText,
+          onResult: async (item: any) => {
+            if (!item?.text) return;
+            await applyTextTranslations(
+              [{ ...item, targetLanguage: resolvedLang }],
+              sendTranslationsToTab,
+            );
+          },
+          onProgress: (done: number) => {
+            const updated: TranslationProgressState = {
+              ...runningProgress,
+              textDone: Math.max(Number(runningProgress.textDone) || 0, done + skippedCodeBlocks),
+              textTotal,
+            };
+            translationProgressRef.current = updated;
+            setTranslationProgress(updated);
+          },
+        });
+
+        const usableText = translations.filter((item) => item?.text);
+        if (usableText.length) {
+          await applyTextTranslations(
+            usableText.map((item) => ({ ...item, targetLanguage: resolvedLang })),
+            sendTranslationsToTab,
+          );
+        }
+
+        const processedTextIds = mergeProcessedIds(persisted?.processedTextIds || [], [
+          ...translations.filter((item) => item?.text || item?.error).map((item) => item.id),
+          ...blocks.filter((block) => block.kind === 'code').map((block) => block.id),
+        ]);
+
+        const imageTranslations: any[] = [];
+        let processedImageIds: string[] = Array.isArray(persisted?.processedImageIds)
+          ? [...persisted.processedImageIds]
+          : [];
+        for (const image of images) {
+          if (localAbort.signal.aborted) throw new DOMException('翻译已取消', 'AbortError');
+          try {
+            const translated = await (visionProvider.platform
+              ? translatePlatformImage(visionProvider, doc, image, { signal: localAbort.signal })
+              : translateImage(visionProvider, doc, image, {
+                  signal: localAbort.signal,
+                  fetchImageBytes: true,
+                }));
+            imageTranslations.push(translated);
+            if (
+              translated?.regions?.length ||
+              translated?.fallbackText ||
+              translated?.fallbackRegions?.length
+            ) {
+              await sendToPage(
+                {
+                  type: 'deep-research:apply-image-translations',
+                  documentUrl: bounded.url,
+                  translations: [translated],
+                },
+                tabId,
+              );
+            }
+          } catch (error) {
+            if ([401, 403, 404, 429].includes((error as any)?.status)) throw error;
+            imageTranslations.push({
+              ...image,
+              regions: [],
+              confidence: 0,
+              note: error instanceof Error ? error.message : t('图片翻译失败'),
+            });
+          }
+          processedImageIds = mergeProcessedIds(processedImageIds, [image.id]);
+        }
+
+        const currentFailures: FailedTranslationItem[] = [
+          ...translations
+            .filter((item) => item?.error)
+            .map((item) => ({ id: String(item.id), kind: 'text' as const, error: String(item.error) })),
+          ...imageTranslations
+            .filter(
+              (item) =>
+                !item?.regions?.length &&
+                !item?.fallbackText &&
+                !item?.noText &&
+                !item?.keptOriginal,
+            )
+            .map((item) => ({
+              id: String(item.id),
+              kind: 'image' as const,
+              error: String(item?.note || t('图片翻译失败')),
+            })),
+        ];
+        const resolvedIds = [
+          ...translations.filter((item) => item?.text).map((item) => item.id),
+          ...imageTranslations
+            .filter(
+              (item) =>
+                item?.regions?.length ||
+                item?.fallbackText ||
+                item?.noText ||
+                item?.keptOriginal,
+            )
+            .map((item) => item.id),
+        ].filter(Boolean);
+        const failures: FailedTranslationItem[] = mergeTranslationFailures(
+          reconciledFailures,
+          currentFailures,
+          resolvedIds,
+          bounded,
+        );
+        const finalStatus: TranslationProgressState['status'] = failures.length
+          ? 'completed_with_errors'
+          : 'completed';
+        const terminalTextDone = Math.max(Number(persisted?.textDone) || 0, processedTextIds.length);
+        const terminalImageDone = Math.max(
+          Number(persisted?.imageDone) || 0,
+          processedImageIds.length,
+        );
+
+        if (typeof readerStore.saveJob === 'function') {
+          await readerStore
+            .saveJob({
+              ...(persisted || {}),
+              id: jobId,
+              documentUrl: bounded.url,
+              title: bounded.title,
+              mode,
+              contentHash: bounded.contentHash || bounded.version || null,
+              targetLanguage: resolvedLang,
+              status: finalStatus,
+              textDone: terminalTextDone,
+              textTotal,
+              imageDone: terminalImageDone,
+              imageTotal,
+              processedTextIds,
+              processedImageIds,
+              failedItems: failures,
+              workerManaged: false,
+              recoveryRequired: false,
+              updatedAt: new Date().toISOString(),
+            })
+            .catch(() => {});
+        }
+
+        const terminalProgress: TranslationProgressState = {
+          jobId,
+          status: finalStatus,
+          textDone: terminalTextDone,
+          textTotal,
+          imageDone: terminalImageDone,
+          imageTotal,
+          targetLanguage: resolvedLang,
+          failedItems: failures,
+        };
+        translationProgressRef.current = terminalProgress;
+        setTranslationProgress(terminalProgress);
+        showToast(
+          failures.length ? t('翻译未完成，可重试') : t('全文翻译完成。'),
+          failures.length ? 'warning' : 'success',
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : t('全文翻译失败');
+        const failedProgress: TranslationProgressState = {
+          jobId,
+          status: 'failed',
+          textDone: Number(persisted?.textDone) || 0,
+          textTotal,
+          imageDone: Number(persisted?.imageDone) || 0,
+          imageTotal,
+          targetLanguage: resolvedLang,
+          failedItems: reconciledFailures,
+          error: message,
+        };
+        translationProgressRef.current = failedProgress;
+        setTranslationProgress(failedProgress);
+        showToast(message, 'error');
+      }
     },
-    [capabilities.canConnectPlatform, showToast],
+    [capabilities.canConnectPlatform, sendToPage, showToast],
   );
   const dispatchTranslationStartRef = useRef(dispatchTranslationStart);
   dispatchTranslationStartRef.current = dispatchTranslationStart;

@@ -280,7 +280,7 @@ try {
     await chrome.tabs.sendMessage(tabId, { type: 'deep-research:context-action', action: 'save' });
   }, tabId);
   await panel.locator('.r-toast').filter({ hasText: /已保存|已同步/ }).waitFor({ state: 'visible' });
-  const write = requests.find(item => item.path === '/api/reading/save' && item.method === 'POST');
+  const write = requests.filter(item => item.path === '/api/reading/save' && item.method === 'POST').at(-1);
   assert.equal(write.body.radarSummaryId, radarId);
   const synced = await panel.evaluate(async () => {
     const request = indexedDB.open('deep-research-reader');

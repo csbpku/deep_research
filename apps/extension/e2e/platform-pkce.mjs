@@ -90,7 +90,7 @@ const server = createServer(async (request, response) => {
       json(response, 401, { ok: false, message: 'unauthorized' });
       return;
     }
-    if (input.prompt === 'simulate-provider-402') {
+    if (String(input.prompt || '').includes('simulate-provider-402')) {
       response.writeHead(200, {
         'content-type': 'text/event-stream; charset=utf-8',
         'cache-control': 'no-cache',

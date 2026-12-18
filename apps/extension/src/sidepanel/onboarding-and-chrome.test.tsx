@@ -12,6 +12,7 @@ import { TopChrome } from './components/TopChrome.tsx';
 import { TranslationPopover } from './components/TranslationPopover.tsx';
 import { OnboardingView } from './components/OnboardingView.tsx';
 import { App } from './App.tsx';
+import { makeDocument, translateBlocks } from '../../reader-core.js';
 import { createLocalBackend } from '../backend/local-backend.ts';
 import type { ProductFlavor, ReaderBackend, ReadingTurn } from '../backend/types.ts';
 
@@ -1629,7 +1630,11 @@ test('selection save and turn save fall back to pageContext.entrySummaryId when 
   const runtimeListeners: Array<(msg: any) => void> = [];
   (globalThis as any).chrome = {
     storage: {
-      local: { get: async () => ({}), set: async () => {} },
+      local: {
+        get: async (key: any) =>
+          key === 'readerUiLanguage' ? { readerUiLanguage: 'zh-CN' } : { readerUiLanguage: 'zh-CN' },
+        set: async () => {},
+      },
       session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
     },
     runtime: {
@@ -1719,6 +1724,160 @@ test('selection save and turn save fall back to pageContext.entrySummaryId when 
     });
     await readerStore.clearAll();
     (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('dispatchTranslationStart falls back locally when worker returns ok:false, reconciles failures using cache with zero model calls', async () => {
+  await readerStore.clearAll();
+  const providerConfig = {
+    providerKind: 'custom',
+    baseUrl: 'http://127.0.0.1:41999/v1',
+    model: 'm-fallback',
+    apiKey: 'k-test',
+  };
+  await readerStore.setSetting('provider', providerConfig);
+
+  const pageUrl = 'https://example.com/fallback-scope';
+  const blocks = [{ id: 'b0', text: 'Cached source paragraph.', kind: 'paragraph' }];
+  const docInput = {
+    url: pageUrl,
+    title: 'Fallback Scope',
+    blocks,
+    images: [] as any[],
+    imageTruncated: false,
+    imageCandidateCount: 0,
+    contentHash: 'h-fb-1',
+    full: true,
+  };
+
+  // Pre-populate readerStore translation cache using translateBlocks
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    Response.json({ choices: [{ message: { content: '已缓存译文。' } }] })) as any;
+  await translateBlocks(
+    { ...providerConfig, language: 'zh-CN' },
+    makeDocument(docInput),
+    blocks,
+  );
+  let fallbackFetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fallbackFetchCalls += 1;
+    throw new Error('Fallback must not invoke model when cached');
+  }) as any;
+
+  const { dom, cleanup } = setupDom();
+  const prevChrome = (globalThis as any).chrome;
+  const toPagePayloads: any[] = [];
+  const runtimeListeners: Array<(msg: any) => void> = [];
+  (globalThis as any).chrome = {
+    storage: {
+      local: {
+        get: async (key: any) =>
+          key === 'readerUiLanguage' ? { readerUiLanguage: 'zh-CN' } : { readerUiLanguage: 'zh-CN' },
+        set: async () => {},
+      },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+    },
+    runtime: {
+      sendMessage: async (msg: any) => {
+        if (msg?.type === 'deep-research:translation-start') {
+          return { ok: false };
+        }
+        if (msg?.type === 'deep-research:to-page') {
+          toPagePayloads.push(msg.payload);
+          if (msg.payload?.type === 'deep-research:apply-translations') {
+            return {
+              ok: true,
+              appliedIds: (msg.payload.translations || []).map((item: any) => item.id),
+              failedItems: [],
+            };
+          }
+          return { ok: true };
+        }
+        return { ok: true };
+      },
+      onMessage: {
+        addListener(fn: (msg: any) => void) {
+          runtimeListeners.push(fn);
+        },
+        removeListener() {},
+      },
+    },
+    tabs: { query: async () => [{ id: 33, url: pageUrl, active: true }] },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider>
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    const staleJobId = 'fallback-job-1';
+    await readerStore.saveJob({
+      id: staleJobId,
+      documentUrl: pageUrl,
+      title: 'Fallback Scope',
+      mode: 'stacked',
+      targetLanguage: 'zh-CN',
+      contentHash: 'h-fb-1',
+      status: 'completed_with_errors',
+      textDone: 1,
+      textTotal: 1,
+      imageDone: 0,
+      imageTotal: 0,
+      failedItems: [{ id: 'Removed footer ornament', kind: 'image', error: 'missing image' }],
+      processedImageIds: [],
+      workerManaged: false,
+      updatedAt: new Date().toISOString(),
+    });
+
+    await act(async () => {
+      for (const fn of runtimeListeners) {
+        fn({
+          type: 'deep-research:page-context',
+          tabId: 33,
+          context: docInput,
+        });
+      }
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    await act(async () => {
+      await latestCtx!.setTranslationMode('stacked');
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    assert.equal(fallbackFetchCalls, 0);
+    assert.ok(toPagePayloads.some((p) => p?.type === 'deep-research:apply-translations'));
+    assert.equal(latestCtx!.translationProgress?.status, 'completed');
+    assert.deepEqual(latestCtx!.translationProgress?.failedItems || [], []);
+    assert.match(latestCtx!.toast?.message || '', /全文翻译完成|Article translated/);
+    const persisted = await readerStore.getJob(staleJobId);
+    assert.equal(persisted?.status, 'completed');
+    assert.deepEqual(persisted?.failedItems || [], []);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    globalThis.fetch = prevFetch;
+    await readerStore.clearAll();
+    (globalThis as any).chrome = prevChrome;
+    await initializeLocale();
     cleanup();
   }
 });
