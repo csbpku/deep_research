@@ -690,7 +690,11 @@ test('translation progress reports confirmed page counts and errors in Translati
         job: { status: 'completed', textDone: 2, textTotal: 2, imageDone: 0, imageTotal: 0, failedItems: [] },
       }));
     });
-    assert.equal(dom.document.querySelector('[data-testid="translation-progress-panel"]'), null);
+    const completedPanel = dom.document.querySelector('[data-testid="translation-progress-panel"]');
+    assert.ok(completedPanel, 'completed translation keeps confirmed progress counts visible');
+    assert.match(completedPanel.textContent || '', /2\/2/);
+    assert.match(completedPanel.textContent || '', /全文翻译完成|Article translated/);
+    assert.equal(dom.document.querySelector('[data-testid="translation-pause-btn"]'), null);
   } finally {
     await act(async () => root.unmount());
     if (prevChrome === undefined) delete globalThis.chrome;

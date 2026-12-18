@@ -132,6 +132,7 @@ try {
   await writeFile(`${extension}/manifest.json`, JSON.stringify(manifest));
   report.existingRadar = await runExistingRadar(extension);
   console.log(`Radar mock acceptance: ${report.existingRadar.ok ? 'passed' : 'failed'}`);
+  requests.length = 0;
   context = await chromium.launchPersistentContext(`${directory}/profile`, {
     executablePath, headless: true, locale: 'zh-CN', viewport: { width: 420, height: 1000 },
     args: ['--enable-extensions', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,

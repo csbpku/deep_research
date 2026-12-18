@@ -835,17 +835,20 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
               item.contentHash &&
               item.contentHash !== version,
           );
-          if (staleJobs.length > 0 && typeof readerStore.saveJob === 'function') {
-            await Promise.all(
-              staleJobs.map((item: any) =>
-                readerStore.saveJob({
-                  ...item,
-                  status: 'stale',
-                  error: t('页面内容已变化，旧翻译任务已失效'),
-                  tabId: undefined,
-                }),
-              ),
-            ).catch(() => {});
+          if (staleJobs.length > 0) {
+            setSessionStale(true);
+            if (typeof readerStore.saveJob === 'function') {
+              await Promise.all(
+                staleJobs.map((item: any) =>
+                  readerStore.saveJob({
+                    ...item,
+                    status: 'stale',
+                    error: t('页面内容已变化，旧翻译任务已失效'),
+                    tabId: undefined,
+                  }),
+                ),
+              ).catch(() => {});
+            }
           }
 
           const resolvedLang = resolveTranslationLanguage(targetLanguageRef.current, getUiLanguage());
@@ -858,6 +861,16 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
               return versionMatch && statusOk;
             })
             .sort((a: any, b: any) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+          if (
+            staleJobs.length === 0 &&
+            matchingJobs.length === 0 &&
+            sameUrlJobs.some(
+              (item: any) =>
+                Boolean(version && item?.contentHash && item.contentHash !== version && item?.status === 'stale'),
+            )
+          ) {
+            setSessionStale(true);
+          }
           const matchedJob =
             matchingJobs.find((item: any) => item.targetLanguage === resolvedLang) ?? matchingJobs[0];
           if (matchedJob) {
@@ -1067,6 +1080,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           storedGlossary,
           storedTranslationModel,
           storedPricing,
+          storedWebSearch,
           localStorageData,
         ] = await Promise.all([
           loadProvider().catch(() => null),
@@ -1078,6 +1092,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           getStoreSetting<string>('glossary', '').catch(() => ''),
           getStoreSetting<string>('translationModel', '').catch(() => ''),
           getStoreSetting<Partial<UsagePricing> | null>('pricing', null).catch(() => null),
+          getStoreSetting<boolean>('webSearch', false).catch(() => false),
           chrome?.storage?.local?.get?.([
             READER_COLOR_SCHEME_KEY,
             READER_TYPE_SCALE_KEY,
@@ -1125,6 +1140,9 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
             outputPerMillion: Math.max(0, Number(storedPricing.outputPerMillion) || 0),
           });
         }
+        const hydratedWebSearch = Boolean(storedWebSearch);
+        webSearchRef.current = hydratedWebSearch;
+        setWebSearchState(hydratedWebSearch);
 
         if (localStorageData?.[READER_COLOR_SCHEME_KEY]) {
           setSchemePreferenceState(normalizeColorSchemePreference(localStorageData[READER_COLOR_SCHEME_KEY]));
@@ -1419,7 +1437,15 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         setActivationNeeded(null);
         const nextCtx = message.context as PageContextData;
         const prevUrl = pageContextRef.current?.url;
+        const prevHash = pageContextRef.current?.contentHash;
         const urlChanged = Boolean(prevUrl && prevUrl !== nextCtx.url);
+        const hashChangedOnActiveTranslation =
+          !urlChanged &&
+          Boolean(prevHash) &&
+          Boolean(nextCtx.contentHash) &&
+          prevHash !== nextCtx.contentHash &&
+          translationModeRef.current !== 'off' &&
+          translationProgressRef.current?.status !== 'paused';
         pageContextRef.current = nextCtx;
         setPageContext(nextCtx);
         if (urlChanged) {
@@ -1446,6 +1472,28 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           const queuedAction = pendingPageActionRef.current;
           pendingPageActionRef.current = null;
           void handlePageActionRef.current?.(queuedAction);
+        } else if (hashChangedOnActiveTranslation) {
+          const activeMode = translationModeRef.current;
+          const jobId = activeJobIdRef.current || safeRandomId('translation');
+          activeJobIdRef.current = jobId;
+          if (nextCtx.full === true) {
+            pendingTranslationRef.current = null;
+            void dispatchTranslationStartRef.current?.(
+              nextCtx,
+              activeMode,
+              jobId,
+              targetLanguageRef.current,
+              false,
+            );
+          } else {
+            pendingTranslationRef.current = {
+              mode: activeMode,
+              jobId,
+              targetLanguage: targetLanguageRef.current,
+              reapply: false,
+            };
+            void sendToPage({ type: 'deep-research:request-full-document' });
+          }
         } else if (
           siteRuleFor(nextCtx.url, siteRulesRef.current).mode === 'always' &&
           autoTranslatedUrlRef.current !== nextCtx.url &&
@@ -1754,6 +1802,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   const setWebSearch = useCallback((next: boolean) => {
     webSearchRef.current = next;
     setWebSearchState(next);
+    void readerStore.setSetting('webSearch', next).catch(() => {});
   }, []);
 
   const setUseKb = useCallback((next: boolean) => {
@@ -3296,6 +3345,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     setSyncPrefs(defaultSyncPrefs);
     setTranslationModelState('');
     setPricingState({ inputPerMillion: 0, outputPerMillion: 0 });
+    webSearchRef.current = false;
+    setWebSearchState(false);
     setAccount({ connected: false, origin: platformOrigin });
     setLocalResetCounter((prev) => prev + 1);
     await setReadingMode('local');

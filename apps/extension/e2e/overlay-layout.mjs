@@ -11,10 +11,29 @@ import assert from 'node:assert/strict';
 const root = new URL('..', import.meta.url).pathname;
 const fixture = await readFile(new URL('./fixture.html', import.meta.url));
 const port = 8897;
-const server = createServer((request, response) => {
+const server = createServer(async (request, response) => {
+  response.setHeader('access-control-allow-origin', '*');
+  response.setHeader('access-control-allow-headers', 'authorization, content-type');
+  response.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+  if (request.method === 'OPTIONS') {
+    response.writeHead(204);
+    response.end();
+    return;
+  }
   if (request.url === '/fixture.html') {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     response.end(fixture);
+    return;
+  }
+  if (request.url === '/v1/chat/completions' && request.method === 'POST') {
+    let raw = '';
+    for await (const chunk of request) raw += chunk;
+    void raw;
+    response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+    response.end(JSON.stringify({
+      choices: [{ message: { content: '行内翻译结果：支持局部对照渲染。' } }],
+      usage: { prompt_tokens: 12, completion_tokens: 8 },
+    }));
     return;
   }
   response.writeHead(404);
@@ -156,7 +175,7 @@ try {
         const transaction = database.transaction('settings', 'readwrite');
         transaction.objectStore('settings').put({
           id: 'provider',
-          value: { providerKind: 'custom', baseUrl: 'http://127.0.0.1:8799/v1', model: 'gpt-4o-mini', apiKey: '' },
+          value: { providerKind: 'custom', baseUrl: `http://127.0.0.1:${port}/v1`, model: 'gpt-4o-mini', apiKey: '' },
           updatedAt: new Date().toISOString(),
         });
         transaction.oncomplete = () => { database.close(); resolve(); };

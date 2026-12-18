@@ -351,7 +351,7 @@ try {
   await page.bringToFront();
   const dockBounds = await page.locator('[data-deep-research-dock]').boundingBox();
   if (!dockBounds) throw new Error('right dock has no clickable bounds after platform connection');
-  await page.mouse.click(dockBounds.x + dockBounds.width - 27, dockBounds.y + 22);
+  await page.locator('[data-deep-research-dock] button[data-action="summary"]').click();
   let liveAnswerText = '';
   if (liveEngineUrl) {
     try {

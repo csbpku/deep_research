@@ -1131,3 +1131,337 @@ test('cold selection-action arriving before hydration waits and replays once, pa
     cleanup();
   }
 });
+
+test('webSearch setting persists across ReaderProvider unmount and remount', async () => {
+  await readerStore.clearAll();
+  const { dom, cleanup } = setupDom();
+  const prevChrome = (globalThis as any).chrome;
+  (globalThis as any).chrome = {
+    storage: { local: { get: async () => ({}), set: async () => {} } },
+    runtime: {
+      sendMessage: async () => ({ ok: true }),
+      onMessage: { addListener() {}, removeListener() {} },
+    },
+    tabs: { query: async () => [] },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  let root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider>
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    assert.equal(latestCtx!.webSearch, false);
+
+    await act(async () => {
+      latestCtx!.setWebSearch(true);
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.equal(latestCtx!.webSearch, true);
+    assert.equal(await readerStore.getSetting('webSearch'), true);
+
+    await act(async () => {
+      root.unmount();
+    });
+    latestCtx = null;
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <ReaderProvider>
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.equal(latestCtx!.webSearch, true);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    await readerStore.clearAll();
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('page-context with changed contentHash on active translation restarts incremental full-document fetch', async () => {
+  await readerStore.clearAll();
+  await readerStore.setSetting('provider', {
+    providerKind: 'openai',
+    baseUrl: 'http://127.0.0.1:41999/v1',
+    model: 'gpt-test',
+    apiKey: 'sk-test',
+  });
+  const { dom, cleanup } = setupDom();
+  const prevChrome = (globalThis as any).chrome;
+  const tabMessages: any[] = [];
+  const runtimeMessages: any[] = [];
+  const runtimeListeners: Array<(msg: any) => void> = [];
+
+  (globalThis as any).chrome = {
+    storage: { local: { get: async () => ({}), set: async () => {} } },
+    runtime: {
+      sendMessage: async (msg: any) => {
+        runtimeMessages.push(msg);
+        return { ok: true };
+      },
+      onMessage: {
+        addListener(fn: (msg: any) => void) {
+          runtimeListeners.push(fn);
+        },
+        removeListener() {},
+      },
+    },
+    tabs: {
+      query: async () => [{ id: 12, url: 'https://example.com/dynamic', active: true }],
+      sendMessage: async (_tabId: number, msg: any) => {
+        tabMessages.push(msg);
+        return { ok: true };
+      },
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider>
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await act(async () => {
+      for (const fn of runtimeListeners) {
+        fn({
+          type: 'deep-research:page-context',
+          tabId: 12,
+          context: {
+            url: 'https://example.com/dynamic',
+            title: 'Dynamic Page',
+            text: 'Initial paragraph',
+            blocks: [{ id: 'p-1', text: 'Initial paragraph', kind: 'paragraph' }],
+            images: [],
+            contentHash: 'hash-v1',
+            full: true,
+          },
+        });
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await act(async () => {
+      await latestCtx!.setTranslationMode('stacked');
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    tabMessages.length = 0;
+    runtimeMessages.length = 0;
+
+    await act(async () => {
+      for (const fn of runtimeListeners) {
+        fn({
+          type: 'deep-research:page-context',
+          tabId: 12,
+          context: {
+            url: 'https://example.com/dynamic',
+            title: 'Dynamic Page',
+            text: 'Initial paragraph',
+            excerpt: 'Initial paragraph',
+            contentHash: 'hash-v2',
+            full: false,
+          },
+        });
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    assert.equal(
+      runtimeMessages.some(
+        (m) => m.type === 'deep-research:to-page' && m.payload?.type === 'deep-research:request-full-document',
+      ),
+      true,
+      'must request full document when contentHash changes during active translation',
+    );
+
+    await act(async () => {
+      for (const fn of runtimeListeners) {
+        fn({
+          type: 'deep-research:full-document',
+          tabId: 12,
+          context: {
+            url: 'https://example.com/dynamic',
+            title: 'Dynamic Page',
+            text: 'Initial paragraph\n\nAppended dynamic paragraph',
+            blocks: [
+              { id: 'p-1', text: 'Initial paragraph', kind: 'paragraph' },
+              { id: 'p-2', text: 'Appended dynamic paragraph', kind: 'paragraph' },
+            ],
+            images: [],
+            contentHash: 'hash-v2',
+            full: true,
+          },
+        });
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const restartMsg = runtimeMessages.find((m) => m.type === 'deep-research:translation-start');
+    assert.ok(restartMsg, 'must dispatch incremental translation-start after updated full context arrives');
+    assert.equal(restartMsg.reapply, false);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    await readerStore.clearAll();
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('hydratePageSession marks sessionStale when a prior translation job has a different contentHash without localSession', async () => {
+  await readerStore.clearAll();
+  await readerStore.saveJob({
+    id: 'job-stale-only',
+    documentUrl: 'https://example.com/stale-job',
+    title: 'Stale Job Page',
+    mode: 'stacked',
+    targetLanguage: 'zh-CN',
+    contentHash: 'old-hash-1',
+    status: 'completed',
+    textDone: 2,
+    textTotal: 2,
+    imageDone: 0,
+    imageTotal: 0,
+    updatedAt: new Date().toISOString(),
+  });
+  const { dom, cleanup } = setupDom();
+  const prevChrome = (globalThis as any).chrome;
+  const runtimeListeners: Array<(msg: any) => void> = [];
+  (globalThis as any).chrome = {
+    storage: { local: { get: async () => ({}), set: async () => {} } },
+    runtime: {
+      sendMessage: async () => ({ ok: true }),
+      onMessage: {
+        addListener(fn: (msg: any) => void) {
+          runtimeListeners.push(fn);
+        },
+        removeListener() {},
+      },
+    },
+    tabs: { query: async () => [] },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider>
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await act(async () => {
+      for (const fn of runtimeListeners) {
+        fn({
+          type: 'deep-research:page-context',
+          tabId: 19,
+          context: {
+            url: 'https://example.com/stale-job',
+            title: 'Stale Job Page',
+            text: 'Mutated content',
+            contentHash: 'new-hash-2',
+            full: true,
+          },
+        });
+      }
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    assert.equal(latestCtx!.sessionStale, true);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    await readerStore.clearAll();
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('TranslationPopover keeps completed progress panel visible with image tally', async () => {
+  const { dom, cleanup } = setupDom();
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          initialState={{
+            translationMode: 'stacked',
+            translationProgress: {
+              jobId: 'job-done',
+              status: 'completed',
+              textDone: 4,
+              textTotal: 4,
+              imageDone: 2,
+              imageTotal: 2,
+              targetLanguage: 'zh-CN',
+              failedItems: [],
+            },
+          }}
+        >
+          <TranslationPopover open onClose={() => {}} />
+        </ReaderProvider>,
+      );
+    });
+
+    const panelEl = container.querySelector('[data-testid="translation-progress-panel"]');
+    assert.ok(panelEl, 'completed translation must keep progress panel visible');
+    assert.match(panelEl.textContent || '', /4\s*\/\s*4/);
+    assert.match(panelEl.textContent || '', /图\s*2\s*\/\s*2|Img\s*2\s*\/\s*2/u);
+    assert.equal(container.querySelector('[data-testid="translation-pause-btn"]'), null);
+    assert.equal(container.querySelector('[data-testid="translation-resume-btn"]'), null);
+    assert.equal(container.querySelector('[data-testid="translation-cancel-btn"]'), null);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    cleanup();
+  }
+});

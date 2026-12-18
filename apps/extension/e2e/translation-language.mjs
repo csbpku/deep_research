@@ -18,6 +18,11 @@ const server = createServer(async (req, res) => {
   if (req.url === '/article') { res.setHeader('content-type', 'text/html'); res.end(`<article><h1>Worker architecture</h1><p>A queue feeds two workers.</p>${extraParagraphs}<img src="/diagram.svg" alt="Queue to workers diagram"></article>`); return; }
   let raw = ''; for await (const chunk of req) raw += chunk;
   const parsedBody = raw ? JSON.parse(raw) : {};
+  if (req.url === '/api/reading/translate' && req.method === 'GET') {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ cacheIdentity: 'platform-text-1', visionCacheIdentity: 'vision-v1' }));
+    return;
+  }
   if (req.url === '/api/reading/translate') {
     const input = parsedBody; requests.push({ type: 'text', ...input });
     await new Promise(resolve => setTimeout(resolve, 250));

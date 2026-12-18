@@ -30,7 +30,9 @@ export function TranslationPopover({ open, onClose }: TranslationPopoverProps) {
 
   const isActive = Boolean(
     translationProgress &&
-      ['queued', 'running', 'paused', 'completed_with_errors', 'failed'].includes(translationProgress.status),
+      ['queued', 'running', 'paused', 'completed', 'completed_with_errors', 'failed'].includes(
+        translationProgress.status,
+      ),
   );
   const isRunning =
     translationProgress?.status === 'running' || translationProgress?.status === 'queued';
@@ -119,7 +121,9 @@ export function TranslationPopover({ open, onClose }: TranslationPopoverProps) {
                   ? t('翻译失败')
                   : translationProgress.status === 'completed_with_errors'
                     ? t('部分完成')
-                    : t('正在翻译')}
+                    : translationProgress.status === 'completed'
+                      ? t('全文翻译完成。')
+                      : t('正在翻译')}
             </span>
             <span className="r-tnum r-muted-text">
               {translationProgress.textDone}/{translationProgress.textTotal}
@@ -133,37 +137,39 @@ export function TranslationPopover({ open, onClose }: TranslationPopoverProps) {
             <div className="r-progress-bar" style={{ width: `${percent}%` }} />
           </div>
 
-          <div className="r-row" style={{ marginTop: 8, justifyContent: 'flex-end' }}>
-            {isRunning ? (
+          {translationProgress.status !== 'completed' && (
+            <div className="r-row" style={{ marginTop: 8, justifyContent: 'flex-end' }}>
+              {isRunning ? (
+                <button
+                  type="button"
+                  data-testid="translation-pause-btn"
+                  className="r-btn r-btn-ghost r-btn-sm"
+                  onClick={() => void pauseTranslation()}
+                >
+                  {t('暂停')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="translation-resume-btn"
+                  className="r-btn r-btn-ghost r-btn-sm"
+                  onClick={() =>
+                    void setTranslationMode(translationMode === 'off' ? 'stacked' : translationMode)
+                  }
+                >
+                  {t('继续')}
+                </button>
+              )}
               <button
                 type="button"
-                data-testid="translation-pause-btn"
+                data-testid="translation-cancel-btn"
                 className="r-btn r-btn-ghost r-btn-sm"
-                onClick={() => void pauseTranslation()}
+                onClick={() => void cancelTranslation()}
               >
-                {t('暂停')}
+                {t('取消')}
               </button>
-            ) : (
-              <button
-                type="button"
-                data-testid="translation-resume-btn"
-                className="r-btn r-btn-ghost r-btn-sm"
-                onClick={() =>
-                  void setTranslationMode(translationMode === 'off' ? 'stacked' : translationMode)
-                }
-              >
-                {t('继续')}
-              </button>
-            )}
-            <button
-              type="button"
-              data-testid="translation-cancel-btn"
-              className="r-btn r-btn-ghost r-btn-sm"
-              onClick={() => void cancelTranslation()}
-            >
-              {t('取消')}
-            </button>
-          </div>
+            </div>
+          )}
 
           {translationProgress.error && (
             <p className="r-error-text">{translationProgress.error}</p>

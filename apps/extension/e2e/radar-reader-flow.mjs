@@ -168,8 +168,16 @@ try {
     return tab.id;
   }, source.url());
 
+  const expectedTitles = [await source.title().catch(() => ''), item.title].filter(Boolean);
   await panel.locator('[data-testid="activate-site-btn"]').click();
-  await panel.waitForFunction(() => Boolean(document.querySelector('[data-testid="context-ribbon"]')?.textContent?.includes('Bounded Queues')), null, { timeout: 30_000 });
+  await panel.waitForFunction(
+    (titles) => {
+      const text = document.querySelector('[data-testid="context-ribbon"]')?.textContent || '';
+      return Boolean(text) && !text.includes('未打开网页') && (!titles.length || titles.some((title) => text.includes(title)));
+    },
+    expectedTitles,
+    { timeout: 30_000 },
+  );
   await panel.locator('[data-testid="composer"]').waitFor({ state: 'visible' });
   await panel.locator('[data-testid="context-ribbon-btn"]').click();
   await panel.locator('[data-testid="context-drawer"]').waitFor({ state: 'visible' });
