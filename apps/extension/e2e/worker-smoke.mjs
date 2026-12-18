@@ -68,13 +68,18 @@ try {
   await serviceWorker.evaluate(async (tabId) => {
     await chrome.tabs.sendMessage(tabId, { type: 'deep-research:request-page' });
   }, activation.tabId);
-  await panel.locator('#page-view').waitFor({ state: 'visible', timeout: 10_000 });
-  await panel.locator('#settings-button').click();
+  await panel.locator('[data-testid="onboarding-view"], [data-testid="study-view"]').first().waitFor({ state: 'visible', timeout: 10_000 });
   await configureProvider(panel, { url: 'http://127.0.0.1:8800/v1', model: 'fake-reader', key: 'test-key' });
-  await panel.locator('#settings-notice').waitFor({ state: 'visible', timeout: 10_000 });
-  await panel.locator('#close-settings').click();
+  await panel.locator('.r-toast').filter({ hasText: '模型配置已保存' }).waitFor({ state: 'visible', timeout: 10_000 });
+  if (await panel.locator('[data-testid="settings-back-btn"]').count()) {
+    await panel.locator('[data-testid="settings-back-btn"]').click();
+  }
+  await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible', timeout: 10_000 });
   await translateWholeArticle(panel);
-  await panel.waitForFunction(() => document.querySelector('#text-progress-value')?.textContent !== '0 / 0', null, { timeout: 10_000 });
+  await panel.waitForFunction(() => {
+    const text = document.querySelector('[data-testid="translation-progress-panel"]')?.textContent || '';
+    return /\d+\/\d+/u.test(text) && !/\b0\/0\b/u.test(text);
+  }, null, { timeout: 10_000 });
 
   // The worker owns the requests now; closing the panel must not cancel them.
   // A full browser/worker termination recovery run remains a separate
@@ -105,17 +110,11 @@ try {
   await serviceWorker.evaluate(async (tabId) => {
     await chrome.tabs.sendMessage(tabId, { type: 'deep-research:request-page' });
   }, activation.tabId);
-  // A completed job is history: the panel shows its state in the task
-  // summary instead of replaying a success banner on every reopen.
-  await reopened.waitForFunction(() => {
-    const summary = document.querySelector('#translation-summary-text')?.textContent || '';
-    const notice = document.querySelector('#notice')?.textContent || '';
-    return summary.includes('本页已有译文') || notice.includes('上次全文翻译已完成');
-  }, null, { timeout: 10_000 });
+  await reopened.locator('[data-testid="context-ribbon"]').waitFor({ state: 'visible', timeout: 10_000 });
   await fixture.waitForTimeout(500);
   await reopened.bringToFront();
   const requestCountAfterReopen = (await readFile(requestLogPath, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).length;
-  const resumedNotice = await reopened.locator('#notice').innerText().catch(() => '');
+  const resumedNotice = await reopened.locator('.r-toast').innerText().catch(() => '');
   const resumed = await fixture.evaluate(() => ({
     overlays: document.querySelectorAll('[data-deep-research-image-overlay]').length,
     imageResults: document.querySelectorAll('[data-deep-research-image-overlay], [data-deep-research-image-fallback], [data-deep-research-image-side-translations] [data-deep-research-image-side-translation]').length,
@@ -137,11 +136,11 @@ try {
     await chrome.tabs.sendMessage(tabId, { type: 'deep-research:focus-anchor', anchor: { quote } });
   }, { tabId: activation.tabId, quote: exactQuote });
   try {
-    await reopened.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('已回到原文证据'), null, { timeout: 5_000 });
+    await reopened.locator('.r-toast').filter({ hasText: '已回到原文证据' }).waitFor({ state: 'visible', timeout: 5_000 });
   } catch (error) {
     const diagnostic = await reopened.evaluate(() => ({
-      notice: document.querySelector('#notice')?.textContent || '',
-      summary: document.querySelector('#translation-summary-text')?.textContent || '',
+      toast: document.querySelector('.r-toast')?.textContent || '',
+      ribbon: document.querySelector('[data-testid="context-ribbon"]')?.textContent || '',
     }));
     throw new Error(`原文定位断言失败：${JSON.stringify(diagnostic)}; ${error.message}`);
   }
@@ -155,13 +154,13 @@ try {
   await serviceWorker.evaluate(async ({ tabId, quote }) => {
     await chrome.tabs.sendMessage(tabId, { type: 'deep-research:focus-anchor', anchor: { quote } });
   }, { tabId: activation.tabId, quote: exactQuote });
-  await reopened.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('多个可能位置'), null, { timeout: 5_000 });
+  await reopened.locator('.r-toast').filter({ hasText: '多个可能位置' }).waitFor({ state: 'visible', timeout: 5_000 });
   await fixture.evaluate(() => document.querySelector('#duplicate-evidence-target')?.remove());
   await fixture.bringToFront();
   await serviceWorker.evaluate(async ({ tabId, quote }) => {
     await chrome.tabs.sendMessage(tabId, { type: 'deep-research:focus-anchor', anchor: { quote, contentHash: 'stale-content-hash' } });
   }, { tabId: activation.tabId, quote: exactQuote });
-  await reopened.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('原文已变化'), null, { timeout: 5_000 });
+  await reopened.locator('.r-toast').filter({ hasText: '原文已变化' }).waitFor({ state: 'visible', timeout: 5_000 });
 
   await fixture.evaluate(() => { document.querySelector('#target').textContent += ' The source changed after the answer.'; });
   // Request one fresh context as a deterministic boundary after the DOM edit;
@@ -171,9 +170,9 @@ try {
     await chrome.tabs.sendMessage(tabId, { type: 'deep-research:request-page' });
   }, activation.tabId);
   try {
-    await reopened.locator('#notice').filter({ hasText: '页面内容已变化' }).waitFor({ state: 'visible', timeout: 10_000 });
+    await reopened.locator('[data-testid="stale-session-banner"]').filter({ hasText: '页面内容已变化' }).waitFor({ state: 'visible', timeout: 10_000 });
   } catch (error) {
-    throw new Error(`stale evidence notice missing: ${JSON.stringify({ notice: await reopened.locator('#notice').innerText().catch(() => ''), body: (await reopened.locator('body').innerText().catch(() => '')).slice(-1200), target: await fixture.locator('#target').innerText() })}; ${error.message}`);
+    throw new Error(`stale evidence notice missing: ${JSON.stringify({ toast: await reopened.locator('.r-toast').innerText().catch(() => ''), body: (await reopened.locator('body').innerText().catch(() => '')).slice(-1200), target: await fixture.locator('#target').innerText() })}; ${error.message}`);
   }
   console.log(JSON.stringify({ extensionId, activation, resumeAlarm, panelClosed: true, translatedWhileClosed, resumed, resumedNotice, requestCountBeforeReopen, requestCountAfterReopen, citation: { unchangedResolved: true, duplicateRejected: true, staleHashRejected: true }, staleEvidenceInvalidated: true }, null, 2));
 } finally {

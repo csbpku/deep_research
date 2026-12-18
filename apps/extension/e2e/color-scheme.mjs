@@ -10,27 +10,21 @@
  *      shared dark overrides, never a Reader-only second palette.
  */
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { chromium } from '../../web/node_modules/@playwright/test/index.mjs';
 import tokens from '../../../packages/design-system/src/tokens.json' with { type: 'json' };
 import darkOverrides from '../../../packages/design-system/src/dark.json' with { type: 'json' };
 import { join } from 'node:path';
-import { tempDir, tempPath } from './temp-paths.mjs';
+import { tempDir } from './temp-paths.mjs';
 
 const artifacts = await mkdtemp(join(tempDir(), 'reader-palette-'));
-const server = createServer((request, response) => {
-  response.setHeader('content-type', 'text/html; charset=utf-8');
-  response.end('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Palette fixture</title></head><body><article><h1>Palette fixture</h1><p id="target">The Reader controls follow the shared palette.</p></article></body></html>');
-});
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const origin = `http://127.0.0.1:${server.address().port}`;
+const origin = 'https://palette.example.test';
 
 const extension = `${artifacts}/extension`;
 await cp(new URL('../.output/chrome-mv3', import.meta.url).pathname, extension, { recursive: true });
 const manifest = JSON.parse(await readFile(`${extension}/manifest.json`, 'utf8'));
-manifest.host_permissions = ['http://127.0.0.1/*'];
+manifest.host_permissions = [...new Set([...(manifest.host_permissions || []), `${origin}/*`])];
 await writeFile(`${extension}/manifest.json`, JSON.stringify(manifest));
 
 const executablePath = process.env.CHROME_FOR_TESTING || [
@@ -69,7 +63,7 @@ async function readPalette(page) {
     const root = document.documentElement;
     const styles = getComputedStyle(root);
     const body = getComputedStyle(document.body);
-    const button = document.querySelector('#nav-chat');
+    const button = document.querySelector('[data-nav-tab="study"], [data-testid="onboarding-demo-btn"]');
     return {
       className: root.className,
       scheme: root.dataset.readerScheme || '',
@@ -86,9 +80,15 @@ async function readPalette(page) {
 try {
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const id = new URL(worker.url()).host;
+  await worker.evaluate(() => chrome.storage.local.set({ readerDemoMode: true }));
+  await context.route(`${origin}/**`, (route) => route.fulfill({
+    status: 200,
+    contentType: 'text/html; charset=utf-8',
+    body: '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Palette fixture</title></head><body><article><h1>Palette fixture</h1><p id="target">The Reader controls follow the shared palette.</p></article></body></html>',
+  }));
 
   const article = await context.newPage();
-  await article.goto(`${origin}/article`);
+  await article.goto(`${origin}/article`, { waitUntil: 'domcontentloaded' });
 
   const panel = await context.newPage();
   await panel.goto(`chrome-extension://${id}/sidepanel.html`);
@@ -113,8 +113,13 @@ try {
   await panel.waitForFunction(() => document.documentElement.dataset.readerScheme === 'light', null, { timeout: 10_000 });
 
   // 3. The settings switch persists one preference, and both schemes repaint.
-  await panel.locator('#settings-button').click();
-  await panel.locator('#color-scheme').selectOption('dark');
+  const demoBtn = panel.locator('[data-testid="onboarding-demo-btn"]');
+  if (await demoBtn.count()) {
+    await demoBtn.click();
+    await panel.locator('[data-testid="topchrome-settings-btn"]').waitFor({ state: 'visible', timeout: 10_000 });
+  }
+  await panel.locator('[data-testid="topchrome-settings-btn"]').click();
+  await panel.locator('[data-testid="settings-scheme-dark"]').click();
   await panel.waitForFunction(() => document.documentElement.dataset.readerScheme === 'dark', null, { timeout: 10_000 });
   const darkPalette = await readPalette(panel);
   assert.equal(darkPalette.primary, DARK.primary, `explicit dark paints the shared dark primary: ${JSON.stringify(darkPalette)}`);
@@ -124,26 +129,28 @@ try {
   assert.equal(await panel.evaluate(async () => (await chrome.storage.local.get('readerColorScheme')).readerColorScheme), 'dark');
   await panel.screenshot({ path: `${artifacts}/sidepanel-palette-dark.png` });
 
-  await panel.locator('#color-scheme').selectOption('light');
+  await panel.locator('[data-testid="settings-scheme-light"]').click();
   await panel.waitForFunction(() => document.documentElement.dataset.readerScheme === 'light', null, { timeout: 10_000 });
   const backToLight = await readPalette(panel);
   assert.equal(backToLight.surface, LIGHT.surface, 'switching back restores the shared light surface');
   await panel.screenshot({ path: `${artifacts}/sidepanel-palette-light.png` });
 
-  // 4. The history page reads the same preference.
+  // 4. The unified library view reads the same preference (no separate history page).
   await panel.evaluate(async () => chrome.storage.local.set({ readerColorScheme: 'dark' }));
-  const history = await context.newPage();
-  await history.goto(`chrome-extension://${id}/reading-history.html`);
-  await history.waitForSelector('#history-root .history-shell');
-  await history.waitForFunction(() => document.documentElement.dataset.readerScheme === 'dark', null, { timeout: 10_000 });
-  const historyPalette = await history.evaluate(() => ({
+  const libraryPanel = await context.newPage();
+  await libraryPanel.goto(`chrome-extension://${id}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
+  await libraryPanel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
+  await libraryPanel.locator('[data-nav-tab="library"]').click();
+  await libraryPanel.locator('[data-testid="library-view"]').waitFor({ state: 'visible', timeout: 10_000 });
+  await libraryPanel.waitForFunction(() => document.documentElement.dataset.readerScheme === 'dark', null, { timeout: 10_000 });
+  const libraryPalette = await libraryPanel.evaluate(() => ({
     className: document.documentElement.className,
     scheme: document.documentElement.dataset.readerScheme,
     surface: getComputedStyle(document.documentElement).getPropertyValue('--reader-color-surface').trim(),
   }));
-  assert.ok(!/\b(dark|light)\b/u.test(historyPalette.className), `the history page must not carry a scheme class: ${JSON.stringify(historyPalette)}`);
-  assert.equal(historyPalette.scheme, 'dark', 'the history page follows the stored preference');
-  assert.equal(historyPalette.surface, DARK.surface, 'the history page paints the shared dark surface');
+  assert.ok(!/\b(dark|light)\b/u.test(libraryPalette.className), `the library view must not carry a scheme class: ${JSON.stringify(libraryPalette)}`);
+  assert.equal(libraryPalette.scheme, 'dark', 'the library view follows the stored preference');
+  assert.equal(libraryPalette.surface, DARK.surface, 'the library view paints the shared dark surface');
 
   // 5. The injected controls read the same preference and repaint live.
   const tabId = await worker.evaluate(async originUrl => {
@@ -185,14 +192,14 @@ try {
   assert.ok(readerCss.includes(`--reader-color-surface: ${LIGHT.surface};`), 'the Reader stylesheet uses the shared light values');
   assert.ok(readerCss.includes(`--reader-color-surface: ${DARK.surface};`), 'the Reader stylesheet uses the shared dark values');
 
-  await writeFile(`${artifacts}/report.json`, JSON.stringify({ lightPalette, systemDark, darkPalette, historyPalette, injected, injectedLight }, null, 2));
+  await writeFile(`${artifacts}/report.json`, JSON.stringify({ lightPalette, systemDark, darkPalette, libraryPalette, injected, injectedLight }, null, 2));
   console.log(JSON.stringify({
     pass: true,
     checks: [
       'system + light OS paints the shared light palette without a scheme class',
       'system + dark OS follows the OS palette',
       'the settings switch persists one preference and repaints both schemes',
-      'the history page follows the same preference',
+      'the unified library view follows the same preference',
       'injected controls follow the preference and repaint live',
       'the generated stylesheet pairs the shared light set with the shared dark overrides',
     ],
@@ -200,6 +207,4 @@ try {
   }, null, 2));
 } finally {
   await context.close();
-  server.closeAllConnections();
-  await new Promise(resolve => server.close(resolve));
 }

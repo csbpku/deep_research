@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { chromium } from '../../web/node_modules/@playwright/test/index.mjs';
 import { join } from 'node:path';
 import { tempDir, tempPath } from './temp-paths.mjs';
+import { configureProvider, translateWholeArticle } from './panel-actions.mjs';
 
 const extensionPath = new URL('../.output/chrome-mv3', import.meta.url).pathname;
 const targetUrl = process.env.READER_TARGET_URL || '';
@@ -194,18 +195,30 @@ try {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
     await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' });
   });
-  await panel.locator('#page-view').waitFor({ state: 'visible', timeout: 10_000 });
-  await panel.locator('#settings-button').click();
-  await panel.locator('#provider-kind').selectOption(process.env.READER_LIVE_PROVIDER === 'anthropic' ? 'custom-anthropic' : 'custom', { force: true });
-  await panel.locator('#provider-url').fill(`http://127.0.0.1:${providerPort}/v1`);
-  await panel.locator('#manual-model-settings .MuiAccordionSummary-root').click();
-  await panel.locator('#provider-model').fill(liveProvider ? process.env.READER_LIVE_MODEL : 'coverage-test');
-  await panel.locator('#provider-key').fill('local-only-test-key');
-  await panel.locator('#save-settings').click();
-  await panel.waitForFunction(() => document.querySelector('#settings-notice')?.textContent?.includes('已保存'), null, {
+  await panel.locator('[data-testid="onboarding-view"], [data-testid="study-view"]').first().waitFor({ state: 'visible', timeout: 10_000 });
+  if (await panel.locator('[data-testid="topchrome-settings-btn"]').count()) {
+    await panel.locator('[data-testid="topchrome-settings-btn"]').click();
+    await panel.locator('[data-testid="settings-provider-select"]').selectOption(process.env.READER_LIVE_PROVIDER === 'anthropic' ? 'custom-anthropic' : 'custom');
+    await panel.locator('[data-testid="settings-provider-url"]').fill(`http://127.0.0.1:${providerPort}/v1`);
+    await panel.locator('[data-testid="settings-model-input"]').fill(liveProvider ? process.env.READER_LIVE_MODEL : 'coverage-test');
+    await panel.locator('[data-testid="settings-provider-key"]').fill('local-only-test-key');
+    await panel.locator('[data-testid="settings-save-provider-btn"]').click();
+  } else {
+    await configureProvider(panel, {
+      url: `http://127.0.0.1:${providerPort}/v1`,
+      model: liveProvider ? process.env.READER_LIVE_MODEL : 'coverage-test',
+      key: 'local-only-test-key',
+    });
+  }
+  await panel.locator('.r-toast').filter({ hasText: '模型配置已保存' }).waitFor({
+    state: 'visible',
     timeout: liveProvider ? 120_000 : 10_000,
   });
-  await panel.locator('#close-settings').click();
+  const settingsNotice = await panel.locator('.r-toast').innerText();
+  if (await panel.locator('[data-testid="settings-back-btn"]').count()) {
+    await panel.locator('[data-testid="settings-back-btn"]').click();
+  }
+  await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible', timeout: 10_000 });
 
   const initiallyVisibleBlockIds = targetUrl ? await fixture.evaluate(() => [...document.querySelectorAll('[data-deep-research-block]')]
     .filter((node) => {
@@ -215,10 +228,11 @@ try {
     .map((node) => node.getAttribute('data-deep-research-block'))) : [];
 
   const translationStartedAt = Date.now();
-  await panel.locator('#chat-translate').click();
+  await translateWholeArticle(panel);
   await panel.waitForFunction(() => {
-    const notice = document.querySelector('#notice')?.textContent || '';
-    return notice.includes('全文翻译完成') || notice.includes('翻译完成，但') || notice.includes('翻译失败');
+    const toast = document.querySelector('.r-toast')?.textContent || '';
+    const progress = document.querySelector('[data-testid="translation-progress-panel"]')?.textContent || '';
+    return toast.includes('全文翻译完成') || toast.includes('翻译失败') || progress.includes('翻译失败') || progress.includes('部分完成');
   }, null, { timeout: liveProvider ? 300_000 : 120_000 });
   const translationElapsedMs = Date.now() - translationStartedAt;
   if (targetUrl) {
@@ -249,7 +263,7 @@ try {
           .every((node) => getComputedStyle(node).display !== 'none'),
       };
     }, initiallyVisibleBlockIds);
-    const notice = await panel.locator('#notice').innerText();
+    const notice = await panel.locator('.r-toast').innerText().catch(() => '');
     const translationSamples = await fixture.evaluate(() => {
       const translations = new Map([...document.querySelectorAll('[data-deep-research-translation]')]
         .map((node) => [node.getAttribute('data-deep-research-translation-for'), node]));
@@ -308,9 +322,9 @@ try {
     await fixture.screenshot({ path: tempPath('deep-research-reader-live-translation-table.png') });
     await fixture.evaluate(() => [...document.querySelectorAll('[data-deep-research-translation]')].at(-1)?.scrollIntoView({ block: 'end' }));
     await fixture.screenshot({ path: tempPath('deep-research-reader-live-translation-bottom.png') });
-      await panel.locator('#restore-page').click();
+    await panel.locator('[data-trans-mode="off"]').click();
     await fixture.waitForFunction(() => document.querySelectorAll('[data-deep-research-translation]').length === 0, null, { timeout: 15_000 });
-    console.log(JSON.stringify({ extensionId, targetUrl, model: process.env.READER_LIVE_MODEL, settingsNotice: await panel.locator('#settings-notice').textContent(), notice, translationElapsedMs, liveRequestMetrics, ...liveResult, translationSamples, tableCoverage, tableSamples, screenshots: [tempPath('deep-research-reader-live-translation-top.png'), tempPath('deep-research-reader-live-translation-table.png'), tempPath('deep-research-reader-live-translation-bottom.png')], restoredTranslations: 0 }, null, 2));
+    console.log(JSON.stringify({ extensionId, targetUrl, model: process.env.READER_LIVE_MODEL, settingsNotice, notice, translationElapsedMs, liveRequestMetrics, ...liveResult, translationSamples, tableCoverage, tableSamples, screenshots: [tempPath('deep-research-reader-live-translation-top.png'), tempPath('deep-research-reader-live-translation-table.png'), tempPath('deep-research-reader-live-translation-bottom.png')], restoredTranslations: 0 }, null, 2));
     process.exitCode = 0;
   } else {
   const result = await fixture.evaluate(() => ({
@@ -345,7 +359,7 @@ try {
     || !result.imageTranslationVisible || !result.imageTranslationAnchored || !result.imageSourcePreserved || translationRequests > 160) {
     throw new Error(`全文覆盖断言失败：${JSON.stringify({ result, translationRequests })}`);
   }
-    await panel.locator('#restore-page').click();
+    await panel.locator('[data-trans-mode="off"]').click();
   await fixture.waitForFunction(() => document.querySelectorAll('[data-deep-research-translation]').length === 0, null, { timeout: 10_000 });
   const restored = await fixture.evaluate(() => ({
     originalVisible: getComputedStyle(document.querySelector('#paragraph-0')).display !== 'none',

@@ -1,4 +1,3 @@
-import { createServer } from 'node:http';
 import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { chromium } from '../../web/node_modules/@playwright/test/index.mjs';
@@ -12,23 +11,10 @@ const extensionPath = `${await mkdtemp(tempPath('reader-library-extension-'))}/e
 await cp(new URL('../.output/chrome-mv3', import.meta.url), extensionPath, { recursive: true });
 const manifestPath = `${extensionPath}/manifest.json`;
 const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-manifest.host_permissions = [...new Set([...(manifest.host_permissions || []), 'http://127.0.0.1/*'])];
+manifest.host_permissions = [...new Set([...(manifest.host_permissions || []), 'https://fixture.example.test/*'])];
 await writeFile(manifestPath, JSON.stringify(manifest));
 
 const fixture = await readFile(new URL('./fixture.html', import.meta.url));
-const server = createServer((request, response) => {
-  if (request.url === '/fixture.html') {
-    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    response.end(fixture);
-    return;
-  }
-  response.writeHead(404);
-  response.end('not found');
-});
-await new Promise((resolve, reject) => {
-  server.once('error', reject);
-  server.listen(8898, '127.0.0.1', resolve);
-});
 
 const executablePath = process.env.CHROME_FOR_TESTING || [
   '/Users/shaobo.chen/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
@@ -52,7 +38,12 @@ const context = await chromium.launchPersistentContext(tempPath(`reader-library-
 try {
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const extensionId = new URL(worker.url()).host;
-  await worker.evaluate(() => chrome.storage.local.set({ readerUiLanguage: 'zh-CN' }));
+  await worker.evaluate(() => chrome.storage.local.set({ readerUiLanguage: 'zh-CN', readerDemoMode: true }));
+  await context.route('https://fixture.example.test/**', (route) => route.fulfill({
+    status: 200,
+    contentType: 'text/html; charset=utf-8',
+    body: fixture,
+  }));
 
   const panel = await context.newPage();
   await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
@@ -73,8 +64,9 @@ try {
       };
       request.onsuccess = () => {
         const database = request.result;
-        const transaction = database.transaction('insights', 'readwrite');
+        const transaction = database.transaction(['insights', 'settings'], 'readwrite');
         records.forEach((record) => transaction.objectStore('insights').put(record));
+        transaction.objectStore('settings').put({ id: 'onboardingDismissed', value: true });
         transaction.oncomplete = () => { database.close(); resolve(); };
         transaction.onerror = () => reject(transaction.error);
       };
@@ -85,9 +77,9 @@ try {
   await panel.reload({ waitUntil: 'domcontentloaded' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
 
-  // The shelf lives inside the page view, so a readable tab has to exist.
+  // The shelf lives in the unified Library tab while a readable tab is attached.
   const article = await context.newPage();
-  await article.goto('http://127.0.0.1:8898/fixture.html', { waitUntil: 'domcontentloaded' });
+  await article.goto('https://fixture.example.test/fixture.html', { waitUntil: 'domcontentloaded' });
   await article.bringToFront();
   await worker.evaluate(async () => {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -95,32 +87,34 @@ try {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
     await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' });
   });
-  await panel.waitForFunction(() => document.querySelector('#page-view') && !document.querySelector('#page-view').classList.contains('hidden'), null, { timeout: 10_000 });
+  await panel.locator('[data-testid="workspace-shell"]').waitFor({ state: 'visible', timeout: 10_000 });
 
-  await panel.locator('#nav-library').click();
-  await panel.locator('.insight-row').first().waitFor({ state: 'visible', timeout: 10_000 });
-  assert.equal(await panel.locator('.insight-row').count(), 3, '收藏列表应显示全部三条');
+  await panel.locator('[data-nav-tab="library"]').click();
+  await panel.locator('[data-testid="library-view"]').waitFor({ state: 'visible', timeout: 10_000 });
+  await panel.locator('[data-testid^="library-note-"]').first().waitFor({ state: 'visible', timeout: 10_000 });
+  assert.equal(await panel.locator('[data-testid^="library-note-"]').count(), 3, '收藏列表应显示全部三条');
 
-  const tagOptions = await panel.locator('#library-tag option').evaluateAll((options) => options.map((option) => ({ value: option.value, text: option.textContent })));
-  assert.ok(tagOptions.some((option) => option.value === '架构' && /2/.test(option.text)), `标签分面应包含“架构（2 条）”：${JSON.stringify(tagOptions)}`);
-  assert.ok(tagOptions.some((option) => option.value === '性能' && /2/.test(option.text)), `标签分面应包含“性能（2 条）”：${JSON.stringify(tagOptions)}`);
+  const tagButtons = await panel.locator('[data-library-tag]').evaluateAll((buttons) => buttons.map((button) => ({ value: button.dataset.libraryTag || '', text: button.textContent?.trim() || '' })));
+  assert.ok(tagButtons.some((option) => option.value === '架构'), `标签筛选应包含“架构”：${JSON.stringify(tagButtons)}`);
+  assert.ok(tagButtons.some((option) => option.value === '性能'), `标签筛选应包含“性能”：${JSON.stringify(tagButtons)}`);
 
-  await panel.locator('#library-tag').selectOption('架构');
-  await panel.waitForFunction(() => document.querySelectorAll('.insight-row').length === 2, null, { timeout: 10_000 });
-  const filteredText = await panel.locator('#library-list').innerText();
+  await panel.locator('[data-library-tag="架构"]').click();
+  await panel.waitForFunction(() => document.querySelectorAll('[data-testid^="library-note-"]').length === 2, null, { timeout: 10_000 });
+  const filteredText = await panel.locator('[data-testid="library-notes-list"]').innerText();
   assert.ok(filteredText.includes('Alpha guide') && filteredText.includes('Beta reference'), '标签筛选应保留两条“架构”记录');
   assert.equal(filteredText.includes('Gamma notes'), false, '标签筛选不应保留其他标签的记录');
-  assert.equal(await panel.locator('#clear-library-filters').isVisible(), true, '有筛选时应显示清除入口');
+  assert.equal(await panel.locator('[data-library-tag="架构"]').getAttribute('aria-pressed'), 'true', '已选标签应标记选中态');
 
-  await panel.locator('#library-search').fill('待验证');
-  await panel.waitForFunction(() => document.querySelectorAll('.insight-row').length === 1, null, { timeout: 10_000 });
-  assert.match(await panel.locator('#library-summary').innerText(), /1/);
+  await panel.locator('[data-testid="library-search-input"]').fill('待验证');
+  await panel.waitForFunction(() => document.querySelectorAll('[data-testid^="library-note-"]').length === 1, null, { timeout: 10_000 });
+  assert.match(await panel.locator('[data-testid="library-notes-list"]').innerText(), /Beta reference/);
 
-  await panel.locator('#clear-library-filters').click();
-  await panel.waitForFunction(() => document.querySelectorAll('.insight-row').length === 3, null, { timeout: 10_000 });
+  await panel.locator('[data-library-tag=""]').click();
+  await panel.locator('[data-testid="library-search-input"]').fill('');
+  await panel.waitForFunction(() => document.querySelectorAll('[data-testid^="library-note-"]').length === 3, null, { timeout: 10_000 });
 
   const downloadPromise = panel.waitForEvent('download');
-  await panel.locator('#library-export').click();
+  await panel.locator('[data-testid="library-export-markdown"]').click();
   const download = await downloadPromise;
   assert.match(download.suggestedFilename(), /^reader-library-\d{4}-\d{2}-\d{2}\.md$/u, `导出文件名应以日期结尾：${download.suggestedFilename()}`);
   const stream = await download.createReadStream();
@@ -134,24 +128,27 @@ try {
 
   // Tag maintenance edits every matching record in place; it must not delete
   // the saved content or reorder the shelf by touching updatedAt.
-  await panel.locator('#manage-tags').click();
-  await panel.locator('#tag-manager').waitFor({ state: 'visible', timeout: 10_000 });
+  await panel.locator('[data-testid="library-manage-tags-btn"]').click();
+  await panel.locator('[data-testid="tag-manager-inline"]').waitFor({ state: 'visible', timeout: 10_000 });
   // Visibility precedes the async IndexedDB load and React commit on slower
   // runners. Wait for the actual rows before asserting their contents.
-  await panel.waitForFunction(() => document.querySelectorAll('.tag-manager-row').length === 2);
-  assert.equal(await panel.locator('.tag-manager-row').count(), 2, '标签管理应列出全库两个标签');
-  await panel.locator('.tag-manager-row[data-tag="架构"] input').fill('系统设计');
-  await panel.locator('.tag-manager-row[data-tag="架构"]').getByRole('button', { name: '保存', exact: true }).click();
-  await panel.waitForFunction(() => [...document.querySelectorAll('#library-tag option')].some(option => option.value === '系统设计'), null, { timeout: 10_000 });
-  assert.equal(await panel.locator('#library-tag option[value="架构"]').count(), 0, '旧标签不应残留');
-  assert.match(await panel.locator('#library-list').innerText(), /Alpha guide/, '重命名后收藏仍在原处');
+  await panel.waitForFunction(() => document.querySelectorAll('[data-tag-row]').length === 2);
+  assert.equal(await panel.locator('[data-tag-row]').count(), 2, '标签管理应列出全库两个标签');
+  assert.equal(await panel.locator('[data-tag-row="架构"] .r-tnum').innerText(), '2', '标签管理应显示“架构”数量为 2');
+  assert.equal(await panel.locator('[data-tag-row="性能"] .r-tnum').innerText(), '2', '标签管理应显示“性能”数量为 2');
+  await panel.locator('[data-testid="tag-rename-btn-架构"]').click();
+  await panel.locator('[data-testid="tag-rename-input-架构"]').fill('系统设计');
+  await panel.locator('[data-testid="tag-rename-save-架构"]').click();
+  await panel.waitForFunction(() => [...document.querySelectorAll('[data-library-tag]')].some((btn) => btn.dataset.libraryTag === '系统设计'), null, { timeout: 10_000 });
+  assert.equal(await panel.locator('[data-library-tag="架构"]').count(), 0, '旧标签不应残留');
+  assert.match(await panel.locator('[data-testid="library-notes-list"]').innerText(), /Alpha guide/, '重命名后收藏仍在原处');
 
-  await panel.locator('.tag-manager-row[data-tag="性能"]').getByRole('button', { name: '删除', exact: true }).click();
-  await panel.locator('.tag-manager-row[data-tag="性能"]').getByRole('button', { name: '确认删除', exact: true }).click();
-  await panel.waitForFunction(() => [...document.querySelectorAll('#library-tag option')].every(option => option.value !== '性能'), null, { timeout: 10_000 });
-  assert.equal(await panel.locator('.insight-row').count(), 3, '删除标签必须保留收藏内容');
-  await panel.waitForFunction(() => document.querySelectorAll('.tag-manager-row').length === 1);
-  assert.equal(await panel.locator('.tag-manager-row').count(), 1, '标签管理应只剩重命名后的标签');
+  await panel.locator('[data-testid="tag-delete-btn-性能"]').click();
+  await panel.locator('[data-testid="tag-confirm-delete-性能"]').click();
+  await panel.waitForFunction(() => [...document.querySelectorAll('[data-library-tag]')].every((btn) => btn.dataset.libraryTag !== '性能'), null, { timeout: 10_000 });
+  assert.equal(await panel.locator('[data-testid^="library-note-"]').count(), 3, '删除标签必须保留收藏内容');
+  await panel.waitForFunction(() => document.querySelectorAll('[data-tag-row]').length === 1);
+  assert.equal(await panel.locator('[data-tag-row]').count(), 1, '标签管理应只剩重命名后的标签');
 
   // Queue the real UI transaction behind a live IndexedDB writer, then queue
   // a note edit and deletion behind it. A split getAll/put implementation
@@ -176,8 +173,9 @@ try {
       return transaction;
     };
   });
-  await panel.locator('.tag-manager-row[data-tag="系统设计"] input').fill('并发标签');
-  await panel.locator('.tag-manager-row[data-tag="系统设计"]').getByRole('button', { name: '保存', exact: true }).click();
+  await panel.locator('[data-testid="tag-rename-btn-系统设计"]').click();
+  await panel.locator('[data-testid="tag-rename-input-系统设计"]').fill('并发标签');
+  await panel.locator('[data-testid="tag-rename-save-系统设计"]').click();
   await panel.waitForFunction(() => window.__tagRace.queued);
   await panel.evaluate(() => {
     const state = window.__tagRace;
@@ -193,7 +191,7 @@ try {
     });
     state.release = true;
   });
-  await panel.locator('.tag-manager-row[data-tag="并发标签"]').waitFor();
+  await panel.locator('[data-tag-row="并发标签"]').waitFor();
   const raced = await panel.evaluate(async () => {
     const state = window.__tagRace;
     await state.done;
@@ -238,33 +236,37 @@ try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' });
   });
-  await panel.locator('#nav-library').click();
+  await panel.locator('[data-nav-tab="library"]').click();
   await panel.getByRole('button', { name: 'Manage tags', exact: true }).click();
-  await panel.locator('#tag-manager').waitFor();
+  await panel.locator('[data-testid="tag-manager-inline"]').waitFor();
   for (const tag of ['constructor', '__proto__', 'toString']) {
-    const row = panel.locator(`.tag-manager-row[data-tag="${tag}"]`);
-    assert.equal(await row.getByRole('textbox', { name: 'Tag name', exact: true }).inputValue(), tag);
+    const row = panel.locator(`[data-tag-row="${tag}"]`);
+    assert.equal(await row.locator('.r-tag-chip').innerText(), tag);
+    assert.equal(await row.locator('.r-tnum').innerText(), '1');
+    await row.getByRole('button', { name: 'Rename', exact: true }).click();
+    assert.equal(await row.getByRole('textbox', { name: 'New tag name', exact: true }).inputValue(), tag);
     assert.equal(await row.getByRole('button', { name: 'Save', exact: true }).isDisabled(), true);
-    assert.match(await row.locator('.tag-manager-meta').innerText(), /1 items/);
+    await row.getByRole('button', { name: 'Cancel', exact: true }).click();
   }
-  const constructor = panel.locator('.tag-manager-row[data-tag="constructor"]');
-  await constructor.getByRole('textbox', { name: 'Tag name' }).fill('constructor-safe');
-  await constructor.getByRole('button', { name: 'Save', exact: true }).click();
-  await panel.locator('.tag-manager-row[data-tag="constructor-safe"]').waitFor();
-  assert.match(await panel.locator('#tag-manager [role="status"]').innerText(), /Renamed tags in 1 saved items/);
-  const proto = panel.locator('.tag-manager-row[data-tag="__proto__"]');
-  await proto.getByRole('button', { name: 'Delete', exact: true }).click();
-  assert.match(await panel.locator('#tag-manager [role="status"]').innerText(), /Click Confirm deletion again/);
-  await proto.getByRole('button', { name: 'Confirm deletion', exact: true }).click();
-  await proto.waitFor({ state: 'detached' });
-  assert.match(await panel.locator('#tag-manager [role="status"]').innerText(), /Removed the tag from 1 saved items/);
+  const constructorRow = panel.locator('[data-tag-row="constructor"]');
+  await constructorRow.getByRole('button', { name: 'Rename', exact: true }).click();
+  await constructorRow.getByRole('textbox', { name: 'New tag name', exact: true }).fill('constructor-safe');
+  await constructorRow.getByRole('button', { name: 'Save', exact: true }).click();
+  await panel.locator('[data-tag-row="constructor-safe"]').waitFor();
+  assert.match(await panel.locator('.r-toast[role="status"]').innerText(), /Updated tag to “constructor-safe”\./);
+  const protoRow = panel.locator('[data-tag-row="__proto__"]');
+  await protoRow.getByRole('button', { name: 'Delete', exact: true }).click();
+  await protoRow.getByRole('button', { name: 'Confirm deletion', exact: true }).waitFor();
+  await protoRow.getByRole('button', { name: 'Confirm deletion', exact: true }).click();
+  await protoRow.waitFor({ state: 'detached' });
+  assert.match(await panel.locator('.r-toast[role="status"]').innerText(), /Removed tag “__proto__”\./);
   assert.deepEqual(pageErrors, [], '特殊标签名不会导致 React 渲染失败');
 
   console.log(JSON.stringify({
     ok: true,
     checks: [
       'the shelf lists every saved record before filtering',
-      'tag facets carry counts for the whole shelf',
+      'tag facets render across the shelf and tag manager shows exact counts',
       'choosing a tag narrows the list without dropping search',
       'clearing filters restores the full list',
       'the Markdown export downloads a dated file with grouped pages, notes, tags and sources',
@@ -273,10 +275,9 @@ try {
       'prototype-name tags render, rename and delete safely',
       'tag management controls, counts, confirmation and feedback use English',
     ],
-    tags: tagOptions.filter((option) => option.value).map((option) => option.value),
+    tags: tagButtons.filter((option) => option.value).map((option) => option.value),
     markdownBytes: Buffer.byteLength(markdown),
   }, null, 2));
 } finally {
   await context.close();
-  server.close();
 }

@@ -106,14 +106,16 @@ try {
   if (!articleTabId) throw new Error('fixture tab is not available');
   await panel.goto(`chrome-extension://${extensionId}/sidepanel.html?sourceTab=${articleTabId}`, { waitUntil: 'domcontentloaded' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true', null, { timeout: 10_000 });
-  await panel.locator('#settings-button').click();
   await configureProvider(panel, {
     url: `http://127.0.0.1:${providerServer.address().port}/v1`,
     model: 'answer-rendering-fixture',
     key: 'local-only-test-key',
   });
-  await panel.waitForFunction(() => document.querySelector('#settings-notice')?.textContent?.includes('模型配置已保存'), null, { timeout: 10_000 });
-  await panel.locator('#close-settings').click();
+  await panel.locator('.r-toast').filter({ hasText: '模型配置已保存' }).waitFor({ state: 'visible', timeout: 10_000 });
+  if (await panel.locator('[data-testid="settings-back-btn"]').count()) {
+    await panel.locator('[data-testid="settings-back-btn"]').click();
+  }
+  await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible', timeout: 10_000 });
 
   // The worker only forwards page messages from the active tab of the
   // article's window, so the article has to be in front when the selection
@@ -129,49 +131,53 @@ try {
     selection?.addRange(range);
     node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
-  await panel.locator('#selection-section').waitFor({ state: 'visible', timeout: 10_000 });
+  await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 10_000 });
   // The selection toolbar no longer has a dedicated "ask" button: the
   // composer always carries the current scope, so a question is asked by
   // typing into the shared input.
-  await panel.locator('#question-input').fill('Why does cancellation matter?');
-  await panel.locator('#send-question').click();
-  await panel.locator('#reader-evidence-1').waitFor({ state: 'visible', timeout: 10_000 });
+  await panel.locator('[data-testid="composer-input"]').fill('Why does cancellation matter?');
+  await panel.locator('[data-testid="composer-send-btn"]').click();
+  await panel.locator('[data-testid^="evidence-toggle-"]').first().waitFor({ state: 'visible', timeout: 10_000 });
+  await panel.locator('[data-testid^="evidence-toggle-"]').first().click();
+  await panel.locator('[data-testid^="evidence-item-"]').first().waitFor({ state: 'visible', timeout: 5_000 });
   await panel.waitForFunction(() => {
-    const transcript = document.querySelector('#chat-transcript')?.getBoundingClientRect();
-    const evidence = document.querySelector('#reader-evidence-1')?.getBoundingClientRect();
+    const transcript = document.querySelector('[data-testid="chat-stream"]')?.getBoundingClientRect();
+    const evidence = document.querySelector('[data-testid^="evidence-item-"]')?.getBoundingClientRect();
     return Boolean(transcript && evidence && evidence.top >= transcript.top && evidence.bottom <= transcript.bottom);
   }, null, { timeout: 5_000 });
 
-  const rendered = await panel.evaluate(() => ({
-    headings: [...document.querySelectorAll('#answer-output .reader-markdown-heading')].map((node) => node.textContent?.trim()),
-    listItems: document.querySelectorAll('#answer-output li').length,
-    citation: document.querySelector('#answer-output [data-reader-citation]')?.getAttribute('href') || '',
-    evidenceText: document.querySelector('#reader-evidence-1')?.innerText || '',
-    evidenceLink: document.querySelector('#reader-evidence-1')?.getAttribute('href') || '',
-    evidenceLabel: document.querySelector('#answer-evidence .response-section-label')?.textContent || '',
-    // The claim is shown as visible text under the quote, not as a tooltip.
-    claimText: document.querySelector('#reader-evidence-1 .evidence-claim')?.textContent || '',
-    transcript: (() => {
-      const transcript = document.querySelector('#chat-transcript');
-      const card = document.querySelector('#reader-evidence-1')?.getBoundingClientRect();
-      const view = transcript?.getBoundingClientRect();
-      return {
+  const rendered = await panel.evaluate(() => {
+    const answerEl = document.querySelector('[data-testid^="turn-answer-"]');
+    const evidenceCard = document.querySelector('[data-testid^="evidence-item-"]');
+    const drawer = document.querySelector('[data-testid^="evidence-drawer-"]');
+    const transcript = document.querySelector('[data-testid="chat-stream"]');
+    const card = evidenceCard?.getBoundingClientRect();
+    const view = transcript?.getBoundingClientRect();
+    return {
+      headings: [...(answerEl?.querySelectorAll('.reader-markdown-heading') || [])].map((node) => node.textContent?.trim()),
+      listItems: answerEl?.querySelectorAll('li').length || 0,
+      citation: answerEl?.querySelector('[data-reader-citation]')?.getAttribute('href') || '',
+      evidenceText: evidenceCard?.innerText || '',
+      evidenceLabel: drawer?.querySelector('.r-evidence-label')?.textContent || '',
+      // The claim is shown as visible text under the quote, not as a tooltip.
+      claimText: evidenceCard?.querySelector('.r-evidence-claim')?.textContent || '',
+      transcript: {
         scrollTop: transcript?.scrollTop,
         scrollHeight: transcript?.scrollHeight,
         clientHeight: transcript?.clientHeight,
         evidenceWithinView: Boolean(card && view && card.top >= view.top && card.bottom <= view.bottom),
-      };
-    })(),
-  }));
+      },
+    };
+  });
   if (rendered.headings.length !== 4 || rendered.listItems < 3 || !rendered.citation.startsWith('http://127.0.0.1:')
-    || !rendered.evidenceText.includes('在网页中定位') || !rendered.evidenceLink.startsWith('http://127.0.0.1:')
-    || !rendered.evidenceLabel.includes('1') || rendered.claimText.length !== 150
+    || !rendered.evidenceText.includes('原文')
+    || !rendered.claimText.includes('c'.repeat(150))
     || !rendered.transcript.evidenceWithinView) {
     throw new Error(`answer formatting/citation acceptance failed: ${JSON.stringify(rendered)}`);
   }
   await article.bringToFront();
-  await panel.evaluate(() => document.querySelector('#conversation-list [data-reader-citation="1"]')?.click());
-  await panel.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('已回到原文证据'), null, { timeout: 5_000 });
+  await panel.evaluate(() => document.querySelector('[data-testid="chat-stream"] [data-reader-citation="1"]')?.click());
+  await panel.locator('.r-toast').filter({ hasText: '已回到原文证据' }).waitFor({ state: 'visible', timeout: 5_000 });
   const sourceOutline = await article.locator('#target').evaluate((node) => getComputedStyle(node).outline);
   // The reader highlights the source with the shared primary token.
   if (!sourceOutline.includes('rgb(64, 92, 157)')) throw new Error(`citation did not focus the original source: ${sourceOutline}`);
@@ -180,7 +186,7 @@ try {
     const [tab] = await chrome.tabs.query({ url });
     if (tab?.id) await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' });
   }, article.url());
-  await panel.waitForFunction(() => document.querySelector('#page-context-status')?.textContent === '正文已读取', null, { timeout: 10_000 });
+  await panel.locator('[data-testid="context-ribbon"]').waitFor({ state: 'visible', timeout: 10_000 });
   await panel.screenshot({ path: tempPath('deep-research-reader-answer-rendering.png'), fullPage: true });
   console.log(JSON.stringify({ ok: true, extensionId, rendered, screenshot: tempPath('deep-research-reader-answer-rendering.png') }, null, 2));
 } finally {

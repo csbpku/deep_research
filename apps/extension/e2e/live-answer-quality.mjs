@@ -45,38 +45,37 @@ function compact(value, limit = 7_000) {
 
 async function waitForAssistantCount(panel, count) {
   await panel.waitForFunction((expected) => {
-    const messages = document.querySelectorAll('.conversation-message.assistant');
-    const output = document.querySelector('#answer-output');
-    const running = output && !output.classList.contains('hidden') && (output.textContent || '').includes('正在');
-    return messages.length >= expected && !running;
+    const messages = document.querySelectorAll('[data-testid="chat-stream"] .r-turn-assistant');
+    const pending = document.querySelector('[data-testid="pending-answer"]');
+    return messages.length >= expected && !pending;
   }, count, { timeout: 180_000 });
 }
 
 async function readResult(panel, label) {
+  const toggles = panel.locator('[data-testid^="evidence-toggle-"]');
+  if (await toggles.count()) {
+    const lastToggle = toggles.last();
+    if ((await lastToggle.getAttribute('aria-expanded')) !== 'true') {
+      await lastToggle.click();
+    }
+  }
   return panel.evaluate((resultLabel) => {
-    const messages = Array.from(document.querySelectorAll('.conversation-message.assistant'));
+    const messages = Array.from(document.querySelectorAll('[data-testid="chat-stream"] .r-turn-assistant'));
     const last = messages.at(-1);
-    const text = last?.querySelector('.conversation-message-body')?.textContent?.trim() || '';
-    const evidence = Array.from(document.querySelectorAll('#answer-evidence-list .evidence-item'))
+    const text = last?.querySelector('[data-testid^="turn-answer-"]')?.textContent?.trim() || '';
+    const drawer = last?.querySelector('[data-testid^="evidence-drawer-"]');
+    const evidence = Array.from(drawer?.querySelectorAll('[data-testid^="evidence-item-"]') || [])
       .map((item) => item.textContent?.trim() || '')
       .filter(Boolean);
-    const background = document.querySelector('#answer-background-text')?.textContent?.trim() || '';
-    const inference = document.querySelector('#answer-inference-text')?.textContent?.trim() || '';
-    const limitations = Array.from(document.querySelectorAll('#answer-limitations-list li'))
-      .map((item) => item.textContent?.trim() || '')
-      .filter(Boolean);
-    const warnings = document.querySelector('#answer-warnings')?.textContent?.trim() || '';
+    const scope = document.querySelector('[data-testid="composer-scope-row"]')?.textContent?.trim() || '';
     return {
       label: resultLabel,
-      scope: document.querySelector('#discussion-context')?.textContent?.trim() || '',
+      scope,
       answer: text,
       evidence,
-      background,
-      inference,
-      limitations,
-      warnings,
-      structuredVisible: !document.querySelector('#answer-structured')?.classList.contains('hidden'),
-      answerOutput: document.querySelector('#answer-output')?.textContent?.trim() || '',
+      structuredVisible: Boolean(last?.querySelector('[data-testid^="evidence-toggle-"]')),
+      answerOutput: text,
+      warnings: '',
     };
   }, label);
 }
@@ -99,23 +98,26 @@ try {
     return { tabId: tab.id, windowId: tab.windowId };
   });
   await panel.bringToFront();
-  await panel.waitForFunction(() => {
-    const title = document.querySelector('#page-title')?.textContent || '';
-    const source = document.querySelector('#page-source')?.textContent || '';
-    return title && source.startsWith('http');
-  }, null, { timeout: 30_000 });
-
-  await panel.locator('#settings-button').click();
-  await panel.locator('#provider-kind').selectOption(providerKind, { force: true });
-  await panel.locator('#provider-url').fill(baseUrl);
-  await panel.locator('#provider-model').fill(model);
-  await panel.locator('#provider-key').fill(apiKey);
-  await panel.locator('#save-settings').click();
-  await panel.waitForFunction(() => {
-    const text = document.querySelector('#settings-notice')?.textContent || '';
-    return text.includes('模型配置已保存');
-  }, null, { timeout: 180_000 });
-  await panel.locator('#close-settings').click();
+  await panel.locator('[data-testid="onboarding-view"], [data-testid="study-view"]').first().waitFor({ state: 'visible', timeout: 30_000 });
+  if (await panel.locator('[data-testid="topchrome-settings-btn"]').count()) {
+    await panel.locator('[data-testid="topchrome-settings-btn"]').click();
+    await panel.locator('[data-testid="settings-provider-select"]').selectOption(providerKind);
+    await panel.locator('[data-testid="settings-provider-url"]').fill(baseUrl);
+    await panel.locator('[data-testid="settings-model-input"]').fill(model);
+    await panel.locator('[data-testid="settings-provider-key"]').fill(apiKey);
+    await panel.locator('[data-testid="settings-save-provider-btn"]').click();
+  } else {
+    await panel.locator('[data-onb-provider="custom"]').click();
+    await panel.locator('[data-testid="onb-custom-url"]').fill(baseUrl);
+    await panel.locator('[data-testid="onb-custom-model"]').fill(model);
+    await panel.locator('[data-testid="onb-api-key"]').fill(apiKey);
+    await panel.locator('[data-testid="onb-start-btn"]').click();
+  }
+  await panel.locator('.r-toast').filter({ hasText: '模型配置已保存' }).waitFor({ state: 'visible', timeout: 180_000 });
+  if (await panel.locator('[data-testid="settings-back-btn"]').count()) {
+    await panel.locator('[data-testid="settings-back-btn"]').click();
+  }
+  await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible', timeout: 10_000 });
 
   const results = [];
   partialResults = results;
@@ -131,7 +133,7 @@ try {
     }));
     return result;
   };
-  await panel.locator('#quick-summary').click();
+  await panel.locator('[data-testid="topchrome-summary-btn"]').click();
   await waitForAssistantCount(panel, 1);
   await record('全文总结');
 
@@ -150,9 +152,9 @@ try {
     ],
   ];
   for (const [label, question] of questions) {
-    const before = await panel.locator('.conversation-message.assistant').count();
-    await panel.locator('#question-input').fill(question);
-    await panel.locator('#send-question').click();
+    const before = await panel.locator('[data-testid="chat-stream"] .r-turn-assistant').count();
+    await panel.locator('[data-testid="composer-input"]').fill(question);
+    await panel.locator('[data-testid="composer-send-btn"]').click();
     await waitForAssistantCount(panel, before + 1);
     await record(label);
   }
@@ -172,9 +174,10 @@ try {
     return (node.innerText || '').trim();
   });
   if (selection) {
-    await panel.locator('#selection-section').waitFor({ state: 'visible', timeout: 20_000 });
-    const before = await panel.locator('.conversation-message.assistant').count();
-    await panel.locator('#explain-selection').click();
+    await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 20_000 });
+    const before = await panel.locator('[data-testid="chat-stream"] .r-turn-assistant').count();
+    await panel.locator('[data-testid="composer-input"]').fill('请用中文解释这一段的核心含义。');
+    await panel.locator('[data-testid="composer-send-btn"]').click();
     try {
       await waitForAssistantCount(panel, before + 1);
       await record('选段解读');
@@ -183,10 +186,9 @@ try {
         stage: '选段解读',
         message: error instanceof Error ? error.message : String(error),
         panel: await panel.evaluate(() => ({
-          notice: document.querySelector('#notice')?.textContent || '',
-          context: document.querySelector('#discussion-context')?.textContent || '',
-          answer: document.querySelector('#answer-output')?.textContent || '',
-          assistantCount: document.querySelectorAll('.conversation-message.assistant').length,
+          toast: document.querySelector('.r-toast')?.textContent || '',
+          scope: document.querySelector('[data-testid="composer-scope-row"]')?.textContent || '',
+          assistantCount: document.querySelectorAll('[data-testid="chat-stream"] .r-turn-assistant').length,
         })),
       };
     }

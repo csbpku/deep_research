@@ -10,6 +10,9 @@ import { isBundledDemoUrl, requestDemoContext } from '../reader-demo.js';
 import { GLOSSARY_MAX_PROMPT_CHARS, glossaryPrompt as buildGlossaryPrompt, parseGlossary } from '../glossary.js';
 import { createUsageRecorder } from '../usage-persistence.js';
 import { estimateTranslation } from '../cost-estimate.js';
+import { requestPlatformAnswer } from '../platform-answer.js';
+import { resolveTranslationLanguage } from '../translation-language.js';
+import { getUiLanguage } from '../i18n.js';
 
 const source = readFileSync(new URL('../background.js', import.meta.url), 'utf8')
   .replace(/^import .*;\s*$/gmu, '');
@@ -63,6 +66,8 @@ export function createBackgroundHarness(overrides = {}) {
   const globals = {
     ...core, createResultBatcher, platformTranslationProvider, translatePlatformImage, resolvePlatformOrigin, tokenBoundToOrigin, estimateTranslation, readerStore, activationReason, isBundledDemoUrl, requestDemoContext,
     GLOSSARY_MAX_PROMPT_CHARS, buildGlossaryPrompt, parseGlossary, createUsageRecorder,
+    requestPlatformAnswer, resolveTranslationLanguage, getUiLanguage,
+    fetch: (...args) => globalThis.fetch(...args),
     chrome, console, AbortController, DOMException, URL, crypto: globalThis.crypto,
     setTimeout, clearTimeout, queueMicrotask,
     t: (message, ...values) => message.replace(/\{(\d+)\}/gu, (_, index) => String(values[Number(index)] ?? '')),

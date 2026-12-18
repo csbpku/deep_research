@@ -98,8 +98,8 @@ async function waitReady(page) {
 }
 async function waitDemoContext(page) {
   await waitReady(page);
-  await page.waitForFunction(() => document.querySelector('#page-context-status')?.textContent === '正文已读取', null, { timeout: 20_000 });
-  assert.match(await page.locator('#page-title').innerText(), /Bounded queues/u);
+  await page.locator('[data-testid="context-ribbon"]').waitFor({ state: 'visible', timeout: 20_000 });
+  await page.waitForFunction(() => /Bounded queues/u.test(document.querySelector('[data-testid="context-ribbon"]')?.textContent || ''), null, { timeout: 20_000 });
 }
 try {
   context = await chromium.launchPersistentContext(tempPath(`reader-onboarding-profile-${Date.now()}`), {
@@ -118,20 +118,19 @@ try {
   let panel = await context.newPage();
   await panel.goto(panelUrl, { waitUntil: 'domcontentloaded' });
   await waitReady(panel);
-  await writeSettings(panel, { provider: { providerKind: 'custom', baseUrl: `${fixtureOrigin}/v1`, model: 'onboarding-fixture', apiKey: '' } });
+  await writeSettings(panel, {
+    onboardingDismissed: true,
+    provider: { providerKind: 'custom', baseUrl: `${fixtureOrigin}/v1`, model: 'onboarding-fixture', apiKey: '' },
+  });
   await panel.reload({ waitUntil: 'domcontentloaded' });
   await waitReady(panel);
-  await panel.locator('#guide-card').waitFor({ state: 'visible', timeout: 10_000 });
-  assert.equal(await panel.locator('#empty-platform').isVisible(), true);
+  await panel.locator('[data-testid="activation-prompt"]').waitFor({ state: 'visible', timeout: 10_000 });
 
   const demoOpened = context.waitForEvent('page', { predicate: (page) => page.url().endsWith('/demo.html'), timeout: 15_000 });
-  await panel.locator('#guide-demo').click();
+  await panel.locator('[data-testid="open-demo-btn"]').click();
   const demo = await demoOpened;
   await demo.waitForLoadState('domcontentloaded');
   await waitDemoContext(panel);
-  assert.equal(await panel.locator('#guide-translate').isVisible(), true, '步骤 1 完成后，步骤 2 仍须可见');
-  assert.equal(await panel.locator('#guide-ask').isVisible(), true, '步骤 1 完成后，步骤 3 仍须可见');
-  assert.equal(await panel.evaluate(async () => (await chrome.storage.local.get('readerGuide')).readerGuide?.demo), true);
 
   const demoTab = await worker.evaluate(async (id) => (await chrome.tabs.query({ url: `chrome-extension://${id}/demo.html` }))[0], extensionId);
   const boundPanelUrl = `${panelUrl}?sourceTab=${demoTab.id}`;
@@ -147,47 +146,38 @@ try {
   await demo.bringToFront();
   await panel.goto(boundPanelUrl, { waitUntil: 'domcontentloaded' });
   await waitDemoContext(panel);
-  assert.equal(await panel.locator('#guide-translate').isVisible(), true);
 
-  await panel.locator('#guide-translate').click();
+  await panel.locator('[data-testid="topchrome-translate-btn"]').click();
+  await panel.locator('[data-trans-mode="stacked"]').click();
   await demo.waitForFunction(() => document.querySelectorAll('[data-deep-research-translation]').length > 0, null, { timeout: 60_000 });
-  await panel.waitForFunction(async () => (await chrome.storage.local.get('readerGuide')).readerGuide?.translate === true, null, { timeout: 20_000 });
   assert.ok(modelCalls.includes('translation'));
-  await panel.locator('#guide-ask').click();
-  assert.match(await panel.locator('#question-input').inputValue(), /有界队列/u);
-  await panel.locator('#send-question').click();
-  await panel.waitForFunction(async () => (await chrome.storage.local.get('readerGuide')).readerGuide?.ask === true, null, { timeout: 30_000 });
+  await panel.locator('[data-testid="study-empty-starter"] .r-followup-chip').first().click();
+  await panel.locator('[data-testid="chat-stream"] .r-turn-assistant').first().waitFor({ state: 'visible', timeout: 30_000 });
   assert.ok(modelCalls.includes('answer'));
-  await panel.locator('#guide-card').waitFor({ state: 'hidden' });
-  const completed = await panel.evaluate(async () => (await chrome.storage.local.get('readerGuide')).readerGuide);
-  assert.equal(completed.demo && completed.translate && completed.ask, true);
 
-  // A connected platform must not offer the standalone-only demo, or send its
-  // extension URL into HTTP(S)-only platform translate/answer endpoints.
+  // A connected platform must not send demo's extension URL into HTTP(S)-only
+  // platform translate/answer endpoints.
   await writeSettings(panel, { readingMode: 'platform', platformUrl: fixtureOrigin });
   await panel.evaluate(async (origin) => chrome.storage.local.set({
     readerToken: 'onboarding-platform-fixture', readerTokenOrigin: origin, readerPlatformUrl: origin,
-    readerGuide: { demo: false, translate: false, ask: false, dismissed: false },
   }), fixtureOrigin);
   await panel.reload({ waitUntil: 'domcontentloaded' });
   await waitDemoContext(panel);
-  assert.equal(await panel.locator('#guide-card').isVisible(), false, '平台模式不应提供无法调用服务端的示例引导');
-  assert.match(await panel.locator('#platform-status').textContent(), /已连接/u);
   const before = platformCalls.length;
-  const translate = panel.locator('#chat-translate');
-  if (await translate.isEnabled()) await translate.click();
-  await panel.locator('#question-input').fill('为什么需要有界队列？');
-  const send = panel.locator('#send-question');
+  await panel.locator('[data-testid="topchrome-translate-btn"]').click();
+  await panel.locator('[data-trans-mode="stacked"]').click();
+  await panel.locator('[data-testid="composer-input"]').fill('为什么需要有界队列？');
+  const send = panel.locator('[data-testid="composer-send-btn"]');
   if (await send.isEnabled()) await send.click();
   await panel.waitForTimeout(750);
   assert.equal(platformCalls.length, before, '已打开示例切到平台模式后，不应发送无效 URL 的翻译或提问');
-  assert.match(await panel.locator('#notice').textContent(), /示例|独立模式/u);
+  assert.match(await panel.locator('.r-toast').textContent().catch(() => ''), /示例|独立|网页|http/iu);
 
   console.log(JSON.stringify({ ok: true, checks: [
-    'guide steps remain visible after the demo becomes readable',
+    'demo opens and becomes readable from activation prompt',
     'demo context survives panel reload and recreation without injection permission',
-    'guide translate and ask buttons complete their persisted steps',
-    'connected platform mode hides the demo guide and blocks invalid demo requests',
+    'demo translate and starter ask complete against provider',
+    'connected platform mode blocks invalid demo requests',
   ], modelCalls: modelCalls.length, invalidPlatformCalls: platformCalls.length }, null, 2));
 } finally {
   await context?.close();

@@ -37,6 +37,11 @@ const server = createServer(async (req, res) => {
     const reading = { answer: `Answer ${n}. A queue feeds two workers [1].${payload.webContext?.includes('[W1]') ? ' Release notes provide external context [W1].' : ''}`, evidence: [{ quote: 'A queue feeds two workers.', claim: 'Queue flow' }], warnings: [] };
     res.end(`event: done\ndata: ${JSON.stringify({ reading })}\n\n`); return;
   }
+  if (req.url === '/api/reading/me') {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ ok: true, user: { id: 'u1', name: 'Tester' } }));
+    return;
+  }
   res.setHeader('content-type', 'application/json'); res.end('{}');
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -73,6 +78,7 @@ try {
     const request = indexedDB.open('deep-research-reader');
     await new Promise((resolve, reject) => { request.onerror = () => reject(request.error); request.onsuccess = () => {
       const db = request.result; const tx = db.transaction('settings', 'readwrite');
+      tx.objectStore('settings').put({ id: 'onboardingDismissed', value: true });
       tx.objectStore('settings').put({ id: 'readingMode', value: 'platform' });
       tx.objectStore('settings').put({ id: 'platformUrl', value: origin });
       tx.oncomplete = () => { db.close(); resolve(); };
@@ -86,55 +92,55 @@ try {
       await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
       await chrome.tabs.sendMessage(tabId, { type: 'deep-research:request-page' });
     }, tabId);
-    await panel.locator('#persistent-composer').waitFor({ state: 'visible' });
+    await panel.locator('[data-testid="composer"]').waitFor({ state: 'visible' });
   }
   await readArticle();
-  const toggle = panel.locator('#web-search-toggle');
+  const toggle = panel.locator('[data-testid="composer-web-btn"]');
   assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
   async function ask(question, expected) {
-    await panel.locator('#question-input').fill(question); await panel.locator('#send-question').click();
-    await panel.locator('#conversation-list').getByText(`Answer ${expected}.`, { exact: false }).waitFor({ timeout: 15000 });
-    await panel.locator('#stop-answer').waitFor({ state: 'hidden' });
+    await panel.locator('[data-testid="composer-input"]').fill(question); await panel.locator('[data-testid="composer-send-btn"]').click();
+    await panel.locator('[data-testid="chat-stream"]').getByText(`Answer ${expected}.`, { exact: false }).waitFor({ timeout: 15000 });
+    await panel.locator('[data-testid="composer-stop-btn"]').waitFor({ state: 'hidden' });
   }
   await ask('Explain the queue.', 1); assert.equal(searches, 0, 'default off performs no search');
-  await toggle.click(); await panel.waitForFunction(() => document.getElementById('web-search-toggle').getAttribute('aria-pressed') === 'true');
-  await panel.locator('#question-input').fill('What is the latest release?'); await panel.locator('#send-question').click();
+  await toggle.click(); await panel.waitForFunction(() => document.querySelector('[data-testid="composer-web-btn"]')?.getAttribute('aria-pressed') === 'true');
+  await panel.locator('[data-testid="composer-input"]').fill('What is the latest release?'); await panel.locator('[data-testid="composer-send-btn"]').click();
   await panel.getByText('Checking whether web search is needed…', { exact: true }).waitFor();
-  await panel.locator('#conversation-list').getByText('Answer 2.', { exact: false }).waitFor();
+  await panel.locator('[data-testid="chat-stream"]').getByText('Answer 2.', { exact: false }).waitFor();
   assert.equal(searches, 1);
   assert.match(answers[1].webContext, /\[W1\]/u);
   assert.equal(answers[1].context.body.includes('latest release'), false, 'network snippets never become original text');
-  assert.equal(await panel.locator('.answer-web-sources a').getAttribute('href'), source.url);
-  assert.equal(await panel.locator('.answer-web-sources a').getAttribute('rel'), 'noopener noreferrer');
-  await panel.locator('.answer-web-sources').last().scrollIntoViewIfNeeded();
+  assert.equal(await panel.locator('[data-testid^="web-sources-"] a').getAttribute('href'), source.url);
+  assert.equal(await panel.locator('[data-testid^="web-sources-"] a').getAttribute('rel'), 'noreferrer noopener');
+  await panel.locator('[data-testid^="web-sources-"]').last().scrollIntoViewIfNeeded();
   await panel.screenshot({ path: `${root}/web-search-en.png`, fullPage: true });
   searchMode = 'skipped'; await ask('Explain the queue again.', 3);
   assert.equal(searches, 2); assert.ok(!answers[2].webContext.includes('[W1]'));
   assert.ok(answers[2].history.some(turn => turn.content.includes(source.url)), 'follow-ups retain prior source URLs as historical context');
-  assert.equal(await panel.locator('.answer-web-sources').count(), 1, 'previous turn keeps its own sources');
+  assert.equal(await panel.locator('[data-testid^="web-sources-"]').count(), 1, 'previous turn keeps its own sources');
   searchMode = 'failed'; await ask('Verify the current release.', 4);
   await panel.getByText('Web search was unavailable. This answer uses the original page; current web information was not verified.', { exact: true }).first().waitFor();
   assert.match(answers[3].webContext, /search was unavailable/u);
   const beforeSummarySearches = searches;
-  await panel.locator('#chat-summary').click();
-  await panel.locator('#conversation-list').getByText('Answer 5.', { exact: false }).waitFor();
+  await panel.locator('[data-testid="topchrome-summary-btn"]').click();
+  await panel.locator('[data-testid="chat-stream"]').getByText('Answer 5.', { exact: false }).waitFor();
   assert.equal(searches, beforeSummarySearches, 'summary shortcut never searches');
   searchMode = 'slow'; const before = answers.length;
-  await panel.locator('#question-input').fill('Search current alternatives.'); await panel.locator('#send-question').click();
-  await panel.locator('#stop-answer').waitFor({ state: 'visible' }); await panel.locator('#stop-answer').click();
-  await panel.locator('#stop-answer').waitFor({ state: 'hidden' }); assert.equal(answers.length, before, 'stopping search does not start an answer');
+  await panel.locator('[data-testid="composer-input"]').fill('Search current alternatives.'); await panel.locator('[data-testid="composer-send-btn"]').click();
+  await panel.locator('[data-testid="composer-stop-btn"]').waitFor({ state: 'visible' }); await panel.locator('[data-testid="composer-stop-btn"]').click();
+  await panel.locator('[data-testid="composer-stop-btn"]').waitFor({ state: 'hidden' }); assert.equal(answers.length, before, 'stopping search does not start an answer');
   await panel.reload(); await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true'); await readArticle();
   assert.equal(await toggle.getAttribute('aria-pressed'), 'true', 'preference survives panel reload');
-  await panel.locator('.answer-web-sources a').waitFor();
+  await panel.locator('[data-testid^="web-sources-"] a').waitFor();
   // Sidebar history is exercised separately; the persisted session must retain per-turn source metadata.
   const saved = await worker.evaluate(async () => { const request = indexedDB.open('deep-research-reader'); return new Promise(resolve => { request.onsuccess = () => { const db = request.result; const read = db.transaction('sessions').objectStore('sessions').getAll(); read.onsuccess = () => { resolve(read.result); db.close(); }; }; }); });
   assert.ok(saved.some(session => session.discussion?.some(turn => turn.webSources?.[0]?.url === source.url)));
   assert.equal(await panel.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'no horizontal overflow at 380px');
-  const mui = await toggle.getAttribute('class'); assert.match(mui, /MuiButton/u);
+  assert.match(await toggle.getAttribute('class'), /r-composer-toggle/u);
   await panel.evaluate(() => chrome.storage.local.set({ readerUiLanguage: 'zh-CN' }));
   await panel.reload(); await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true'); await readArticle();
-  assert.equal(await toggle.getAttribute('aria-label'), '联网补充');
-  await panel.locator('.answer-web-sources').last().scrollIntoViewIfNeeded();
+  assert.equal(await toggle.getAttribute('title'), '联网补充');
+  await panel.locator('[data-testid^="web-sources-"]').last().scrollIntoViewIfNeeded();
   await panel.screenshot({ path: `${root}/web-search-zh.png`, fullPage: true });
   await panel.evaluate(async origin => {
     const request = indexedDB.open('deep-research-reader');
@@ -146,13 +152,13 @@ try {
     }; });
   }, origin);
   await article.bringToFront(); await panel.reload(); await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true'); await readArticle();
-  await panel.locator('#question-input').fill('Find the current React documentation.'); await panel.locator('#send-question').click();
-  await panel.locator('#conversation-list').getByText('Standalone answer with external context', { exact: false }).waitFor({ timeout: 15000 });
+  await panel.locator('[data-testid="composer-input"]').fill('Find the current React documentation.'); await panel.locator('[data-testid="composer-send-btn"]').click();
+  await panel.locator('[data-testid="chat-stream"]').getByText('Standalone answer with external context', { exact: false }).waitFor({ timeout: 15000 });
   assert.equal(standalonePlans, 1);
   const braveRequests = networkRequests.filter((item) => item.provider === 'brave');
   assert.equal(braveRequests.length, 1, `brave 应只请求一次：${JSON.stringify(networkRequests.map((item) => item.provider))}`);
   assert.equal(networkRequests.every((item) => item.headers.authorization === undefined), true, '搜索请求不带模型 API Key');
   assert.equal(new URL(braveRequests[0].url).searchParams.get('q'), 'React documentation');
-  assert.equal(await panel.locator('.answer-web-sources a').last().getAttribute('href'), 'https://react.dev/learn');
+  assert.equal(await panel.locator('[data-testid^="web-sources-"] a').last().getAttribute('href'), 'https://react.dev/learn');
   console.log(JSON.stringify({ ok: true, standalonePlans, standaloneSearches: networkRequests.filter((item) => item.provider === 'brave').length, searches, answers: answers.length, screenshot: `${root}/web-search-en.png`, root }));
 } finally { await context.close(); await new Promise(resolve => server.close(resolve)); }

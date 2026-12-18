@@ -1,10 +1,4 @@
 import assert from 'node:assert/strict';
-
-// The answer scope lives in one chip now. Open its menu before choosing.
-async function openScopeMenu(page) {
-  await page.locator('#composer-scope').click();
-  await page.locator('#composer-scope-menu').waitFor({ state: 'visible' });
-}
 import { createServer } from 'node:http';
 import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { chromium } from '../../web/node_modules/@playwright/test/index.mjs';
@@ -32,6 +26,9 @@ const server = createServer(async (req, res) => {
     } else {
       res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ suggestion }));
     }
+  } else if (req.url === '/api/reading/me') {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ ok: true, user: { id: 'u1', name: 'Tester' } }));
   } else { res.setHeader('content-type', 'application/json'); res.end('{}'); }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -57,6 +54,7 @@ try {
     const request = indexedDB.open('deep-research-reader');
     await new Promise((resolve, reject) => { request.onerror = () => reject(request.error); request.onsuccess = () => {
       const db = request.result; const tx = db.transaction('settings', 'readwrite');
+      tx.objectStore('settings').put({ id: 'onboardingDismissed', value: true });
       tx.objectStore('settings').put({ id: 'readingMode', value: 'platform' });
       tx.objectStore('settings').put({ id: 'platformUrl', value: origin });
       tx.oncomplete = () => { db.close(); resolve(); };
@@ -69,40 +67,31 @@ try {
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
     await chrome.tabs.sendMessage(tabId, { type: 'deep-research:request-page' });
   }, tabId);
-  await panel.locator('#page-view').waitFor({ state: 'visible' });
+  await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible' });
   await worker.evaluate(({ tabId, src }) => chrome.tabs.sendMessage(tabId, { type: 'deep-research:select-image', src }), { tabId, src: `${origin}/diagram.svg` });
-  await panel.locator('#image-section').waitFor({ state: 'visible' });
-  await openScopeMenu(panel);
-  await panel.locator('#scope-page').click();
-  await openScopeMenu(panel);
-  await panel.locator('#scope-image').click();
-  await panel.locator('#scope-image').focus();
-  assert.equal(await panel.locator('#discussion-scope-options button[aria-pressed="true"]').count(), 1, 'only one source scope remains selected after focus');
-  assert.equal(await panel.locator('#scope-image').getAttribute('aria-pressed'), 'true');
-  assert.ok(await panel.locator('#image-preview-thumbnail').isVisible(), 'selected image has a visible preview');
-  await panel.locator('#explain-image').click();
-  await panel.locator('#stop-answer').waitFor({ state: 'visible' });
-  await panel.locator('#answer-output').filter({ hasText: 'The queue feeds the workers.' }).waitFor();
-  assert.equal(await panel.locator('#stop-answer').isVisible(), true, 'partial image answer renders before completion');
-  await panel.locator('#stop-answer').waitFor({ state: 'hidden', timeout: 15000 });
-  assert.match(await panel.locator('#conversation-list').innerText(), /Turn 1/);
-  await panel.locator('#question-input').fill('What feeds the workers?'); await panel.locator('#send-question').click();
-  await panel.locator('#stop-answer').waitFor({ state: 'hidden', timeout: 15000 });
-  await panel.locator('#conversation-list').filter({ hasText: 'Turn 2' }).waitFor();
+  await panel.waitForFunction(() => /图示|Figure|Image/u.test(document.querySelector('[data-testid="composer-scope-pill"]')?.textContent || ''), null, { timeout: 10_000 });
+  await panel.locator('[data-testid="explain-image-btn"]').click();
+  await panel.locator('[data-testid="composer-stop-btn"]').waitFor({ state: 'visible' });
+  await panel.locator('[data-testid="pending-answer"]').filter({ hasText: 'The queue feeds the workers.' }).waitFor();
+  assert.equal(await panel.locator('[data-testid="composer-stop-btn"]').isVisible(), true, 'partial image answer renders before completion');
+  await panel.locator('[data-testid="composer-stop-btn"]').waitFor({ state: 'hidden', timeout: 15000 });
+  assert.match(await panel.locator('[data-testid="chat-stream"]').innerText(), /Turn 1/);
+  await panel.locator('[data-testid="composer-input"]').fill('What feeds the workers?'); await panel.locator('[data-testid="composer-send-btn"]').click();
+  await panel.locator('[data-testid="composer-stop-btn"]').waitFor({ state: 'hidden', timeout: 15000 });
+  await panel.locator('[data-testid="chat-stream"]').filter({ hasText: 'Turn 2' }).waitFor();
   assert.equal(requests.length, 2);
   assert.ok(/^data:image\/(png|jpeg);base64,/u.test(requests[0].imageDataUrl), 'SVG is rasterized before worker/API handoff');
   assert.ok(requests[0].prompt.includes('Write all user-facing JSON fields in en'), 'generic explanation respects the English UI language');
   assert.ok(!Object.hasOwn(requests[0], 'imageUrl') && !Object.hasOwn(requests[0], 'src'));
   assert.ok(requests[1].history.some(turn => turn.content.includes('Turn 1')));
   await panel.setViewportSize({ width: 320, height: 480 });
-  await panel.locator('#composer-size-toggle').click();
-  const composerGeometry = await panel.locator('#send-question').evaluate(el => el.getBoundingClientRect().toJSON());
-  const composerBox = await panel.locator('#persistent-composer').evaluate(el => ({ top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom, height: el.getBoundingClientRect().height, scrollHeight: el.scrollHeight, maxHeight: getComputedStyle(el).maxHeight, children: [...el.children].map(child => ({ cls: (child.className || child.id || '').toString().slice(0, 26), height: Math.round(child.getBoundingClientRect().height), shrink: getComputedStyle(child).flexShrink })) }));
-  assert.ok(composerGeometry.bottom <= 480, `image context plus expanded input keeps Send inside a short viewport: ${JSON.stringify({ composerGeometry, composerBox })}`);
+  const composerGeometry = await panel.locator('[data-testid="composer-send-btn"]').evaluate(el => el.getBoundingClientRect().toJSON());
+  const composerBox = await panel.locator('[data-testid="composer"]').evaluate(el => ({ top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom, height: el.getBoundingClientRect().height, scrollHeight: el.scrollHeight, maxHeight: getComputedStyle(el).maxHeight }));
+  assert.ok(composerGeometry.bottom <= 480, `image context keeps Send inside a short viewport: ${JSON.stringify({ composerGeometry, composerBox })}`);
   await panel.setViewportSize({ width: 420, height: 780 });
-  const messages = await panel.locator('#conversation-list > article').count();
-  await panel.locator('#clear-image').click();
-  assert.equal(await panel.locator('#conversation-list > article').count(), messages, 'clearing the image preserves chat');
+  const messages = await panel.locator('[data-testid="chat-stream"] .r-turn').count();
+  await panel.locator('[data-testid="clear-scope-btn"]').click();
+  assert.equal(await panel.locator('[data-testid="chat-stream"] .r-turn').count(), messages, 'clearing the image preserves chat');
   const snapshots = await worker.evaluate(() => chrome.storage.session.get(null));
   assert.ok(!JSON.stringify(snapshots).includes('data:image/'), 'answer snapshots never persist image bytes');
   console.log(JSON.stringify({ pass: true, requests: requests.length, svgRasterized: true, followupContext: true, chatPreserved: true, noImageBytesInSnapshots: true, directory }));

@@ -11,27 +11,39 @@ const extraParagraphs = Array.from({ length: 48 }, (_, i) => `<p>Section ${i + 1
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="180"><rect width="400" height="180" fill="white"/><text x="40" y="85" font-size="30">Queue → Workers</text></svg>';
 const server = createServer(async (req, res) => {
   res.setHeader('access-control-allow-origin', '*');
+  res.setHeader('access-control-allow-headers', 'authorization, content-type');
+  res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+  if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
   if (req.url === '/diagram.svg') { res.setHeader('content-type', 'image/svg+xml'); res.end(svg); return; }
   if (req.url === '/article') { res.setHeader('content-type', 'text/html'); res.end(`<article><h1>Worker architecture</h1><p>A queue feeds two workers.</p>${extraParagraphs}<img src="/diagram.svg" alt="Queue to workers diagram"></article>`); return; }
   let raw = ''; for await (const chunk of req) raw += chunk;
+  const parsedBody = raw ? JSON.parse(raw) : {};
+  if (req.url === '/api/reading/translate' && req.method === 'GET') {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ cacheIdentity: 'platform-text-1', visionCacheIdentity: 'vision-v1' }));
+    return;
+  }
   if (req.url === '/api/reading/translate') {
-    const input = JSON.parse(raw); requests.push({ type: 'text', ...input });
+    const input = parsedBody; requests.push({ type: 'text', ...input });
     await new Promise(resolve => setTimeout(resolve, 250));
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ translations: input.blocks.map(block => ({ id: block.id, text: `[${input.language}] ${block.text}` })) }));
   } else if (req.url === '/api/reading/translate-image') {
-    const input = JSON.parse(raw); requests.push({ type: 'image', ...input });
+    const input = parsedBody; requests.push({ type: 'image', ...input });
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ hasReadableText: true, regions: [], confidence: 1, fallbackTranslation: `[${input.language}] Queue to workers` }));
   } else if (req.url === '/api/reading/answer/stream') {
-    const input = JSON.parse(raw); requests.push({ type: 'answer', ...input });
+    const input = parsedBody; requests.push({ type: 'answer', ...input });
     res.setHeader('content-type', 'text/event-stream');
     res.end(`event: done\ndata: ${JSON.stringify({ reading: { answer: input.prompt.includes('in ja') ? '日本語の翻訳' : 'An English answer.', evidence: [], limitations: [] } })}\n\n`);
   } else if (req.url === '/api/reading/answer-image') {
-    requests.push(JSON.parse(raw));
+    requests.push(parsedBody);
     await new Promise(resolve => setTimeout(resolve, 500));
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ suggestion: JSON.stringify({ answer: `The queue feeds the workers. Turn ${requests.length}.`, evidence: [{ quote: 'A queue feeds two workers.', claim: 'Queue flow' }], limitations: [] }) }));
+  } else if (req.url === '/api/reading/me') {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ ok: true, user: { id: 'u1', name: 'Tester' } }));
   } else { res.setHeader('content-type', 'application/json'); res.end('{}'); }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -57,6 +69,7 @@ try {
     const request = indexedDB.open('deep-research-reader');
     await new Promise((resolve, reject) => { request.onerror = () => reject(request.error); request.onsuccess = () => {
       const db = request.result; const tx = db.transaction('settings', 'readwrite');
+      tx.objectStore('settings').put({ id: 'onboardingDismissed', value: true });
       tx.objectStore('settings').put({ id: 'readingMode', value: 'platform' });
       tx.objectStore('settings').put({ id: 'platformUrl', value: origin });
       tx.oncomplete = () => { db.close(); resolve(); };
@@ -69,18 +82,23 @@ try {
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
     await chrome.tabs.sendMessage(tabId, { type: 'deep-research:request-page' });
   }, tabId);
-  await panel.locator('#page-view').waitFor({ state: 'visible' });
-  const choose = async label => {
-    await panel.locator('#translation-language-button').click();
-    await panel.getByRole('menuitem', { name: label, exact: true }).click();
+  await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible' });
+  const choose = async (langValue) => {
+    const popover = panel.locator('[data-testid="translation-popover"]');
+    if (!(await popover.isVisible().catch(() => false))) {
+      await panel.locator('[data-testid="topchrome-translate-btn"]').click();
+      await popover.waitFor({ state: 'visible' });
+    }
+    await panel.locator('[data-testid="translation-lang-select"]').selectOption(langValue);
     await panel.waitForTimeout(100);
   };
-  assert.equal(await panel.locator('#translation-language-button').innerText(), 'EN');
-  await choose('简体中文');
-  await panel.locator('#chat-translate').click();
-  await panel.locator('#pause-translation').waitFor({ state: 'visible' });
-  assert.equal(await panel.locator('#translation-language-button').isDisabled(), true);
-  await panel.locator('#pause-translation').waitFor({ state: 'hidden', timeout: 20000 });
+  await panel.locator('[data-testid="topchrome-translate-btn"]').click();
+  await panel.locator('[data-testid="translation-popover"]').waitFor({ state: 'visible' });
+  assert.equal(await panel.locator('[data-testid="translation-lang-select"]').inputValue(), 'interface');
+  await choose('zh-CN');
+  await panel.locator('[data-trans-mode="replace"]').click();
+  await panel.locator('[data-testid="translation-pause-btn"]').waitFor({ state: 'visible' });
+  await panel.locator('[data-testid="translation-pause-btn"]').waitFor({ state: 'hidden', timeout: 20000 });
   assert.ok(requests.some(r => r.type === 'text' && r.language === 'zh-CN'));
   const textBatches = requests.filter(r => r.type === 'text' && r.language === 'zh-CN');
   assert.ok(textBatches[0].blocks.length <= 4, 'small leading batch paints early');
@@ -89,32 +107,36 @@ try {
   assert.equal(textBatches.reduce((sum, r) => sum + r.blocks.length, 0), 50, 'all source paragraphs sent exactly once');
   assert.equal(await article.locator('[data-deep-research-translation]').count(), 50);
   assert.ok(requests.some(r => r.type === 'image' && r.language === 'zh-CN'));
-  await choose('English');
-  await panel.locator('#chat-translate').click();
-  await panel.locator('#pause-translation').waitFor({ state: 'visible' });
-  await panel.locator('#pause-translation').waitFor({ state: 'hidden', timeout: 20000 });
+  await choose('en');
+  await panel.locator('[data-trans-mode="replace"]').click();
+  await panel.locator('[data-testid="translation-pause-btn"]').waitFor({ state: 'visible' });
+  await panel.locator('[data-testid="translation-pause-btn"]').waitFor({ state: 'hidden', timeout: 20000 });
   assert.ok(requests.some(r => r.type === 'text' && r.language === 'en'), 'new target does not skip previously translated blocks');
   const displayedLanguages = await article.locator('[data-deep-research-translation]').evaluateAll(nodes => nodes.map(n => n.dataset.deepResearchTargetLanguage));
   assert.ok(displayedLanguages.length > 0 && displayedLanguages.every(language => language === 'en'));
   await panel.evaluate(() => chrome.storage.local.set({ readerUiLanguage: 'zh-CN' }));
   await panel.reload(); await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
-  assert.equal(await panel.locator('#translation-language-button').innerText(), 'EN', 'explicit target survives reload and interface changes');
-  await choose('日本語');
+  await panel.locator('[data-testid="topchrome-translate-btn"]').click();
+  await panel.locator('[data-testid="translation-popover"]').waitFor({ state: 'visible' });
+  assert.equal(await panel.locator('[data-testid="translation-lang-select"]').inputValue(), 'en', 'explicit target survives reload and interface changes');
+  await choose('ja');
   await worker.evaluate(async ({ tabId, url }) => {
     await chrome.runtime.sendMessage({ type: 'deep-research:selection', tabId, context: { url, title: 'Worker architecture', body: 'A queue feeds two workers.', scope: 'selection', selection: { quote: 'A queue feeds two workers.' } } });
   }, { tabId, url: article.url() });
-  await panel.locator('#chat-selection-card').waitFor({ state: 'visible' });
-  await panel.locator('#chat-translate').click();
-  await panel.locator('#conversation-list').filter({ hasText: '日本語の翻訳' }).waitFor({ timeout: 15000 });
+  await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 5_000 });
+  await worker.evaluate(async ({ tabId, url }) => {
+    await chrome.runtime.sendMessage({ type: 'deep-research:selection-action', action: 'translate', tabId, context: { url, title: 'Worker architecture', body: 'A queue feeds two workers.', scope: 'selection', selection: { quote: 'A queue feeds two workers.' } } });
+  }, { tabId, url: article.url() });
+  await panel.locator('[data-testid="chat-stream"]').filter({ hasText: '日本語の翻訳' }).waitFor({ timeout: 15000 });
   assert.ok(requests.some(r => r.type === 'answer' && r.prompt.includes('in ja')));
-  await panel.locator('#clear-chat-selection').click();
-  await panel.locator('#question-input').fill('Explain the queue in English.');
-  await panel.locator('#send-question').click();
-  await panel.locator('#conversation-list').filter({ hasText: 'An English answer.' }).waitFor({ timeout: 15000 });
+  await panel.locator('[data-testid="clear-scope-btn"]').click();
+  await panel.locator('[data-testid="composer-input"]').fill('Explain the queue in English.');
+  await panel.locator('[data-testid="composer-send-btn"]').click();
+  await panel.locator('[data-testid="chat-stream"]').filter({ hasText: 'An English answer.' }).waitFor({ timeout: 15000 });
   assert.ok(requests.filter(r => r.type === 'answer').at(-1).prompt.includes('language of the latest user question'));
   for (const width of [320, 420]) {
     await panel.setViewportSize({ width, height: 480 });
-    const geometry = await panel.locator('#send-question').evaluate(el => el.getBoundingClientRect().toJSON());
+    const geometry = await panel.locator('[data-testid="composer-send-btn"]').evaluate(el => el.getBoundingClientRect().toJSON());
     assert.ok(geometry.right <= width && geometry.bottom <= 480, 'footer fits narrow viewport');
   }
   await panel.screenshot({ path: `${directory}/target-language.png` });

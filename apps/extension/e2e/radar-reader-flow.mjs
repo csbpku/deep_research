@@ -1,17 +1,74 @@
+import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
+import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { chromium } from '../../../apps/web/node_modules/@playwright/test/index.mjs';
-import { tempDir, tempPath } from './temp-paths.mjs';
+import { tempPath } from './temp-paths.mjs';
 
-const baseUrl = (process.env.READER_PLATFORM_URL || 'http://localhost:3000').replace(/\/$/u, '');
-const response = await fetch(`${baseUrl}/api/radar?limit=20`);
-if (!response.ok) throw new Error(`雷达 API 不可用: ${response.status}`);
-const payload = await response.json();
-const item = Array.isArray(payload.items)
-  ? payload.items.find((candidate) => /^https?:\/\//u.test(String(candidate.url || '')))
-  : null;
-if (!item?.id || !item.url) throw new Error('雷达列表没有可打开原文的真实条目');
+let mockServer = null;
+let baseUrl = (process.env.READER_PLATFORM_URL || '').replace(/\/$/u, '');
+let item = null;
 
-const extensionPath = new URL('../.output/chrome-mv3', import.meta.url).pathname;
+if (baseUrl) {
+  const response = await fetch(`${baseUrl}/api/radar?limit=20`);
+  if (!response.ok) throw new Error(`雷达 API 不可用: ${response.status}`);
+  const payload = await response.json();
+  item = Array.isArray(payload.items)
+    ? payload.items.find((candidate) => /^https?:\/\//u.test(String(candidate.url || '')))
+    : null;
+  if (!item?.id || !item.url) throw new Error('雷达列表没有可打开原文的真实条目');
+} else {
+  // Disposable local platform + source server when READER_PLATFORM_URL is omitted.
+  const radarId = '60000000-0000-4000-8000-000000000001';
+  mockServer = createServer((req, res) => {
+    const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+    res.setHeader('access-control-allow-origin', '*');
+    if (reqUrl.pathname === '/api/radar') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ items: [{ id: radarId, title: 'Bounded Queues', url: `${baseUrl}/source-article` }] }));
+      return;
+    }
+    if (reqUrl.pathname === `/radar/${radarId}`) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(`<html><body><h1>Bounded Queues</h1><button type="button" onclick="window.open('${baseUrl}/source-article?deep-research-source=radar&deep-research-radar=${radarId}', '_blank')">打开原文</button></body></html>`);
+      return;
+    }
+    if (reqUrl.pathname === '/source-article') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end('<html><head><title>Bounded Queues Article</title></head><body><article><h1>Bounded Queues</h1><p>Backpressure protects downstream workers from overload.</p></article></body></html>');
+      return;
+    }
+    if (reqUrl.pathname === '/api/reading/me') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, user: { id: 'u1', name: 'Tester' }, capabilities: { radarSubmit: true, knowledgeSync: true, aiResearch: true } }));
+      return;
+    }
+    if (reqUrl.pathname === '/api/reading/page-brief') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        radar: { summaryId: radarId, tier: 'deep_read', reason: 'Strong concurrency analysis', interpretation: 'Explains bounded queues.', topics: ['concurrency'], detailUrl: `/radar/${radarId}` },
+        relatedNotes: [{ id: 'rel-1', title: 'Related queue note', url: `${baseUrl}/source-article`, matchReason: '同一来源' }],
+      }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, items: [], sessions: [] }));
+  });
+  await new Promise((resolve, reject) => {
+    mockServer.once('error', reject);
+    mockServer.listen(0, '127.0.0.1', resolve);
+  });
+  baseUrl = `http://127.0.0.1:${mockServer.address().port}`;
+  item = { id: radarId, title: 'Bounded Queues', url: `${baseUrl}/source-article` };
+}
+
+const extensionRoot = await mkdtemp(tempPath('deep-research-reader-radar-ext-'));
+const extensionPath = `${extensionRoot}/extension`;
+await cp(new URL('../.output/chrome-mv3', import.meta.url), extensionPath, { recursive: true });
+const manifestPath = `${extensionPath}/manifest.json`;
+const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+manifest.host_permissions = [...new Set([...(manifest.host_permissions || []), 'http://127.0.0.1/*'])];
+await writeFile(manifestPath, JSON.stringify(manifest));
+
 const executablePath = process.env.CHROME_FOR_TESTING
   || [
     '/Users/shaobo.chen/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
@@ -19,8 +76,8 @@ const executablePath = process.env.CHROME_FOR_TESTING
   ].find(existsSync);
 if (!executablePath) throw new Error('找不到 Chrome for Testing，请设置 CHROME_FOR_TESTING');
 
-async function seedProvider(page) {
-  await page.evaluate(async () => {
+async function seedProviderAndPlatform(page, originUrl) {
+  await page.evaluate(async (platformOrigin) => {
     const database = await new Promise((resolve, reject) => {
       const request = indexedDB.open('deep-research-reader');
       request.onupgradeneeded = () => {
@@ -33,6 +90,9 @@ async function seedProvider(page) {
     });
     await new Promise((resolve, reject) => {
       const transaction = database.transaction('settings', 'readwrite');
+      transaction.objectStore('settings').put({ id: 'onboardingDismissed', value: true });
+      transaction.objectStore('settings').put({ id: 'readingMode', value: 'platform' });
+      transaction.objectStore('settings').put({ id: 'platformUrl', value: platformOrigin });
       transaction.objectStore('settings').put({
         id: 'provider',
         value: {
@@ -48,7 +108,13 @@ async function seedProvider(page) {
       transaction.onerror = () => reject(transaction.error);
     });
     database.close();
-  });
+    await chrome.storage.local.set({
+      readerToken: 'radar-e2e-token',
+      readerPlatformUrl: platformOrigin,
+      readerTokenOrigin: platformOrigin,
+      readerUiLanguage: 'zh-CN',
+    });
+  }, originUrl);
 }
 
 const context = await chromium.launchPersistentContext(tempPath(`deep-research-reader-radar-${Date.now()}`), {
@@ -84,7 +150,7 @@ try {
   const panel = await context.newPage();
   await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true', null, { timeout: 15_000 });
-  await seedProvider(panel);
+  await seedProviderAndPlatform(panel, baseUrl);
   await panel.reload({ waitUntil: 'domcontentloaded' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true', null, { timeout: 15_000 });
 
@@ -102,45 +168,25 @@ try {
     return tab.id;
   }, source.url());
 
-  await panel.getByRole('button', { name: '启用此站点' }).click();
-  await panel.waitForTimeout(500);
-  const clickState = await panel.evaluate(async () => ({
-    buttonText: document.querySelector('#empty-settings')?.textContent || '',
-    notice: document.querySelector('#notice')?.textContent || '',
-    permission: await chrome.permissions.contains({ origins: ['https://github.com/*'] }).catch(() => false),
-  }));
-  try {
-    await panel.waitForFunction(() => document.querySelector('#page-context-status')?.textContent === '正文已读取', null, { timeout: 30_000 });
-  } catch (error) {
-    const diagnostic = await panel.evaluate(async () => ({
-      body: document.body.innerText.slice(-1600),
-      status: document.querySelector('#page-context-status')?.textContent || '',
-      meta: document.querySelector('#page-context-meta')?.textContent || '',
-      notice: document.querySelector('#notice')?.textContent || '',
-      activation: document.body.innerText.includes('启用此站点'),
-    }));
-    let sourceDiagnostic;
-    try {
-      sourceDiagnostic = await source.evaluate(() => ({
-        url: location.href,
-        title: document.title,
-        contentScript: Boolean(document.querySelector('[data-deep-research-dock]')),
-        bodyChars: document.body.innerText.length,
-      }));
-    } catch (diagnosticError) {
-      sourceDiagnostic = { error: String(diagnosticError) };
-    }
-    throw new Error(`启用站点后没有读取正文: ${JSON.stringify({ sourceTabId, clickState, diagnostic, sourceDiagnostic })}; ${error.message}`);
+  const expectedTitles = [await source.title().catch(() => ''), item.title].filter(Boolean);
+  await panel.locator('[data-testid="activate-site-btn"]').click();
+  await panel.waitForFunction(
+    (titles) => {
+      const text = document.querySelector('[data-testid="context-ribbon"]')?.textContent || '';
+      return Boolean(text) && !text.includes('未打开网页') && (!titles.length || titles.some((title) => text.includes(title)));
+    },
+    expectedTitles,
+    { timeout: 30_000 },
+  );
+  await panel.locator('[data-testid="composer"]').waitFor({ state: 'visible' });
+  await panel.locator('[data-testid="context-ribbon-btn"]').click();
+  await panel.locator('[data-testid="context-drawer"]').waitFor({ state: 'visible' });
+  const drawerText = await panel.locator('[data-testid="context-drawer"]').innerText();
+  if (mockServer) {
+    if (!drawerText.includes('精读')) throw new Error(`抽屉未显示雷达等级“精读”: ${drawerText}`);
+    if (!drawerText.includes('Explains bounded queues.')) throw new Error(`抽屉未显示雷达解读: ${drawerText}`);
+    if (!drawerText.includes('Related queue note')) throw new Error(`抽屉未显示关联笔记: ${drawerText}`);
   }
-  const state = await panel.evaluate(() => ({
-    sourceTabId: Number(document.querySelector('#page-source')?.textContent ? 1 : 0),
-    title: document.querySelector('#page-title')?.textContent || '',
-    status: document.querySelector('#page-context-status')?.textContent || '',
-    coverage: document.querySelector('#page-context-meta')?.textContent || '',
-    composer: Boolean(document.querySelector('#persistent-composer') && !document.querySelector('#persistent-composer').classList.contains('hidden')),
-    radarNotice: document.body.innerText.includes('来自 Deep Research 雷达'),
-  }));
-  if (!state.composer || state.status !== '正文已读取') throw new Error(`启用后 Reader 状态不完整: ${JSON.stringify(state)}`);
 
   await source.bringToFront();
   const dockState = await source.evaluate(() => {
@@ -160,12 +206,10 @@ try {
     sourceUrl: source.url(),
     extensionId,
     sourceTabId,
-    installPrompt: true,
-    installPage: true,
     originalOpened: true,
-    enabled: state,
     dock: dockState,
   }, null, 2));
 } finally {
   await context.close();
+  if (mockServer) await new Promise((resolve) => mockServer.close(resolve));
 }

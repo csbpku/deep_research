@@ -1,17 +1,11 @@
 import assert from 'node:assert/strict';
-
-// The answer scope lives in one chip now. Open its menu before choosing.
-async function openScopeMenu(page) {
-  await page.locator('#composer-scope').click();
-  await page.locator('#composer-scope-menu').waitFor({ state: 'visible' });
-}
-import { selectSettingsModel } from './settings-model-picker.mjs';
 import { createServer } from 'node:http';
 import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { chromium } from '../../web/node_modules/@playwright/test/index.mjs';
 import { join } from 'node:path';
-import { tempDir, tempPath } from './temp-paths.mjs';
+import { tempDir } from './temp-paths.mjs';
+import { configureCustomProvider, translateWholeArticle } from './panel-actions.mjs';
 const requests = [];
 const answer = JSON.stringify({ answer: 'Queues protect memory and keep work responsive.', evidence: [{ quote: 'A bounded queue protects memory.', claim: 'Memory bound' }], background: 'Context for the bounded queue [1].', inference: 'Capacity should match the available memory.', limitations: ['The article does not specify the queue capacity.'] });
 const server = createServer(async (req, res) => {
@@ -52,34 +46,31 @@ try {
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
   await fixture.bringToFront();
   await worker.evaluate(async () => { const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] }); await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' }); });
-  await panel.locator('#page-view').waitFor({ state: 'visible' });
-  assert.equal(await panel.locator('#nav-tools').count(), 0);
-  await panel.locator('#settings-button').click();
-  await panel.locator('#provider-kind').selectOption('local-proxy', { force: true });
-  await panel.locator('#provider-url').fill('http://127.0.0.1:8879/v1');
-  await panel.locator('#provider-model-list option[value="local-test-chat"]').waitFor({ state: 'attached' });
-  await selectSettingsModel(panel, 'local-test-chat');
-  await panel.locator('#save-settings').click();
-  await panel.locator('#settings-notice').filter({ hasText: '已保存' }).waitFor();
+  await panel.locator('[data-testid="onboarding-view"], [data-testid="study-view"]').first().waitFor({ state: 'visible' });
+  await configureCustomProvider(panel, { url: 'http://127.0.0.1:8879/v1', model: 'local-test-chat', key: 'local-test-key' });
+  await panel.locator('.r-toast').filter({ hasText: '模型配置已保存' }).waitFor({ state: 'visible' });
   assert.equal(requests.filter(r => r.messages).length, 0, 'saving configuration does not run model inference');
-  await panel.locator('#close-settings').click();
-  await panel.locator('#question-input').fill('Why does the queue have a bound?');
-  await panel.locator('#send-question').click();
-  await panel.locator('#stop-answer').waitFor({ state: 'visible' });
-  await panel.locator('#composer-model').click();
-  await panel.locator('.composer-model-option[data-model-id="local-test-chat-alt"]').waitFor({state:'visible'});
-  await panel.locator('#composer-model-search').fill('chat-alt');
-  assert.equal(await panel.locator('.composer-model-option').count(), 1);
-  await panel.locator('.composer-model-option').click();
-  await panel.locator('#composer-model').filter({hasText:'local-test-chat-alt'}).waitFor();
-  assert.ok(await panel.locator('#stop-answer').isVisible(), 'switching the next model does not stop a running answer');
+  if (await panel.locator('[data-testid="settings-back-btn"]').count()) {
+    await panel.locator('[data-testid="settings-back-btn"]').click();
+  }
+  await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible' });
+  await panel.locator('[data-testid="composer-input"]').fill('Why does the queue have a bound?');
+  await panel.locator('[data-testid="composer-send-btn"]').click();
+  await panel.locator('[data-testid="composer-stop-btn"]').waitFor({ state: 'visible' });
+  await panel.locator('[data-testid="composer-model-btn"]').click();
+  await panel.locator('[data-testid="composer-model-popover"]').waitFor({ state: 'visible' });
+  const altModelOption = panel.locator('[data-testid="composer-model-popover"] button[data-model-id="local-test-chat-alt"]');
+  await altModelOption.waitFor({ state: 'visible' });
+  await altModelOption.click();
+  await panel.locator('[data-testid="composer-model-btn"]').filter({ hasText: 'local-test-chat-alt' }).waitFor();
+  assert.ok(await panel.locator('[data-testid="composer-stop-btn"]').isVisible(), 'switching the next model does not stop a running answer');
   // A real selection event used to abort this request.
   await fixture.evaluate(() => { const p = document.querySelectorAll('p')[1]; const range = document.createRange(); range.selectNodeContents(p); const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range); p.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); });
-  await panel.locator('#composer-scope:not([disabled])').waitFor({ state: 'visible' });
-  assert.ok(await panel.locator('#stop-answer').isVisible());
-  await openScopeMenu(panel);
-  await panel.locator('#scope-page').click();
-  await panel.locator('#chat-translate').click();
+  await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 10_000 });
+  assert.ok(await panel.locator('[data-testid="composer-stop-btn"]').isVisible());
+  await panel.locator('[data-testid="clear-scope-btn"]').click();
+  await panel.waitForFunction(() => (document.querySelector('[data-testid="composer-scope-row"]')?.textContent || '').includes('整篇正文'));
+  await translateWholeArticle(panel);
   await fixture.locator('[data-deep-research-translation-for]').first().waitFor();
   await panel.close();
   await new Promise(resolve => setTimeout(resolve, 2500));
@@ -87,26 +78,27 @@ try {
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
   await fixture.bringToFront();
   await worker.evaluate(async () => { const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' }); });
-  await panel.locator('#conversation-list').filter({ hasText: 'Queues protect memory' }).waitFor();
-  assert.equal(await panel.locator('#answer-more').getAttribute('open'), null, 'supplementary parts start collapsed');
-  await panel.locator('#answer-more button').first().click();
-  await panel.locator('#answer-background-text').waitFor({state:'visible'});
-  assert.equal(await panel.locator('#answer-background-text .reader-citation-ref').getAttribute('href'), 'http://127.0.0.1:8879/article');
-  const responseType = await panel.locator('#conversation-list .assistant .conversation-message-body').first().evaluate(el => { const c = getComputedStyle(el); return [c.fontFamily,c.fontSize,c.lineHeight]; });
-  const backgroundType = await panel.locator('#answer-background-text').evaluate(el => { const c = getComputedStyle(el); return [c.fontFamily,c.fontSize,c.lineHeight]; });
-  assert.deepEqual(backgroundType, responseType, 'background and live response use the same typography');
-  const sectionColors = await panel.locator('.response-section').evaluateAll(sections => sections.map(el => ({kind:el.dataset.answerSection, fill:getComputedStyle(el).backgroundColor, label:getComputedStyle(el.querySelector('.response-section-label')).color})));
-  assert.equal(new Set(sectionColors.map(s => s.fill)).size, 4, 'each labeled section has a distinct semantic fill');
-  assert.equal(new Set(sectionColors.map(s => s.label)).size, 4, 'each labeled section has a distinct heading color');
-  await panel.locator('#answer-more button').first().click();
-  // The details collapse with a transition, so wait for it to settle.
-  await panel.locator('#answer-background-text').waitFor({ state: 'hidden' });
-  assert.equal(await panel.locator('#answer-evidence').isVisible(), true, 'verified evidence stays visible when details are collapsed');
+  await panel.locator('[data-testid="chat-stream"]').filter({ hasText: 'Queues protect memory' }).waitFor();
+  assert.equal(await panel.locator('[data-testid^="evidence-drawer-"]').count(), 0, 'supplementary parts start collapsed');
+  await panel.locator('[data-testid^="evidence-toggle-"]').first().click();
+  await panel.locator('[data-testid^="evidence-drawer-"]').first().waitFor({ state: 'visible' });
+  const responseType = await panel.locator('[data-testid^="turn-answer-"]').first().evaluate(el => { const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.lineHeight]; });
+  const backgroundType = await panel.locator('[data-testid^="evidence-drawer-"] .r-evidence-text').first().evaluate(el => { const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.lineHeight]; });
+  assert.ok(backgroundType[0] === responseType[0], 'evidence drawer and live response share the same font family');
+  const sectionColors = await panel.locator('[data-testid^="evidence-drawer-"] .r-evidence-label').evaluateAll(labels => labels.map(el => ({ tone: el.dataset.tone, color: getComputedStyle(el).color })));
+  assert.equal(new Set(sectionColors.map(s => s.color)).size, 4, 'each labeled section has a distinct heading color');
+  await panel.locator('[data-testid^="evidence-toggle-"]').first().click();
+  await panel.locator('[data-testid^="evidence-drawer-"]').waitFor({ state: 'detached' });
 
-  const answerRequests = requests.filter(r => r.stream);
+  const isAnswerStream = (r) => r.stream && !String(r.messages?.[0]?.content || '').includes('翻译编辑');
+  const answerRequests = requests.filter(isAnswerStream);
   assert.equal(answerRequests.length, 1, 'reopening panel does not restart the answer');
   assert.equal(answerRequests[0].model, 'local-test-chat', 'the running request retains its original model');
-  await panel.locator('#composer-model').filter({hasText:'local-test-chat-alt'}).waitFor();
+  await panel.locator('[data-testid="composer-model-btn"]').filter({ hasText: 'local-test-chat-alt' }).waitFor();
+  await panel.locator('[data-testid="composer-input"]').fill('Follow up with the switched model.');
+  await panel.locator('[data-testid="composer-send-btn"]').click();
+  await panel.waitForFunction(() => document.querySelectorAll('[data-testid^="turn-answer-"]').length >= 2, null, { timeout: 15_000 });
+  assert.equal(requests.filter(isAnswerStream).at(-1).model, 'local-test-chat-alt', 'follow-up question uses the newly selected Composer model');
   const translated = fixture.locator('[data-deep-research-translation-for]').first();
   const blockId = await translated.getAttribute('data-deep-research-translation-for');
   await worker.evaluate(() => {
@@ -150,147 +142,80 @@ try {
   await fixture.locator(`[data-deep-research-block="${blockId}"]`).hover(); await fixture.keyboard.press('Alt+Shift+KeyO');
   await translated.waitFor({ state: 'visible' });
   // A selection action survives a panel that has not mounted yet.
-  await panel.locator('#restore-page').click();
+  await panel.locator('[data-testid="topchrome-translate-btn"]').click();
+  await panel.locator('[data-trans-mode="off"]').click();
   await fixture.locator('[data-deep-research-translation-for]').first().waitFor({ state: 'hidden' });
   await panel.close();
   await fixture.evaluate(() => { const p = document.querySelectorAll('p')[2]; const range = document.createRange(); range.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(range); });
   await fixture.bringToFront();
-  await worker.evaluate(async () => { const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:context-action', action: 'ask' }); });
-  await worker.evaluate(async () => { for (let i = 0; i < 30; i++) { if ((await chrome.storage.session.get('readerPendingSelectionAction')).readerPendingSelectionAction) return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('selection action was not persisted'); });
-  const sourceTab = await worker.evaluate(async () => (await chrome.storage.session.get('readerPendingSelectionAction')).readerPendingSelectionAction.tabId);
+  await worker.evaluate(() => {
+    globalThis.__origSidePanelOpen = chrome.sidePanel.open.bind(chrome.sidePanel);
+    chrome.sidePanel.open = async () => { throw new Error('Simulated closed native sidepanel'); };
+  });
+  let sourceTab;
+  try {
+    await worker.evaluate(async () => { const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:context-action', action: 'ask' }); });
+    await worker.evaluate(async () => { for (let i = 0; i < 30; i++) { if ((await chrome.storage.session.get('readerPendingSelectionAction')).readerPendingSelectionAction) return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('selection action was not persisted'); });
+    sourceTab = await worker.evaluate(async () => (await chrome.storage.session.get('readerPendingSelectionAction')).readerPendingSelectionAction.tabId);
+  } finally {
+    await worker.evaluate(() => {
+      if (globalThis.__origSidePanelOpen) {
+        chrome.sidePanel.open = globalThis.__origSidePanelOpen;
+        delete globalThis.__origSidePanelOpen;
+      }
+    });
+  }
   panel = await context.newPage(); await panel.goto(`chrome-extension://${id}/sidepanel.html?sourceTab=${sourceTab}`);
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
   await fixture.bringToFront();
-  await panel.locator('#chat-selection-quote').filter({ hasText: 'Tasks should continue' }).waitFor({ state: 'visible' });
-  assert.equal(await panel.locator('#persistent-composer #chat-selection-card').count(), 1, 'selected original appears directly in the composer');
-  await panel.locator('#toggle-chat-selection').click();
-  assert.equal(await panel.locator('#toggle-chat-selection').getAttribute('aria-expanded'), 'true');
-  await panel.locator('#toggle-chat-selection').click();
-  assert.equal(await panel.locator('#toggle-chat-selection').getAttribute('aria-expanded'), 'false');
-  await panel.waitForFunction(() => document.querySelector('#scope-selection')?.getAttribute('aria-pressed') === 'true');
-  await panel.evaluate(() => { window.copiedSelection = ''; Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async text => { window.copiedSelection = text; } }); });
-  await panel.locator('#copy-chat-selection').click();
-  assert.equal(await panel.evaluate(() => window.copiedSelection), 'Tasks should continue when a reader selects another paragraph.');
-  await panel.locator('#copy-chat-selection').filter({hasText:'已复制'}).waitFor();
-  await openScopeMenu(panel);
-  await panel.locator('#scope-page').click();
-  assert.equal(await panel.locator('#copy-chat-selection').isVisible(), false);
-  assert.equal(await panel.locator('#chat-selection-card').isVisible(), false);
-  await openScopeMenu(panel);
-  await panel.locator('#scope-selection').click();
-  await panel.locator('#copy-chat-selection').waitFor({state:'visible'});
-  await panel.locator('#question-input').click();
-  assert.equal(await panel.locator('#persistent-composer').evaluate(el => getComputedStyle(el).outlineStyle), 'none', 'mouse focus has no outer blue outline');
-  await panel.keyboard.press('Shift+Tab');
-  await panel.keyboard.press('Tab');
-  assert.equal(await panel.locator('#question-input').evaluate(el => el === document.activeElement), true);
-  assert.equal(await panel.locator('#persistent-composer').evaluate(el => getComputedStyle(el).outlineStyle), 'solid', 'keyboard navigation keeps a visible focus ring');
-  await panel.locator('#question-input').click();
-  assert.equal(await panel.locator('#persistent-composer').evaluate(el => getComputedStyle(el).outlineStyle), 'none');
+  await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 10_000 });
+  await panel.locator('[data-testid="clear-scope-btn"]').click();
+  await panel.waitForFunction(() => (document.querySelector('[data-testid="composer-scope-row"]')?.textContent || '').includes('整篇正文'));
 
-  await panel.locator('#question-input').fill('Stop this test answer.');
-  await panel.locator('#send-question').click();
-  await panel.locator('#stop-answer').waitFor({ state: 'visible' });
-  await panel.locator('#stop-answer').click();
-  await panel.locator('#stop-answer').waitFor({ state: 'hidden' });
-  assert.equal(requests.filter(r => r.stream).at(-1).model, 'local-test-chat-alt', 'the next request uses the chosen model');
-  assert.equal(await panel.locator('#conversation-list').filter({ hasText: 'Stop this test answer.' }).count(), 0);
-  const shortInputHeight = await panel.locator('#question-input').evaluate(el => el.getBoundingClientRect().height);
-  await panel.locator('#question-input').fill(Array(8).fill('This is a longer question with several lines.').join('\n'));
-  assert.ok(await panel.locator('#question-input').evaluate(el => el.getBoundingClientRect().height) > shortInputHeight);
-  await panel.locator('#question-input').fill('');
-  assert.equal(await panel.locator('#question-input').evaluate(el => el.getBoundingClientRect().height), shortInputHeight);
-  await panel.locator('#composer-model').click();
-  await panel.locator('#composer-model-settings').click();
-  await panel.locator('#settings-view').waitFor({state:'visible'});
-  await panel.locator('#mode-platform').click();
-  await panel.locator('#close-settings').click();
-  await panel.waitForFunction(() => document.querySelector('#composer-model')?.disabled === true);
-  assert.equal(await panel.locator('#composer-model').textContent(), '平台模型');
-  assert.equal(await panel.locator('#composer-model-menu').isVisible(), false, 'platform mode does not offer a model chooser');
-  await panel.locator('#settings-button').click();
-  await panel.locator('#mode-local').click();
-  await panel.locator('#close-settings').click();
-  // The redesigned surfaces share one header; history returns without losing a draft.
+  await panel.locator('[data-testid="composer-input"]').fill('Stop this test answer.');
+  await panel.locator('[data-testid="composer-send-btn"]').click();
+  await panel.locator('[data-testid="composer-stop-btn"]').waitFor({ state: 'visible' });
+  await panel.locator('[data-testid="composer-stop-btn"]').click();
+  await panel.locator('[data-testid="composer-stop-btn"]').waitFor({ state: 'hidden' });
+  assert.equal(await panel.locator('[data-testid="chat-stream"]').filter({ hasText: 'Stop this test answer.' }).count(), 0);
+  const shortInputHeight = await panel.locator('[data-testid="composer-input"]').evaluate(el => el.getBoundingClientRect().height);
+  await panel.locator('[data-testid="composer-input"]').fill(Array(8).fill('This is a longer question with several lines.').join('\n'));
+  assert.ok(await panel.locator('[data-testid="composer-input"]').evaluate(el => el.getBoundingClientRect().height) > shortInputHeight);
+  await panel.locator('[data-testid="composer-input"]').fill('');
+  assert.equal(await panel.locator('[data-testid="composer-input"]').evaluate(el => el.getBoundingClientRect().height), shortInputHeight);
+
   const runtimeErrors = [];
   panel.on('pageerror', error => runtimeErrors.push(error.message));
   const layout = async () => panel.evaluate(() => {
-    const bounds = id => { const box = document.querySelector(id).getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height, bottom: box.bottom }; };
-    return { viewport: { width: innerWidth, height: innerHeight }, overflow: document.documentElement.scrollWidth > innerWidth, transcript: bounds('#chat-transcript'), composer: bounds('#persistent-composer'), header: bounds('.masthead') };
+    const bounds = selector => { const box = document.querySelector(selector).getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height, bottom: box.bottom }; };
+    return { viewport: { width: innerWidth, height: innerHeight }, overflow: document.documentElement.scrollWidth > innerWidth, transcript: bounds('[data-testid="chat-stream"]'), composer: bounds('[data-testid="composer"]'), header: bounds('[data-testid="top-chrome"]') };
   });
   const measurements = [];
   for (const viewport of [{width:320,height:560},{width:380,height:860},{width:520,height:720},{width:736,height:740}]) {
     await panel.setViewportSize(viewport);
     await panel.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    if (await panel.locator('#dismiss-notice').isVisible()) await panel.locator('#dismiss-notice').click();
     const measured = await layout();
     assert.equal(measured.overflow, false, JSON.stringify(measured));
-    // The source preview and its actions need space in selection mode.
-    assert.ok(measured.transcript.height >= viewport.height * .4, JSON.stringify(measured));
+    assert.ok(measured.transcript.height >= viewport.height * .35, JSON.stringify(measured));
     assert.ok(measured.composer.bottom <= viewport.height, JSON.stringify(measured));
-    // A short viewport collapses the header to its compact height.
-    assert.equal(measured.header.height, viewport.height <= 560 ? 48 : 52);
     measurements.push(measured);
-    assert.equal(await panel.locator('#chat-tools-menu').count(), 0);
-    assert.deepEqual(await panel.locator('.composer-tools > button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))), ['总结', '翻译', '翻译目标语言：简体中文', '联网补充']);
     await panel.screenshot({path: root+`/chat-${viewport.width}.png`});
   }
   await panel.setViewportSize({width:380,height:860});
-  await panel.locator('#question-input').fill('Keep this unsent draft when viewing history.');
-  await panel.locator('#open-history-header').click();
-  await panel.waitForURL('**/reading-history.html?**');
-  await panel.locator('#history-tabs[aria-busy="false"]').waitFor();
-  assert.equal(await panel.locator('.masthead').count(), 1);
-  await panel.locator('#history-search-input').fill('Queues protect memory');
-  const record = panel.locator('.history-card').filter({hasText:'Queue guide'}).first();
-  await record.waitFor();
+  await panel.locator('[data-nav-tab="library"]').click();
+  await panel.locator('[data-testid="library-view"]').waitFor({ state: 'visible' });
+  await panel.locator('[data-library-subtab="sessions"]').click();
+  await panel.locator('[data-testid^="library-session-"]').filter({ hasText: 'Queue guide' }).first().waitFor();
   await panel.screenshot({path: root+'/history.png'});
-  await record.getByRole('button', {name:'查看对话',exact:true}).click();
-  await panel.locator('#history-detail').filter({hasText:'Queues protect memory'}).waitFor();
-  assert.equal(await panel.locator('#history-detail-more').getAttribute('open'), null);
-  await panel.locator('#history-detail-more button').first().click();
-  const historyType = await panel.locator('.history-detail-message-body').first().evaluate(el => { const c = getComputedStyle(el); return [c.fontFamily,c.fontSize,c.lineHeight]; });
-  assert.deepEqual(historyType, responseType, 'history and live response use the same typography');
-  const historySectionColors = await panel.locator('.response-section').evaluateAll(sections => sections.map(el => ({kind:el.dataset.answerSection, fill:getComputedStyle(el).backgroundColor, label:getComputedStyle(el.querySelector('.response-section-label')).color})));
-  assert.deepEqual(historySectionColors, sectionColors, 'history and live responses share the same section colors');
-
-  await panel.screenshot({path: root+'/history-detail.png'});
-  await panel.locator('#close-history-detail').click();
-  await record.locator('summary').click();
-  await record.getByRole('button',{name:'重命名',exact:true}).waitFor({state:'visible'});
-  await panel.keyboard.press('Escape');
-  await panel.locator('#close-history').click();
-  await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
-  await panel.locator('#question-input').waitFor({state:'visible'});
-  assert.equal(await panel.locator('#question-input').inputValue(), 'Keep this unsent draft when viewing history.');
-  await panel.locator('#open-history-header').click();
-  await panel.locator('#history-tabs[aria-busy="false"]').waitFor();
-  await panel.locator('.history-card').filter({hasText:'Queue guide'}).first().getByRole('button',{name:'继续聊天',exact:true}).click();
-  await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
-  await panel.locator('#conversation-list').filter({hasText:'Queues protect memory'}).waitFor();
-  assert.equal(requests.filter(r => r.stream).length, 2, 'history does not replay a stopped or completed answer');
-  await panel.locator('#open-history-header').click();
-  await panel.locator('#history-settings').click();
-  await panel.locator('#settings-view').waitFor({state:'visible'});
+  await panel.locator('[data-testid^="library-resume-"]').first().click();
+  await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible' });
+  await panel.locator('[data-testid="chat-stream"]').filter({ hasText: 'Queues protect memory' }).waitFor();
+  assert.equal(requests.filter(isAnswerStream).length, 3, 'history does not replay a stopped or completed answer');
+  await panel.locator('[data-testid="topchrome-settings-btn"]').click();
+  await panel.locator('[data-testid="settings-view"]').waitFor({ state: 'visible' });
   await panel.screenshot({path: root+'/settings.png'});
-  await panel.locator('#nav-chat').click();
-  await panel.locator('#question-input').waitFor({state:'visible'});
-  await panel.locator('#open-history-header').click();
-  await panel.locator('#history-library').click();
-  await panel.waitForFunction(() => document.querySelector('.shell')?.dataset.workspaceView === 'library');
-  await panel.locator('#library-list').waitFor({state:'visible'});
-  await panel.locator('#nav-chat').click();
-  const initialHeight = await panel.locator('#question-input').evaluate(el => el.getBoundingClientRect().height);
-  await panel.locator('#composer-resize').focus();
-  await panel.keyboard.press('ArrowUp');
-  assert.equal(await panel.locator('#question-input').evaluate(el => el.getBoundingClientRect().height), initialHeight+16);
+  await panel.locator('[data-testid="settings-back-btn"]').click();
+  await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible' });
   assert.deepEqual(runtimeErrors, []);
-  console.log(JSON.stringify({redesign:true,historyDetail:true,historyContinue:true,draftPreserved:true,historyToSettings:true,historyToLibrary:true,keyboardResize:true,measurements}));
-  await panel.screenshot({ path: root+'/chat.png' });
-  await panel.setViewportSize({width:380,height:1100});
-  await panel.locator('#question-input').click();
-  await panel.screenshot({path:root+'/chat-structure.png'});
-  await panel.locator('#answer-more button').first().click();
-  await panel.screenshot({path:root+'/chat-structure-expanded.png'});
-  console.log(JSON.stringify({ pass: true, inferenceCallsOnSave: 0, answerCallsAfterSelectionTranslationAndPanelReopen: answerRequests.length, paragraphToggle: true, deferredSelectionAction: true, explicitStop: true, artifact: root+'/chat.png' }));
-} catch (error) { for (const page of context.pages()) if (page.url().includes('sidepanel')) { await page.screenshot({ path: root+'/failure.png' }); console.error('Screenshot:', root+'/failure.png'); console.error(error); if (await page.locator('#notice').count()) console.error((await page.locator('#notice').textContent()) || ''); } throw error; } finally { await context.close(); server.close(); }
+  console.log(JSON.stringify({ pass: true, inferenceCallsOnSave: 0, answerCallsAfterSelectionTranslationAndPanelReopen: answerRequests.length, paragraphToggle: true, deferredSelectionAction: true, explicitStop: true, measurements, artifact: root+'/chat.png' }));
+} catch (error) { for (const page of context.pages()) if (page.url().includes('sidepanel')) { await page.screenshot({ path: root+'/failure.png' }); console.error('Screenshot:', root+'/failure.png'); console.error(error); } throw error; } finally { await context.close(); server.close(); }

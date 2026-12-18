@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+import { parseHTML } from 'linkedom';
 import {
   TRANSLATION_LAYOUTS,
   TRANSLATION_LAYOUT_KEY,
@@ -9,51 +9,11 @@ import {
   normalizeTranslationLayout,
   resolveTranslationLayout,
 } from './translation-layout.js';
+import { loadTsModules } from './test-helpers/ts-module-loader.mjs';
 
-const contentSource = readFileSync(new URL('./content.js', import.meta.url), 'utf8');
 const cssSource = readFileSync(new URL('./reader-ui.css', import.meta.url), 'utf8');
-
-/**
- * Slice a classic-script function (signature plus body) out of content.js.
- * Parameter destructuring contains braces, so the body brace is located after
- * the closing parenthesis, not with a plain indexOf('{').
- */
-function functionSource(source, name) {
-  const start = source.indexOf(`function ${name}(`);
-  assert.ok(start >= 0, `content.js must keep the mirrored ${name}()`);
-  let index = source.indexOf('(', start);
-  let parentheses = 0;
-  for (; index < source.length; index += 1) {
-    if (source[index] === '(') parentheses += 1;
-    else if (source[index] === ')') {
-      parentheses -= 1;
-      if (parentheses === 0) break;
-    }
-  }
-  const bodyStart = source.indexOf('{', index);
-  assert.ok(bodyStart > index, `${name}() must have a body`);
-  let depth = 0;
-  for (let cursor = bodyStart; cursor < source.length; cursor += 1) {
-    if (source[cursor] === '{') depth += 1;
-    else if (source[cursor] === '}') {
-      depth -= 1;
-      if (depth === 0) return source.slice(start, cursor + 1);
-    }
-  }
-  assert.fail(`${name}() must be a balanced function`);
-}
-
-function mirrorFunctions() {
-  const normalize = functionSource(contentSource, 'normalizeReaderTranslationLayout');
-  const resolve = functionSource(contentSource, 'resolveReaderTranslationLayout');
-  const layout = functionSource(contentSource, 'readerLayoutForBlock');
-  return runInNewContext(`(() => {
-    ${normalize}
-    ${resolve}
-    ${layout}
-    return { normalizeReaderTranslationLayout, resolveReaderTranslationLayout, readerLayoutForBlock };
-  })()`);
-}
+const themeSource = readFileSync(new URL('./src/content/theme.ts', import.meta.url), 'utf8');
+const translatorDomSource = readFileSync(new URL('./src/content/translator-dom.ts', import.meta.url), 'utf8');
 
 function cssBlock(source, label) {
   const startMarker = '/* reader-translation-layout:start */';
@@ -68,13 +28,70 @@ function normalizeCss(css) {
   return css.replace(/\/\*[\s\S]*?\*\//gu, ' ').replace(/\s+/gu, '');
 }
 
-test('the storage key stays the one the settings surface writes', () => {
+function withDom(html, fn) {
+  const dom = parseHTML(html);
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    Element: globalThis.Element,
+    Node: globalThis.Node,
+  };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.document,
+    HTMLElement: dom.HTMLElement,
+    Element: dom.Element,
+    Node: dom.Node,
+  });
+  return Promise.resolve()
+    .then(() => fn(dom))
+    .finally(() => {
+      for (const [key, value] of Object.entries(prev)) {
+        if (value === undefined) delete globalThis[key];
+        else globalThis[key] = value;
+      }
+    });
+}
+
+test('the storage key stays the one the settings surface writes and content theme listens to', async () => {
   assert.equal(TRANSLATION_LAYOUT_KEY, 'readerTranslationLayout');
-  assert.ok(
-    contentSource.includes(`const READER_TRANSLATION_LAYOUT_KEY = '${TRANSLATION_LAYOUT_KEY}';`),
-    'content.js must read the same storage key',
-  );
-  assert.ok(contentSource.includes('changes[READER_TRANSLATION_LAYOUT_KEY]'), 'content.js must react to storage changes');
+  assert.match(themeSource, /from\s+['"]\.\.\/\.\.\/translation-layout\.js['"]/u);
+
+  const listeners = [];
+  const requestedKeys = [];
+  const observedLayouts = [];
+  const prevChrome = globalThis.chrome;
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async (key) => {
+          requestedKeys.push(key);
+          return key === TRANSLATION_LAYOUT_KEY ? { [TRANSLATION_LAYOUT_KEY]: 'stacked' } : {};
+        },
+      },
+      onChanged: {
+        addListener: (fn) => listeners.push(fn),
+        removeListener: () => {},
+      },
+    },
+  };
+
+  try {
+    const [theme] = await loadTsModules(['src/content/theme.ts']);
+    const dispose = theme.initThemeAndStorageListeners({
+      onLayoutChange: (layout) => observedLayouts.push(layout),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(requestedKeys.includes(TRANSLATION_LAYOUT_KEY), 'theme.ts must read TRANSLATION_LAYOUT_KEY');
+    assert.deepEqual(observedLayouts, ['stacked']);
+    listeners[0]({ [TRANSLATION_LAYOUT_KEY]: { newValue: 'replace' } }, 'local');
+    assert.deepEqual(observedLayouts, ['stacked', 'replace']);
+    dispose();
+  } finally {
+    if (prevChrome === undefined) delete globalThis.chrome;
+    else globalThis.chrome = prevChrome;
+  }
 });
 
 test('the supported layouts are replace and stacked, in that order', () => {
@@ -127,78 +144,93 @@ test('stacked degrades code blocks and table cells to replace', () => {
   assert.equal(layoutForBlock({ layout: 'stacked', tagName: '', isTable: true }), 'replace');
 });
 
-// The content script is a classic script and cannot import this module. It
-// carries mirrored decisions, and this test keeps the two from drifting.
-test('the content-script mirrors match the shared implementation', () => {
-  const mirror = mirrorFunctions();
+test('translator-dom uses the shared translation-layout decisions across blocks', async () => {
+  assert.match(translatorDomSource, /from\s+['"]\.\.\/\.\.\/translation-layout\.js['"]/u);
 
-  const values = ['replace', 'stacked', ' STACKED ', 'Stacked', 'replace ', '', 'unknown', 'auto', undefined, null, 1, {}, []];
-  for (const value of values) {
-    assert.equal(mirror.normalizeReaderTranslationLayout(value), normalizeTranslationLayout(value), `normalize ${String(value)}`);
-    assert.equal(mirror.resolveReaderTranslationLayout(value), resolveTranslationLayout(value), `resolve ${String(value)}`);
-  }
+  await withDom('<!doctype html><html><body><article><p>Prose</p><pre><code>code()</code></pre><table><tr><td>Cell</td></tr></table></article></body></html>', async ({ document }) => {
+    const [translatorDom] = await loadTsModules(['src/content/translator-dom.ts']);
+    translatorDom.setReaderTranslationLayoutPreference('stacked');
 
-  const blocks = [];
-  for (const layout of values) {
-    for (const tagName of ['p', 'H2', 'li', 'blockquote', 'pre', 'code', 'td', 'th', 'div', '', undefined]) {
-      blocks.push({ layout, tagName });
-      blocks.push({ layout, tagName, isCode: true });
-      blocks.push({ layout, tagName, isTable: true });
-    }
-  }
-  for (const block of blocks) {
-    assert.equal(
-      mirror.readerLayoutForBlock(block),
-      layoutForBlock(block),
-      `layoutForBlock ${JSON.stringify(block)}`,
-    );
-  }
+    const p = document.querySelector('p');
+    const pre = document.querySelector('pre');
+    const code = document.querySelector('code');
+    const td = document.querySelector('td');
+
+    assert.equal(translatorDom.translationLayoutForNode(p), layoutForBlock({ layout: 'stacked', tagName: 'p' }));
+    assert.equal(translatorDom.translationLayoutForNode(pre), layoutForBlock({ layout: 'stacked', tagName: 'pre', isCode: true }));
+    assert.equal(translatorDom.translationLayoutForNode(code), layoutForBlock({ layout: 'stacked', tagName: 'code', isCode: true }));
+    assert.equal(translatorDom.translationLayoutForNode(td), layoutForBlock({ layout: 'stacked', tagName: 'td', isTable: true }));
+
+    translatorDom.setReaderTranslationLayoutPreference('replace');
+    assert.equal(translatorDom.translationLayoutForNode(p), 'replace');
+  });
 });
 
-test('stacked rendering marks both nodes for CSS and tests', () => {
-  const pair = functionSource(contentSource, 'layoutTranslationPair');
-  assert.ok(
-    pair.includes("setAttribute('data-deep-research-layout', 'stacked')"),
-    'the stacked branch must tag the translation node',
-  );
-  assert.ok(
-    pair.includes("setAttribute('data-deep-research-bilingual-source', 'true')"),
-    'the stacked branch must tag the source node',
-  );
-  assert.ok(pair.includes('ensureTranslationLayoutStyles();'), 'the stacked branch must inject the divider stylesheet');
-  // Regression guard: bilingual mode must not hide the source.
-  assert.ok(
-    !/original\.style\.display\s*=\s*'none'/u.test(pair.split('} else {')[0]),
-    'the stacked branch must keep the source visible',
-  );
+test('stacked rendering marks both nodes for CSS, keeps source visible, and degrades code/table cells', async () => {
+  await withDom('<!doctype html><html><head></head><body><article><p id="p1" data-deep-research-block="b1">Source</p><pre id="c1" data-deep-research-block="b2">const x = 1;</pre></article></body></html>', async ({ document }) => {
+    const [translatorDom] = await loadTsModules(['src/content/translator-dom.ts']);
+    translatorDom.setReaderTranslationLayoutPreference('stacked');
+
+    const p = document.getElementById('p1');
+    const pTranslated = document.createElement('p');
+    pTranslated.setAttribute('data-deep-research-translation', 'true');
+    pTranslated.setAttribute('data-deep-research-translation-for', 'b1');
+    pTranslated.textContent = '译文';
+    p.insertAdjacentElement('afterend', pTranslated);
+
+    const pLayout = translatorDom.layoutTranslationPair(p, pTranslated);
+    assert.equal(pLayout, 'stacked');
+    assert.equal(pTranslated.getAttribute('data-deep-research-layout'), 'stacked');
+    assert.equal(p.getAttribute('data-deep-research-bilingual-source'), 'true');
+    assert.notEqual(p.style.display, 'none', 'the stacked branch must keep the source visible');
+    assert.ok(document.querySelector('style[data-deep-research-translation-layout]'), 'the stacked branch must inject the divider stylesheet');
+
+    const pre = document.getElementById('c1');
+    const preTranslated = document.createElement('pre');
+    preTranslated.setAttribute('data-deep-research-translation', 'true');
+    preTranslated.setAttribute('data-deep-research-translation-for', 'b2');
+    pre.insertAdjacentElement('afterend', preTranslated);
+
+    const preLayout = translatorDom.layoutTranslationPair(pre, preTranslated);
+    assert.equal(preLayout, 'replace');
+    assert.equal(pre.style.display, 'none', 'code blocks in stacked mode degrade to replace');
+  });
 });
 
-test('restoring translations removes both bilingual marks and shows the source again', () => {
-  const restore = functionSource(contentSource, 'restoreTranslations');
-  for (const fragment of [
-    "removeAttribute('data-deep-research-layout')",
-    "removeAttribute('data-deep-research-bilingual-source')",
-    'original.style.display',
-    'node.remove()',
-    'restoreImageTranslations()',
-  ]) {
-    assert.ok(restore.includes(fragment), `restoreTranslations must keep: ${fragment}`);
-  }
+test('restoring translations removes both bilingual marks, removes translation nodes, and shows the source again', async () => {
+  await withDom('<!doctype html><html><head></head><body><article><p id="p1" data-deep-research-block="b1">Source</p></article></body></html>', async ({ document }) => {
+    const [translatorDom] = await loadTsModules(['src/content/translator-dom.ts']);
+    translatorDom.setReaderTranslationLayoutPreference('replace');
+
+    const p = document.getElementById('p1');
+    const translated = document.createElement('p');
+    translated.setAttribute('data-deep-research-translation', 'true');
+    translated.setAttribute('data-deep-research-translation-for', 'b1');
+    translated.dataset.deepResearchOriginalDisplay = 'block';
+    p.insertAdjacentElement('afterend', translated);
+    translatorDom.layoutTranslationPair(p, translated);
+    assert.equal(p.style.display, 'none');
+
+    translatorDom.setReaderTranslationLayoutPreference('stacked');
+    assert.equal(p.getAttribute('data-deep-research-bilingual-source'), 'true');
+    assert.equal(translated.getAttribute('data-deep-research-layout'), 'stacked');
+
+    translatorDom.restoreTranslations({ silent: true });
+    assert.equal(p.hasAttribute('data-deep-research-bilingual-source'), false);
+    assert.equal(document.querySelectorAll('[data-deep-research-translation]').length, 0);
+    assert.notEqual(p.style.display, 'none');
+  });
 });
 
-test('the divider rule block is mirrored between reader-ui.css and content.js', () => {
+test('the divider rule block is mirrored between reader-ui.css and src/content/translator-dom.ts', async () => {
   const css = cssBlock(cssSource, 'reader-ui.css');
-  const styleStart = contentSource.indexOf('const READER_TRANSLATION_LAYOUT_CSS = `');
-  assert.ok(styleStart >= 0, 'content.js must keep the injected style constant');
-  const literalStart = contentSource.indexOf('`', styleStart + 'const READER_TRANSLATION_LAYOUT_CSS = '.length);
-  const literalEnd = contentSource.indexOf('`', literalStart + 1);
-  assert.ok(literalStart >= 0 && literalEnd > literalStart, 'the injected style constant must be a template literal');
-  const mirrored = contentSource.slice(literalStart + 1, literalEnd);
+  const [translatorDom] = await loadTsModules(['src/content/translator-dom.ts']);
+  const mirrored = cssBlock(translatorDom.READER_TRANSLATION_LAYOUT_CSS, 'translator-dom.ts');
 
   assert.equal(
     normalizeCss(mirrored),
     normalizeCss(css),
-    'content.js must inject exactly the reader-ui.css bilingual block',
+    'translator-dom.ts must inject exactly the reader-ui.css bilingual block',
   );
 });
 

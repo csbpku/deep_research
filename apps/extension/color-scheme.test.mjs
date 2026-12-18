@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
 import {
   READER_COLOR_SCHEME_KEY,
   normalizeColorSchemePreference,
   resolveColorScheme,
   shouldFollowSystem,
 } from './color-scheme.js';
+import { loadTsModules } from './test-helpers/ts-module-loader.mjs';
 
 test('the storage key stays the one the settings surface writes', () => {
   assert.equal(READER_COLOR_SCHEME_KEY, 'readerColorScheme');
@@ -51,32 +51,40 @@ test('shouldFollowSystem only reports the system preference', () => {
   assert.equal(shouldFollowSystem('auto'), true);
 });
 
-// The content script is a classic script and cannot import this module. It
-// carries a mirrored resolver, and this test keeps the two from drifting.
-test('the content-script mirror matches the shared resolver', () => {
-  const source = readFileSync(new URL('./content.js', import.meta.url), 'utf8');
-  const start = source.indexOf('function resolveReaderColorScheme(');
-  assert.ok(start >= 0, 'content.js must keep the mirrored scheme resolver');
-  const bodyStart = source.indexOf('{', start);
-  let depth = 0;
-  let end = -1;
-  for (let index = bodyStart; index < source.length; index += 1) {
-    if (source[index] === '{') depth += 1;
-    else if (source[index] === '}') {
-      depth -= 1;
-      if (depth === 0) { end = index + 1; break; }
-    }
-  }
-  assert.ok(end > bodyStart, 'content.js resolver must be a balanced function');
-  const mirror = runInNewContext(`(${source.slice(start, end)})`);
+// The modular content theme module imports the shared resolver directly instead
+// of carrying a copied helper, so both runtimes stay in sync.
+test('the content-script theme module uses the shared resolver', async () => {
+  const themeSource = readFileSync(new URL('./src/content/theme.ts', import.meta.url), 'utf8');
+  assert.match(themeSource, /from\s+['"]\.\.\/\.\.\/color-scheme\.js['"]/u);
 
-  for (const preference of ['light', 'dark', 'system', ' DARK ', 'Light', 'auto', '', undefined, null, 1]) {
-    for (const systemPrefersDark of [true, false]) {
-      assert.equal(
-        mirror(preference, systemPrefersDark),
-        resolveColorScheme(preference, systemPrefersDark),
-        `preference=${String(preference)} systemPrefersDark=${systemPrefersDark}`,
-      );
+  let darkMatches = false;
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    matchMedia: () => ({
+      get matches() {
+        return darkMatches;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    }),
+  };
+
+  try {
+    const [theme] = await loadTsModules(['src/content/theme.ts']);
+    assert.equal(theme.READER_COLOR_SCHEME_KEY, READER_COLOR_SCHEME_KEY);
+    for (const preference of ['light', 'dark', 'system', ' DARK ', 'Light', 'auto', '', undefined, null, 1]) {
+      for (const systemPrefersDark of [true, false]) {
+        darkMatches = systemPrefersDark;
+        theme.setReaderColorSchemePreference(preference);
+        assert.equal(
+          theme.getReaderColorScheme(),
+          resolveColorScheme(preference, systemPrefersDark),
+          `preference=${String(preference)} systemPrefersDark=${systemPrefersDark}`,
+        );
+      }
     }
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
   }
 });

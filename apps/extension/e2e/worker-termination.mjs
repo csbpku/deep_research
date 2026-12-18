@@ -111,10 +111,11 @@ async function activatePage(worker, fixture) {
 }
 
 async function configureProvider(panel) {
-  await panel.locator('#settings-button').click();
   await configureProviderFields(panel, { url: `http://127.0.0.1:${providerPort}/v1`, model: 'fake-reader', key: 'test-key' });
-  await panel.locator('#settings-notice').waitFor({ state: 'visible', timeout: 10_000 });
-  await panel.locator('#close-settings').click();
+  await panel.locator('.r-toast').filter({ hasText: '模型配置已保存' }).waitFor({ state: 'visible', timeout: 10_000 });
+  if (await panel.locator('[data-testid="settings-back-btn"]').count()) {
+    await panel.locator('[data-testid="settings-back-btn"]').click();
+  }
 }
 
 let firstContext;
@@ -131,8 +132,9 @@ try {
   await firstPanel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
   await activatePage(firstWorker, firstFixture);
   await activatePage(firstWorker, firstFixture);
-  await firstPanel.locator('#page-view').waitFor({ state: 'visible', timeout: 10_000 });
+  await firstPanel.locator('[data-testid="onboarding-view"], [data-testid="study-view"]').first().waitFor({ state: 'visible', timeout: 10_000 });
   await configureProvider(firstPanel);
+  await firstPanel.locator('[data-testid="study-view"]').waitFor({ state: 'visible', timeout: 10_000 });
   await translateWholeArticle(firstPanel);
   const runningState = await waitFor(async () => {
     const state = await readLocalState(firstPanel);
@@ -156,7 +158,7 @@ try {
   const secondPanel = await secondContext.newPage();
   await secondPanel.goto(`chrome-extension://${secondExtensionId}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
   await activatePage(secondWorker, secondFixture);
-  await secondPanel.locator('#page-view').waitFor({ state: 'visible', timeout: 10_000 });
+  await secondPanel.locator('[data-testid="study-view"]').waitFor({ state: 'visible', timeout: 10_000 });
   // The first page message can race the newly created panel's React/legacy
   // controller initialization. Send the same page context once the panel is
   // definitely listening, just as a user reopening the side panel would.

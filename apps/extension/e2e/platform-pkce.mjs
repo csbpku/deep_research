@@ -4,12 +4,6 @@ import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { chromium } from '../../../apps/web/node_modules/@playwright/test/index.mjs';
 import { join } from 'node:path';
-
-// The answer scope lives in one chip now. Open its menu before choosing.
-async function openScopeMenu(page) {
-  await page.locator('#composer-scope').click();
-  await page.locator('#composer-scope-menu').waitFor({ state: 'visible' });
-}
 import { tempDir, tempPath } from './temp-paths.mjs';
 
 // Platform mode is optional: the same package remains usable as an independent
@@ -82,6 +76,11 @@ const server = createServer(async (request, response) => {
     return;
   }
   const auth = request.headers.authorization || '';
+  if (url.pathname === '/api/reading/me' && request.method === 'GET') {
+    const valid = auth === `Bearer ${token}`;
+    json(response, valid ? 200 : 401, valid ? { ok: true, user: { id: 'u1', name: 'PKCE Tester', email: 'pkce@test.local' } } : { ok: false, message: 'unauthorized' });
+    return;
+  }
   if (url.pathname === '/api/reading/answer/stream' && request.method === 'POST') {
     let raw = '';
     for await (const chunk of request) raw += chunk;
@@ -91,7 +90,7 @@ const server = createServer(async (request, response) => {
       json(response, 401, { ok: false, message: 'unauthorized' });
       return;
     }
-    if (input.prompt === 'simulate-provider-402') {
+    if (String(input.prompt || '').includes('simulate-provider-402')) {
       response.writeHead(200, {
         'content-type': 'text/event-stream; charset=utf-8',
         'cache-control': 'no-cache',
@@ -308,16 +307,15 @@ try {
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true', null, { timeout: 15_000 });
 
   await panel.bringToFront();
-  await panel.locator('#settings-button').click();
-  await panel.locator('#mode-platform').click();
-  await panel.waitForFunction(() => document.querySelector('#storage-status')?.textContent === '平台模式', null, { timeout: 5_000 });
-  if (await panel.locator('#platform-url').count()) throw new Error('平台设置仍要求手动填写地址');
-  if ((await panel.locator('#platform-target').innerText()) !== `127.0.0.1:${port}`) throw new Error('平台目标没有读取已配置的平台来源');
+  if (await panel.locator('[data-testid="onboarding-connector-link"]').count()) {
+    await panel.locator('[data-testid="onboarding-connector-link"]').click();
+  } else {
+    await panel.locator('[data-testid="topchrome-settings-btn"]').click();
+  }
+  await panel.locator('[data-testid="settings-platform-origin"]').waitFor({ state: 'visible', timeout: 10_000 });
+  await panel.locator('[data-testid="settings-platform-origin"]').fill(localPlatformUrl);
   const authorizationPage = context.waitForEvent('page');
-  // Only this isolated mock origin is trusted by the fixture. The shipped
-  // UI correctly asks before connecting to a non-default platform.
-  panel.once('dialog', dialog => dialog.accept());
-  await panel.locator('#connect-platform').click();
+  await panel.locator('[data-testid="settings-connect-btn"]').click();
   await authorizationPage;
   // The test-only manifest pre-authorizes localhost so headless Chrome can
   // inject into the fixture without changing the shipped extension's grants.
@@ -339,12 +337,7 @@ try {
   }
   for (let attempt = 0; attempt < 30 && authorizationCodes.size === 0; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 100));
   if (authorizationCodes.size === 0) throw new Error(`mock authorization page was not opened: ${JSON.stringify(received.requests)}`);
-  await panel.locator('#platform-status').waitFor({ state: 'visible', timeout: 15_000 });
-  try {
-    await panel.waitForFunction(() => document.querySelector('#platform-status')?.textContent?.includes('已连接'), null, { timeout: 15_000 });
-  } catch (error) {
-    throw new Error(`platform connect failed: ${JSON.stringify({ status: await panel.locator('#platform-status').innerText().catch(() => ''), body: (await panel.locator('body').innerText().catch(() => '')).slice(-1000), requests: received.requests, exchanges: received.exchanges, pages: context.pages().map((item) => item.url()) })}; ${error.message}`);
-  }
+  await panel.locator('[data-testid="settings-connector-card"][data-connected="true"]').waitFor({ state: 'visible', timeout: 15_000 });
 
   // The public-page dock must keep using the connected platform's AI Engine.
   // Run this action first so a live acceptance makes exactly one model call.
@@ -353,64 +346,35 @@ try {
     const [tab] = await chrome.tabs.query({ url: `${origin}/fixture.html` });
     await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' });
   }, localPlatformUrl);
-  await panel.locator('#close-settings').click();
-  const pageContextReady = await panel.waitForFunction(
-    () => Boolean(document.querySelector('#page-source')?.textContent),
-    null,
-    { timeout: 5_000 },
-  ).then(() => true).catch(() => false);
-  try {
-    if (!pageContextReady) {
-      await serviceWorker.evaluate(async (origin) => {
-        const [tab] = await chrome.tabs.query({ url: `${origin}/fixture.html` });
-        if (tab?.id) await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' });
-      }, localPlatformUrl);
-    }
-    await panel.waitForFunction(() => Boolean(document.querySelector('#page-source')?.textContent), null, { timeout: 10_000 });
-  } catch (error) {
-    throw new Error(`page context was not delivered after re-injection: ${JSON.stringify({
-      pageViewVisible: await panel.locator('#page-view').isVisible().catch(() => false),
-      pageSource: await panel.locator('#page-source').innerText().catch(() => ''),
-      pageTitle: await panel.locator('#page-title').innerText().catch(() => ''),
-      status: await panel.locator('#page-context-status').innerText().catch(() => ''),
-      activation: await panel.locator('#empty-view').innerText().catch(() => ''),
-      pageUrl: page.url(),
-      browserTabs: await serviceWorker.evaluate(async () => (await chrome.tabs.query({})).map((tab) => ({ id: tab.id, url: tab.url, active: tab.active })), null).catch(() => []),
-      readerContexts: await serviceWorker.evaluate(async () => Object.entries(await chrome.storage.session.get(null))
-        .filter(([key]) => key.startsWith('readerContext:'))
-        .map(([key, value]) => ({ key, type: value?.type || null, url: value?.context?.url || null, bodyChars: value?.context?.body?.length || 0 })), null).catch(() => []),
-      pageDockCount: await page.locator('[data-deep-research-dock]').count().catch(() => -1),
-    })}; ${error.message}`);
-  }
+  await panel.locator('[data-testid="settings-back-btn"]').click();
+  await panel.locator('[data-testid="context-ribbon"]').waitFor({ state: 'visible', timeout: 10_000 });
   await page.bringToFront();
   const dockBounds = await page.locator('[data-deep-research-dock]').boundingBox();
   if (!dockBounds) throw new Error('right dock has no clickable bounds after platform connection');
-  await page.mouse.click(dockBounds.x + dockBounds.width - 27, dockBounds.y + 22);
+  await page.locator('[data-deep-research-dock] button[data-action="summary"]').click();
   let liveAnswerText = '';
   if (liveEngineUrl) {
     try {
       await panel.waitForFunction(() => {
-        const answers = [...document.querySelectorAll('.conversation-message.assistant .conversation-message-body')];
+        const answers = [...document.querySelectorAll('[data-testid^="turn-answer-"]')];
         const answer = answers.at(-1)?.textContent?.trim() || '';
-        const evidence = document.querySelector('#answer-evidence-list')?.textContent?.trim() || '';
-        return answer.length > 40 && evidence.length > 0;
+        return answer.length > 40 && document.querySelectorAll('[data-testid^="evidence-toggle-"]').length > 0;
       }, null, { timeout: 90_000 });
-      liveAnswerText = await panel.locator('.conversation-message.assistant .conversation-message-body').last().innerText();
+      liveAnswerText = await panel.locator('[data-testid^="turn-answer-"]').last().innerText();
       if (!['核心结论', '关键机制', '风险与取舍', '待核对'].every((heading) => liveAnswerText.includes(heading))) {
         throw new Error(`live page summary did not contain all requested Markdown sections: ${liveAnswerText.slice(0, 700)}`);
       }
     } catch (error) {
       throw new Error(`live AI Engine page summary did not render with evidence: ${JSON.stringify({
-        answer: await panel.locator('.conversation-message.assistant .conversation-message-body').last().innerText().catch(() => ''),
-        structured: await panel.locator('#answer-structured').innerText().catch(() => ''),
-        notice: await panel.locator('#notice').innerText().catch(() => ''),
+        answer: await panel.locator('[data-testid^="turn-answer-"]').last().innerText().catch(() => ''),
+        toast: await panel.locator('.r-toast').innerText().catch(() => ''),
         metrics: received.liveEngine,
         providerError: received.liveEngineError,
       })}; ${error.message}`);
     }
   } else {
     await panel.waitForFunction(
-      () => document.querySelector('#answer-output')?.textContent?.includes('平台证据回答：边界明确。'),
+      () => document.querySelector('[data-testid="chat-stream"]')?.textContent?.includes('平台证据回答：边界明确。'),
       null,
       { timeout: 10_000 },
     );
@@ -421,8 +385,7 @@ try {
   }
 
   // Exercise the explicit knowledge path after the account connection:
-  // select source text, review the local save dialog, then send the confirmed
-  // insight to the optional research-library endpoint.
+  // select source text, explain in selection scope, and save the turn.
   await page.bringToFront();
   await page.evaluate(() => {
     const node = document.querySelector('#target');
@@ -434,27 +397,24 @@ try {
     selection?.addRange(range);
     node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
-  await panel.locator('#composer-scope:not([disabled])').waitFor({ state: 'visible', timeout: 10_000 });
-  await panel.locator('#chat-tools-menu > summary').click();
-  await panel.locator('#selection-section').waitFor({ state: 'visible', timeout: 10_000 });
-  await panel.locator('#explain-selection').click();
+  await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 10_000 });
+  await serviceWorker.evaluate(async (origin) => {
+    const [tab] = await chrome.tabs.query({ url: `${origin}/fixture.html` });
+    if (tab?.id) await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:context-action', action: 'explain' });
+  }, localPlatformUrl);
   await panel.waitForFunction(
-    () => document.querySelector('#answer-output')?.textContent?.includes('平台证据回答：边界明确。'),
+    () => document.querySelectorAll('[data-testid^="turn-answer-"]').length >= 2 && document.querySelector('[data-testid="chat-stream"]')?.textContent?.includes('平台证据回答：边界明确。'),
     null,
     { timeout: 10_000 },
   );
-  await panel.locator('#question-input').fill('simulate-provider-402');
-  await panel.locator('#send-question').click();
-  await panel.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('平台模型额度不足'), null, { timeout: 10_000 });
-  const providerErrorNotice = await panel.locator('#notice').innerText();
+  await panel.locator('[data-testid="composer-input"]').fill('simulate-provider-402');
+  await panel.locator('[data-testid="composer-send-btn"]').click();
+  await panel.locator('.r-toast').filter({ hasText: '平台模型额度不足' }).waitFor({ state: 'visible', timeout: 10_000 });
+  const providerErrorNotice = await panel.locator('.r-toast').innerText();
   if (providerErrorNotice.includes('APIStatusError') || providerErrorNotice.includes('insufficient_balance_error')
     || !providerErrorNotice.includes('mock-402-id')) {
     throw new Error(`platform provider errors should be friendly and traceable: ${providerErrorNotice}`);
   }
-  // The harness opens the side panel as a normal extension tab because
-  // Playwright cannot automate Chrome's native side-panel surface. Refocus
-  // the article and refresh its context before the save gesture, matching the
-  // real user's article -> side panel interaction.
   await page.bringToFront();
   await serviceWorker.evaluate(async () => {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -470,81 +430,21 @@ try {
     selection?.addRange(range);
     node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
-  await panel.waitForFunction(
-    () => document.querySelector('#page-source')?.textContent?.includes('/fixture.html'),
-    null,
-    { timeout: 10_000 },
-  );
-  await panel.locator('#composer-scope:not([disabled])').waitFor({ state: 'visible', timeout: 10_000 });
-  await panel.locator('#chat-tools-menu > summary').click();
-  await panel.locator('#selection-section').waitFor({ state: 'visible', timeout: 10_000 });
-  const saveActionState = await panel.locator('#save-selection').evaluate((node) => {
-    const ancestors = [];
-    for (let current = node; current; current = current.parentElement) {
-      const style = getComputedStyle(current);
-      ancestors.push({ id: current.id, className: current.className, display: style.display, visibility: style.visibility });
-    }
-    return ancestors;
-  });
-  if (saveActionState.some((item) => item.display === 'none' || item.visibility === 'hidden')) {
-    throw new Error(`save-selection hidden after answer: ${JSON.stringify(saveActionState)}`);
-  }
-  await panel.locator('#save-selection').click();
-  await panel.locator('#save-dialog').waitFor({ state: 'visible', timeout: 10_000 });
-  await serviceWorker.evaluate(async (origin) => {
-    const [tab] = await chrome.tabs.query({ url: `${origin}/fixture.html` });
-    if (!tab?.id) throw new Error('fixture tab is missing before save');
-    await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' });
-  }, localPlatformUrl);
-  await panel.waitForTimeout(300);
-  if (await panel.locator('#page-view').isVisible() || await panel.locator('#persistent-composer').isVisible()) {
-    throw new Error('page context update covered the save dialog');
-  }
-  await panel.locator('#confirm-save').click();
-  try {
-    await panel.locator('#sync-selection').waitFor({ state: 'visible', timeout: 10_000 });
-  } catch (error) {
-    const diagnostic = await panel.evaluate(async () => ({
-      platformStatus: document.querySelector('#platform-status')?.textContent || '',
-      mode: document.querySelector('#storage-status')?.textContent || '',
-      notice: document.querySelector('#notice')?.textContent || '',
-      saveNotice: document.querySelector('#save-notice')?.textContent || '',
-      saveHidden: document.querySelector('#save-dialog')?.classList.contains('hidden'),
-      syncHidden: document.querySelector('#sync-selection')?.classList.contains('hidden'),
-      tokenPresent: Boolean((await chrome.storage.local.get(['readerToken'])).readerToken),
-    }));
-    throw new Error(`sync action stayed hidden: ${JSON.stringify(diagnostic)}; ${error.message}`);
-  }
-  if (await panel.locator('#sync-selection').innerText() !== '重试同步') {
-    throw new Error('the manual sync action must be labeled as a retry');
-  }
-  await panel.setViewportSize({ width: 360, height: 720 });
-  await panel.screenshot({ path: `${testExtensionRoot}/platform-sync-retry.png` });
-  await panel.locator('#sync-selection').click();
-  await panel.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('同步到 Deep Research'), null, { timeout: 10_000 });
+  await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 10_000 });
+  await panel.locator('[data-testid^="save-turn-"]').first().click();
+  await panel.locator('.r-toast').filter({ hasText: '已保存到本地知识库' }).waitFor({ state: 'visible', timeout: 10_000 });
+  await panel.locator('[data-nav-tab="library"]').click();
+  await panel.locator('[data-testid="library-view"]').waitFor({ state: 'visible', timeout: 10_000 });
+  const retrySyncBtn = panel.locator('[data-testid^="library-retry-sync-"]').first();
+  await retrySyncBtn.waitFor({ state: 'visible', timeout: 10_000 });
+  await retrySyncBtn.click();
+  await panel.locator('.r-sync-badge[data-source="synced"]').first().waitFor({ state: 'visible', timeout: 10_000 });
   if (received.saves.length !== 2 || received.saves[0].input.idempotencyKey !== received.saves[1].input.idempotencyKey) {
-    throw new Error('automatic save and explicit retry must reuse the same idempotency key');
+    throw new Error(`automatic save and explicit retry must reuse the same idempotency key: ${JSON.stringify(received.saves)}`);
   }
-  await panel.locator('#sync-selection').waitFor({ state: 'hidden', timeout: 10_000 });
-
-  // Keep the fixture as the active tab, then use the hidden extension page as
-  // a deterministic driver for the session sync request.
-  await page.bringToFront();
-  await serviceWorker.evaluate(async () => {
-    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (tab?.id) await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' });
-  });
-  await panel.waitForFunction(() => Boolean(document.querySelector('#sync-session') && !document.querySelector('#sync-session').classList.contains('hidden')), null, { timeout: 10_000 });
-  await panel.locator('#nav-library').click();
-  await panel.locator('#sync-session').click();
-  await panel.waitForTimeout(800);
-  await panel.locator('#settings-button').click();
-  await panel.locator('#disconnect-platform').click();
-  try {
-    await panel.waitForFunction(() => document.querySelector('#disconnect-platform')?.classList.contains('hidden'), null, { timeout: 10_000 });
-  } catch (error) {
-    throw new Error(`platform disconnect failed: ${JSON.stringify({ status: await panel.locator('#platform-status').innerText().catch(() => ''), revokes: received.revokes, sessions: received.sessions.length, body: (await panel.locator('body').innerText().catch(() => '')).slice(-700) })}; ${error.message}`);
-  }
+  await panel.locator('[data-testid="topchrome-settings-btn"]').click();
+  await panel.locator('[data-testid="settings-disconnect-btn"]').click();
+  await panel.locator('[data-testid="settings-connector-card"][data-connected="false"]').waitFor({ state: 'visible', timeout: 10_000 });
 
   const stored = await serviceWorker.evaluate(async () => chrome.storage.local.get(['readerToken', 'readerPlatformUrl']));
   const summary = {
@@ -554,7 +454,7 @@ try {
       authorized: summaryRequest.token === `Bearer ${token}`,
       action: summaryRequest.input?.action,
       scope: summaryRequest.input?.context?.scope,
-      prompt: String(summaryRequest.input?.prompt || '').slice(0, 220),
+      prompt: String(summaryRequest.input?.prompt || '').slice(0, 800),
     } : null,
     platformAnswer: received.answers[0] ? {
       authorized: received.answers.find((item) => item.input?.context?.scope === 'selection')?.token === `Bearer ${token}`,

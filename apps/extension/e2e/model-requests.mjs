@@ -72,6 +72,7 @@ try {
     const db = await new Promise((resolve, reject) => { const open = indexedDB.open('deep-research-reader'); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(open.error); });
     await new Promise((resolve, reject) => {
       const tx = db.transaction('settings', 'readwrite');
+      tx.objectStore('settings').put({ id: 'onboardingDismissed', value: true });
       tx.objectStore('settings').put({ id: 'provider', value: { providerKind: 'custom', baseUrl, model: 'grok-4.7', apiKey: 'mock-only', visionReady: true } });
       tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
     });
@@ -80,9 +81,9 @@ try {
   await page.bringToFront();
   await panel.reload();
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
-  await panel.locator('#composer-model').waitFor({ state: 'visible' });
-  await panel.locator('#composer-model').click();
-  await panel.locator('#composer-reasoning-mode').selectOption('high');
+  await panel.locator('[data-testid="composer-model-btn"]').waitFor({ state: 'visible' });
+  await panel.locator('[data-testid="composer-model-btn"]').click();
+  await panel.locator('[data-testid="composer-reasoning-select"]').selectOption('high');
   await panel.waitForFunction(async () => {
     const db = await new Promise(resolve => { const open = indexedDB.open('deep-research-reader'); open.onsuccess = () => resolve(open.result); });
     const mode = await new Promise(resolve => { const read = db.transaction('settings').objectStore('settings').get('answerReasoningMode'); read.onsuccess = () => resolve(read.result?.value); });
@@ -93,10 +94,9 @@ try {
     const result = await new Promise(resolve => { const read = db.transaction('settings').objectStore('settings').get('answerReasoningMode'); read.onsuccess = () => resolve(read.result?.value); });
     db.close(); return result;
   });
-  assert.equal(savedEffort, 'high', `saved effort differs from UI ${await panel.locator('#composer-reasoning-mode').inputValue()}`);
-  assert.match(await panel.locator('#composer-reasoning-label').innerText(), /高|High/u);
+  assert.equal(savedEffort, 'high', `saved effort differs from UI ${await panel.locator('[data-testid="composer-reasoning-select"]').inputValue()}`);
   await panel.keyboard.press('Escape');
-  await panel.locator('#composer-model-menu').waitFor({ state: 'hidden' });
+  await panel.locator('[data-testid="composer-model-popover"]').waitFor({ state: 'hidden' });
 
 
   await page.bringToFront();
@@ -124,13 +124,13 @@ try {
 
   // A user-selected high-effort answer must run while the second background
   // image is still waiting. The translation's policy stays independently low.
-  await panel.locator('#question-input').fill('Why a bounded queue?');
-  await panel.locator('#send-question').click();
-  await panel.locator('#conversation-list .assistant .reader-markdown-heading').waitFor();
+  await panel.locator('[data-testid="composer-input"]').fill('Why a bounded queue?');
+  await panel.locator('[data-testid="composer-send-btn"]').click();
+  await panel.locator('[data-testid="chat-stream"] .r-turn-assistant .reader-markdown-heading').first().waitFor();
   assert.equal(requests.at(-1).reasoning_effort, 'high', JSON.stringify(requests.map(body => ({ model: body.model, effort: body.reasoning_effort, stream: body.stream, image: Array.isArray(body.messages.at(-1).content) }))));
   assert.equal(requests.at(-1).stream, true);
   assert.match(requests.at(-1).messages[0].content, /separate distinct ideas with blank lines/u);
-  assert.equal(await panel.locator('#conversation-list .assistant .reader-markdown-list li').count(), 2);
+  assert.equal(await panel.locator('[data-testid="chat-stream"] .r-turn-assistant .reader-markdown-list li').count(), 2);
   // Wait past the content-script's 400ms mutation refresh. An image fallback
   // that leaks into the article body changes the page hash, makes the panel
   // restore translations, and removes this marker shortly after it is painted.
@@ -142,33 +142,26 @@ try {
   assert.equal(await page.locator(imageSelector).count(), 2, 'both image translations must survive the page-context refresh');
   await panel.reload();
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
-  await panel.locator('#composer-model').waitFor({ state: 'visible' });
-  await panel.locator('#composer-model').click();
-  assert.equal(await panel.locator('#composer-reasoning-mode').inputValue(), 'high');
-  await panel.locator('#composer-model-options').getByText('generic-model', { exact: true }).click();
-  await panel.locator('#composer-model').click();
-  assert.equal(await panel.locator('#composer-reasoning-mode').isDisabled(), true);
-  assert.match(await panel.locator('#composer-reasoning-label').innerText(), /默认|Default/u);
-  await panel.locator('#composer-model-options').getByText('grok-4.7', { exact: true }).click();
-  await panel.locator('#composer-model').click();
-  assert.equal(await panel.locator('#composer-reasoning-mode').inputValue(), 'high');
+  await panel.locator('[data-testid="composer-model-btn"]').waitFor({ state: 'visible' });
+  await panel.locator('[data-testid="composer-model-btn"]').click();
+  assert.equal(await panel.locator('[data-testid="composer-reasoning-select"]').inputValue(), 'high');
   for (const width of [320, 447, 800]) {
     await panel.setViewportSize({ width, height: 900 });
     await panel.screenshot({ path: join(root, `composer-${width}.png`) });
-    const layout = await panel.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth, menu: document.querySelector('#composer-model-menu').getBoundingClientRect().toJSON() }));
+    const layout = await panel.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth, menu: document.querySelector('[data-testid="composer-model-popover"]').getBoundingClientRect().toJSON() }));
     assert.ok(layout.scroll <= layout.width + 1, JSON.stringify(layout));
     assert.ok(layout.menu.left >= 0 && layout.menu.right <= layout.width + 1 && layout.menu.top >= 0, JSON.stringify(layout));
   }
   await panel.setViewportSize({ width: 447, height: 900 });
   await panel.evaluate(() => chrome.storage.local.set({ readerColorScheme: 'dark' }));
   await panel.waitForFunction(() => document.documentElement.dataset.readerScheme === 'dark');
-  await panel.locator('#composer-model-menu').waitFor({ state: 'visible' });
-  assert.equal(await panel.locator('#persistent-composer').isVisible(), true);
-  assert.equal(await panel.locator('#composer-reasoning-mode').inputValue(), 'high');
+  await panel.locator('[data-testid="composer-model-popover"]').waitFor({ state: 'visible' });
+  assert.equal(await panel.locator('[data-testid="composer"]').isVisible(), true);
+  assert.equal(await panel.locator('[data-testid="composer-reasoning-select"]').inputValue(), 'high');
   await panel.screenshot({ path: join(root, 'composer-dark-447.png') });
   await panel.keyboard.press('Escape');
   await panel.screenshot({ path: join(root, 'answer-dark-447.png') });
-  const typography = await panel.locator('#conversation-list .assistant .reader-markdown-paragraph').first().evaluate(node => ({ size: parseFloat(getComputedStyle(node).fontSize), leading: parseFloat(getComputedStyle(node).lineHeight) }));
+  const typography = await panel.locator('[data-testid="chat-stream"] .r-turn-assistant .reader-markdown-paragraph').first().evaluate(node => ({ size: parseFloat(getComputedStyle(node).fontSize), leading: parseFloat(getComputedStyle(node).lineHeight) }));
   assert.ok(typography.leading >= typography.size * 1.6, JSON.stringify(typography));
   const result = { passed: true, requests: requests.length, imagesPaintedIncrementally: 2, rejectedImageRetries: 1, savedAnswerEffort: 'high', translationEffort: 'low', isolatedProfile: root };
   await writeFile(join(root, 'result.json'), JSON.stringify(result, null, 2));

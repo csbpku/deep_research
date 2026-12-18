@@ -103,7 +103,7 @@ try {
   await panel.reload({ waitUntil: 'domcontentloaded' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
   await inject(worker, article);
-  await panel.waitForFunction(() => document.querySelector('#page-context-status')?.textContent === '正文已读取', null, { timeout: 10_000 });
+  await panel.locator('[data-testid="context-ribbon"]').waitFor({ state: 'visible', timeout: 10_000 });
 
   // 1. Translate with the stacked preference already stored.
   await article.locator('[data-deep-research-dock] button[data-action="translate"]').click();
@@ -186,7 +186,9 @@ try {
   }, null, { timeout: 10_000 });
 
   // 4. Restoring returns a single visible source copy per paragraph.
-  await panel.locator('#restore-page').click();
+  await panel.locator('[data-testid="topchrome-translate-btn"]').click();
+  await panel.locator('[data-testid="translation-popover"]').waitFor({ state: 'visible', timeout: 10_000 });
+  await panel.locator('[data-trans-mode="off"]').click();
   await article.waitForFunction(() => document.querySelectorAll('[data-deep-research-translation]').length === 0, null, { timeout: 15_000 });
   const restored = await article.evaluate(() => ({
     translations: document.querySelectorAll('[data-deep-research-translation]').length,

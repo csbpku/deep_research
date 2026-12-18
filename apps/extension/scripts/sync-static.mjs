@@ -1,10 +1,15 @@
-import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import './render-privacy.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const publicDir = resolve(root, 'public');
+const flavor = process.env.READER_FLAVOR === 'standalone' ? 'standalone' : 'full';
+const requireFromRoot = createRequire(import.meta.url);
+const vitePkgPath = requireFromRoot.resolve('vite/package.json');
+const esbuild = createRequire(vitePkgPath)('esbuild');
 await mkdir(publicDir, { recursive: true });
 await import('./generate-design-system.mjs');
 const sharedSource = new URL('../../../packages/design-system/src/', import.meta.url);
@@ -16,16 +21,29 @@ const darkOverrides = JSON.parse(await readFile(new URL('dark.json', sharedSourc
 const designTokens = { light: lightTokens, dark: { ...lightTokens, ...darkOverrides } };
 // Ship the scope selector and both palettes together in every content-script injection.
 const readingScopeSource = await readFile(resolve(root, 'reading-scope.js'), 'utf8');
-const contentSource = `${readingScopeSource}\n${await readFile(resolve(root, 'content.js'), 'utf8')}`;
-const tokenPlaceholder = 'const READER_DESIGN_TOKENS = {};';
-if (!contentSource.includes(tokenPlaceholder)) {
-  throw new Error('content.js is missing the design token placeholder');
-}
 const english = JSON.parse(await readFile(resolve(root, 'locales/en.json'), 'utf8'));
-await writeFile(resolve(publicDir, 'content.js'), contentSource
-  .replace(tokenPlaceholder, `const READER_DESIGN_TOKENS = ${JSON.stringify(designTokens)};`)
-  .replace('const READER_EN_MESSAGES = {};', `const READER_EN_MESSAGES = ${JSON.stringify(english)};`));
-await copyFile(resolve(root, 'reader-platform-bridge.js'), resolve(publicDir, 'reader-platform-bridge.js'));
+const bundledContent = await esbuild.build({
+  entryPoints: [resolve(root, 'src/content/index.ts')],
+  bundle: true,
+  format: 'iife',
+  target: 'chrome120',
+  platform: 'browser',
+  write: false,
+  define: {
+    __READER_DESIGN_TOKENS__: JSON.stringify(designTokens),
+    __READER_EN_MESSAGES__: JSON.stringify(english),
+  },
+});
+if (bundledContent.errors?.length || !bundledContent.outputFiles?.[0]?.text) {
+  throw new Error('Failed to bundle src/content/index.ts');
+}
+const contentSource = `${readingScopeSource}\n${bundledContent.outputFiles[0].text}`;
+await writeFile(resolve(publicDir, 'content.js'), contentSource);
+if (flavor === 'full') {
+  await copyFile(resolve(root, 'reader-platform-bridge.js'), resolve(publicDir, 'reader-platform-bridge.js'));
+} else {
+  await rm(resolve(publicDir, 'reader-platform-bridge.js'), { force: true });
+}
 // The demo article ships with the extension so the first run can show the
 // whole reading loop without asking for access to a real website. It loads
 // the generated content script directly: chrome-extension:// pages cannot be
@@ -42,7 +60,11 @@ for (const locale of ['en', 'zh_CN']) {
   await writeFile(resolve(localeDir, 'messages.json'), messages);
 }
 for (const file of ['callback.html', 'callback.js']) {
-  await copyFile(resolve(root, file), resolve(publicDir, file));
+  if (flavor === 'full') {
+    await copyFile(resolve(root, file), resolve(publicDir, file));
+  } else {
+    await rm(resolve(publicDir, file), { force: true });
+  }
 }
 await mkdir(resolve(publicDir, 'icons'), { recursive: true });
 for (const size of [16, 32, 48, 128]) {

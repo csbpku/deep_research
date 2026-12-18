@@ -11,10 +11,29 @@ import assert from 'node:assert/strict';
 const root = new URL('..', import.meta.url).pathname;
 const fixture = await readFile(new URL('./fixture.html', import.meta.url));
 const port = 8897;
-const server = createServer((request, response) => {
+const server = createServer(async (request, response) => {
+  response.setHeader('access-control-allow-origin', '*');
+  response.setHeader('access-control-allow-headers', 'authorization, content-type');
+  response.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+  if (request.method === 'OPTIONS') {
+    response.writeHead(204);
+    response.end();
+    return;
+  }
   if (request.url === '/fixture.html') {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     response.end(fixture);
+    return;
+  }
+  if (request.url === '/v1/chat/completions' && request.method === 'POST') {
+    let raw = '';
+    for await (const chunk of request) raw += chunk;
+    void raw;
+    response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+    response.end(JSON.stringify({
+      choices: [{ message: { content: '行内翻译结果：支持局部对照渲染。' } }],
+      usage: { prompt_tokens: 12, completion_tokens: 8 },
+    }));
     return;
   }
   response.writeHead(404);
@@ -141,11 +160,16 @@ try {
 
   // 3. A short selection translation must not reserve a half-screen panel.
   const panel = await context.newPage();
-  await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
+  await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'load' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
-  await panel.evaluate(async () => {
+  await panel.evaluate(async (providerBaseUrl) => {
     await new Promise((resolve, reject) => {
       const request = indexedDB.open('deep-research-reader');
+      globalThis.__e2eSeedRefs = { request };
+      const done = (fn, arg) => {
+        delete globalThis.__e2eSeedRefs;
+        fn(arg);
+      };
       request.onupgradeneeded = () => {
         const database = request.result;
         ['sessions', 'insights', 'annotations', 'settings', 'cache', 'jobs', 'taskInputs']
@@ -154,21 +178,22 @@ try {
       request.onsuccess = () => {
         const database = request.result;
         const transaction = database.transaction('settings', 'readwrite');
+        globalThis.__e2eSeedRefs = { request, database, transaction };
         transaction.objectStore('settings').put({
           id: 'provider',
-          value: { providerKind: 'custom', baseUrl: 'http://127.0.0.1:8799/v1', model: 'gpt-4o-mini', apiKey: '' },
+          value: { providerKind: 'custom', baseUrl: providerBaseUrl, model: 'gpt-4o-mini', apiKey: '' },
           updatedAt: new Date().toISOString(),
         });
-        transaction.oncomplete = () => { database.close(); resolve(); };
-        transaction.onerror = () => reject(transaction.error);
+        transaction.oncomplete = () => { database.close(); done(resolve); };
+        transaction.onerror = () => { database.close(); done(reject, transaction.error); };
       };
-      request.onerror = () => reject(request.error);
+      request.onerror = () => done(reject, request.error);
     });
-  });
-  await panel.reload({ waitUntil: 'domcontentloaded' });
+  }, `http://127.0.0.1:${port}/v1`);
+  await panel.reload({ waitUntil: 'load' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
   await inject(worker, article);
-  await panel.waitForFunction(() => document.querySelector('#page-context-status')?.textContent === '正文已读取', null, { timeout: 10_000 });
+  await panel.locator('[data-testid="context-ribbon"]').waitFor({ state: 'visible', timeout: 10_000 });
 
   const selection = await article.evaluate(() => {
     const node = document.querySelector('#target');
@@ -183,7 +208,7 @@ try {
     const rect = range.getBoundingClientRect();
     return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
   });
-  await panel.locator('#selection-section').waitFor({ state: 'visible', timeout: 10_000 });
+  await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 10_000 });
   await article.keyboard.press('Alt+Shift+t');
   await article.waitForSelector('[data-deep-research-selection-translation]', { timeout: 30_000 });
   await article.waitForTimeout(300);

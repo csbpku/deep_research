@@ -8,6 +8,7 @@ import {
   ProviderConfigSchema,
   ReadingResultSchema,
   ReadingSaveInputSchema,
+  ReadingSessionStateSchema,
   ReadingSessionSyncInputSchema,
   ReadingTranslateInputSchema,
   ResearchBriefSchema,
@@ -220,5 +221,30 @@ describe('browser reading schemas', () => {
       document: { url: context.url, title: context.title },
       state: { discussion: Array.from({ length: 21 }, () => ({ role: 'user', content: 'x' })) },
     }).success).toBe(false);
+  });
+
+  it('accepts per-turn structured evidence and deviceLabel in ReadingSessionStateSchema', () => {
+    expect(ReadingSessionStateSchema.safeParse({
+      deviceLabel: 'MacBook Pro',
+      discussion: [{
+        id: 't1',
+        role: 'assistant',
+        content: 'ans',
+        scopeLabel: '选段',
+        structured: {
+          answer: 'ans',
+          evidence: [{ quote: 'q', claim: 'c' }],
+          background: '',
+          inference: '',
+          limitations: [],
+          warnings: [],
+        },
+      }],
+    }).success).toBe(true);
+
+    expect(ReadingSessionStateSchema.safeParse({
+      answer: 'legacy',
+      discussion: [{ role: 'user', content: 'Why?' }],
+    }).success).toBe(true);
   });
 });

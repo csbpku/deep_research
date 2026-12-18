@@ -53,13 +53,13 @@ try {
   await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
 
-  await panel.locator('#first-run-paths').waitFor({ state: 'visible', timeout: 10_000 });
-  assert.equal(await panel.locator('#empty-history').isVisible(), false, '首次安装不应显示空的聊天记录入口');
-  assert.match(await panel.locator('#empty-description').innerText(), /不自带模型/);
-  assert.equal(await panel.locator('#local-models-result').isVisible(), false, '未检测前不应显示结果区');
+  await panel.locator('[data-testid="onboarding-view"]').waitFor({ state: 'visible', timeout: 10_000 });
+  assert.equal(await panel.locator('[data-testid="library-view"]').count(), 0, '首次安装不应直接展示知识库视图');
+  assert.equal(await panel.locator('[data-testid="local-models-list"]').count(), 0, '未检测前不应显示结果区');
+  const onboardingText = await panel.locator('[data-testid="onboarding-view"]').innerText();
+  assert.doesNotMatch(onboardingText, /连接调研平台|登录调研平台|平台 AI Engine/, '首次引导不应把平台作为主入口');
 
-  // The first-run block replaces the old one-line empty state, so it has to
-  // hold up at the narrowest supported panel width.
+  // The first-run block must hold up at the narrowest supported panel width.
   await panel.setViewportSize({ width: 320, height: 820 });
   const narrow = await panel.evaluate(() => {
     const visible = (element) => {
@@ -67,16 +67,16 @@ try {
       const rect = element.getBoundingClientRect();
       return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
     };
-    const clipped = [...document.querySelectorAll('#empty-view button')].filter(visible).flatMap((element) => {
+    const clipped = [...document.querySelectorAll('[data-testid="onboarding-view"] button')].filter(visible).flatMap((element) => {
       const rect = element.getBoundingClientRect();
       return rect.left < -0.5 || rect.right > innerWidth + 0.5 || element.scrollWidth > element.clientWidth + 1
-        ? [{ id: element.id || element.textContent.trim(), left: rect.left, right: rect.right }]
+        ? [{ id: element.getAttribute('data-testid') || element.textContent.trim(), left: rect.left, right: rect.right }]
         : [];
     });
     return {
       overflowX: document.documentElement.scrollWidth > innerWidth + 1,
       clipped,
-      primaryInViewport: document.querySelector('#empty-settings').getBoundingClientRect().bottom <= innerHeight,
+      primaryInViewport: document.querySelector('[data-testid="detect-local-btn"]').getBoundingClientRect().bottom <= innerHeight,
     };
   });
   assert.equal(narrow.overflowX, false, `首次运行在 320px 出现横向溢出：${JSON.stringify(narrow)}`);
@@ -86,36 +86,48 @@ try {
 
   // The demo must be reachable before any model exists: it is the product
   // tour, not a reward for finishing setup.
-  assert.equal(await panel.locator('#empty-demo').isVisible(), true, '未配置模型也应提供示例入口');
+  assert.equal(await panel.locator('[data-testid="onboarding-demo-btn"]').isVisible(), true, '未配置模型也应提供示例入口');
   const demoOpened = context.waitForEvent('page');
-  await panel.locator('#empty-demo').click();
+  await panel.locator('[data-testid="onboarding-demo-btn"]').click();
   const demoPage = await demoOpened;
   await demoPage.waitForLoadState('domcontentloaded');
   assert.match(demoPage.url(), /demo\.html$/, '示例入口打开打包的示例文章');
-  // The demo page's content script answers request-page; once its context
-  // arrives the panel shows the reading surface even without a model.
-  await panel.waitForFunction(() => document.querySelector('#page-context-status')?.textContent?.includes('正文已读取'), null, { timeout: 10_000 });
-  assert.match(await panel.locator('#page-title').innerText(), /队列|Queue/i, '示例文章标题应出现在页面上下文');
-  assert.equal(await panel.locator('#question-input').isVisible(), true, '示例打开后直接进入可提问的阅读工作台');
+  await panel.waitForFunction(() => Boolean(document.querySelector('[data-testid="context-ribbon"]')?.textContent?.match(/队列|Queue/i)), null, { timeout: 10_000 });
+  assert.equal(await panel.locator('[data-testid="composer-input"]').isVisible(), true, '示例打开后直接进入可提问的阅读工作台');
   await demoPage.close();
   // Reload back to the empty state so the rest of onboarding still exercises
   // local detection from a fresh panel.
+  await panel.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('deep-research-reader');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('settings', 'readwrite');
+      tx.objectStore('settings').delete('onboardingDismissed');
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  });
   await panel.reload({ waitUntil: 'domcontentloaded' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
+  await panel.locator('[data-testid="onboarding-view"]').waitFor({ state: 'visible', timeout: 10_000 });
 
-  await panel.locator('#detect-local-models').click();
-  const ollama = panel.locator('[data-local-model="ollama"]');
-  await ollama.waitFor({ state: 'visible', timeout: 10_000 });
+  await panel.locator('[data-testid="detect-local-btn"]').click();
+  const ollamaUseBtn = panel.locator('[data-testid="use-local-ollama"]');
+  await ollamaUseBtn.waitFor({ state: 'visible', timeout: 10_000 });
   assert.ok(ollamaRequests > 0, '检测应该请求本机 /models');
-  const ollamaText = await ollama.innerText();
-  assert.match(ollamaText, /Ollama/);
-  assert.match(ollamaText, /2 个模型/);
-  assert.match(ollamaText, /qwen2\.5-coder:7b/, '默认模型应跳过 embedding 模型');
-  assert.equal(await panel.locator('[data-local-model="lm-studio"]').count(), 0, '未运行的服务不应出现在结果里');
+  const listText = await panel.locator('[data-testid="local-models-list"]').innerText();
+  assert.match(listText, /Ollama/);
+  assert.match(listText, /2 个模型/);
+  assert.match(listText, /qwen2\.5-coder:7b/, '默认模型应跳过 embedding 模型');
+  assert.equal(await panel.locator('[data-testid="use-local-lmstudio"]').count(), 0, '未运行的服务不应出现在结果里');
 
-  await ollama.click();
-  await panel.waitForFunction(() => document.querySelector('#first-run-paths')?.classList.contains('hidden'), null, { timeout: 10_000 });
-  await panel.waitForFunction(() => document.querySelector('#notice')?.textContent?.includes('Ollama'), null, { timeout: 10_000 });
+  await ollamaUseBtn.click();
+  await panel.locator('[data-testid="onboarding-view"]').waitFor({ state: 'hidden', timeout: 10_000 });
+  await panel.waitForFunction(() => document.querySelector('.r-toast')?.textContent?.includes('Ollama'), null, { timeout: 10_000 });
 
   const configured = await panel.evaluate(async () => {
     const database = await new Promise((resolve, reject) => {
@@ -138,8 +150,9 @@ try {
 
   await panel.reload({ waitUntil: 'domcontentloaded' });
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
-  await panel.waitForFunction(() => document.querySelector('#first-run-paths')?.classList.contains('hidden'), null, { timeout: 10_000 });
-  assert.match(await panel.locator('#status-text').innerText(), /qwen2\.5-coder:7b/);
+  assert.equal(await panel.locator('[data-testid="onboarding-view"]').count(), 0);
+  await panel.locator('[data-testid="composer-model-btn"]').waitFor({ state: 'visible', timeout: 10_000 });
+  assert.match(await panel.locator('[data-testid="composer-model-btn"]').innerText(), /qwen2\.5-coder:7b/);
 
   console.log(JSON.stringify({
     ok: true,
