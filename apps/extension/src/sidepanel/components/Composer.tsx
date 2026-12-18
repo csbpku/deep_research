@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../../../i18n.js';
+import { providerReasoningCapability } from '../../../model-policy.js';
 import { useReader } from '../state/ReaderContext.tsx';
 
 export function Composer() {
@@ -16,6 +17,7 @@ export function Composer() {
     setReadingMode,
     provider,
     localModelFindings,
+    discoverProviderModels,
     setProviderModel,
     webSearch,
     setWebSearch,
@@ -30,8 +32,21 @@ export function Composer() {
 
   const [draft, setDraft] = useState('');
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [discoveredNames, setDiscoveredNames] = useState<string[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const menuAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!modelMenuOpen || readingMode !== 'local' || !provider?.baseUrl) return;
+    const controller = new AbortController();
+    void discoverProviderModels(provider, { requestPermission: false, signal: controller.signal })
+      .then((list) => {
+        if (controller.signal.aborted) return;
+        setDiscoveredNames(list.map((item) => item.id).filter(Boolean));
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [modelMenuOpen, readingMode, provider?.providerKind, provider?.baseUrl, provider?.apiKey, discoverProviderModels]);
 
   useEffect(() => {
     if (!modelMenuOpen || typeof document === 'undefined') return;
@@ -81,6 +96,9 @@ export function Composer() {
   const localModels = useMemo(() => {
     const names = new Set<string>();
     if (provider?.model) names.add(provider.model);
+    for (const m of discoveredNames) {
+      if (m) names.add(m);
+    }
     for (const finding of localModelFindings || []) {
       for (const m of finding.models || []) {
         if (m) names.add(m);
@@ -88,7 +106,10 @@ export function Composer() {
       if (finding.model) names.add(finding.model);
     }
     return [...names];
-  }, [provider?.model, localModelFindings]);
+  }, [provider?.model, discoveredNames, localModelFindings]);
+
+  const reasoningDisabled =
+    readingMode === 'local' && !providerReasoningCapability(provider);
 
   const activeModelLabel =
     readingMode === 'platform' && capabilities.canConnectPlatform && account.connected
@@ -258,6 +279,7 @@ export function Composer() {
                         <button
                           key={modelName}
                           type="button"
+                          data-model-id={modelName}
                           className="r-popover-opt r-mono"
                           aria-pressed={isActive}
                           onClick={() => {
@@ -298,6 +320,8 @@ export function Composer() {
                         id="composer-reasoning-select"
                         data-testid="composer-reasoning-select"
                         className="r-select"
+                        disabled={reasoningDisabled}
+                        title={reasoningDisabled ? t('当前模型的思考强度由服务商决定。') : undefined}
                         value={reasoningMode}
                         onChange={(event) => void setReasoningMode(event.target.value)}
                       >

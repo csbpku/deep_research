@@ -19,22 +19,16 @@ import {
 import { readerStore } from '../../../reader-store.js';
 import {
   PROVIDER_PRESETS,
-  applyTextTranslations,
   boundTaskContext,
   discoverModels,
   loadProvider,
-  makeDocument,
-  mergeProcessedIds,
-  mergeTranslationFailures,
   messageText,
   providerReady,
   readingAnswerText,
   requestChat,
   saveProvider,
-  translateBlocks,
-  translateImage,
 } from '../../../reader-core.js';
-import { platformTranslationProvider, translatePlatformImage } from '../../../platform-translation.js';
+import { runLocalTranslationFallback } from './local-translation-fallback.ts';
 import { normalizeReasoningMode } from '../../../model-policy.js';
 import {
   ModelConnectionError,
@@ -52,7 +46,7 @@ import { editTags, libraryItem } from '../../../reader-library.js';
 import { libraryFileName, libraryMarkdown } from '../../../reader-export.js';
 import { exportNotion, exportObsidian } from '../../../export-formats.js';
 import { SITE_RULES_KEY, normalizeSiteRules, setSiteRule, siteRuleFor } from '../../../site-rules.js';
-import { glossaryPrompt as buildGlossaryPrompt, parseGlossary, serializeGlossary } from '../../../glossary.js';
+import { parseGlossary, serializeGlossary } from '../../../glossary.js';
 import {
   USAGE_KEY,
   mergeUsage,
@@ -400,7 +394,7 @@ export interface ReaderContextValue {
     renameTo?: string;
     remove?: string;
   }) => Promise<number>;
-  resumeSession: (session: SessionSummary) => void;
+  resumeSession: (session: SessionSummary & { pendingEvidenceAnchor?: SourceAnchor | null }) => Promise<void> | void;
   askLibrary: (question: string) => Promise<LibraryAnswerResult>;
   exportLibraryNotes: (
     format: LibraryExportFormat,
@@ -620,6 +614,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   const consumedSelectionActionsRef = useRef<Set<string>>(new Set());
   const activeJobIdRef = useRef<string | null>(initialState?.translationProgress?.jobId ?? null);
   const pausingJobIdRef = useRef<string | null>(null);
+  const localTranslationAbortRef = useRef<AbortController | null>(null);
   const hydratedRef = useRef<boolean>(hasInitialState);
   const platformOriginRef = useRef<string>(platformOrigin);
   platformOriginRef.current = platformOrigin;
@@ -653,6 +648,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   useKbRef.current = useKb;
   const reasoningModeRef = useRef<ReasoningMode>(reasoningMode);
   reasoningModeRef.current = reasoningMode;
+  const reasoningSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const readingModeRef = useRef<'local' | 'platform'>(readingMode);
   readingModeRef.current = readingMode;
   const siteRulesRef = useRef<Record<string, SiteRuleMode>>(siteRules);
@@ -769,7 +765,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   }, [backend, getKnowledgeBackend]);
 
   const hydrateTurnsAndBrief = useCallback(
-    async (ctx: PageContextData) => {
+    async (ctx: PageContextData, options?: { preserveActiveJobId?: string | null }) => {
       if (!ctx?.url) return;
       const mergeWithPendingQuickTurns = (hydratedTurns: ReadingTurn[]): ReadingTurn[] => {
         if (pageContextRef.current?.url !== ctx.url) return hydratedTurns;
@@ -797,25 +793,45 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       }
 
       try {
+        const initialConnected = accountRef.current.connected;
+        const initialMode = readingModeRef.current;
         const brief = await backend.getPageBrief(ctx.url, ctx.radarSummaryId ?? ctx.entrySummaryId ?? null);
         if (pageContextRef.current?.url !== ctx.url) return;
-        setPageBrief(
-          brief && !syncPrefsRef.current.radarBrief
-            ? { ...brief, radar: null, relatedNotes: [] }
-            : brief,
-        );
-        if (
-          syncPrefsRef.current.crossDeviceSession &&
-          brief?.latestRemoteSession &&
-          typeof readerStore.mergeRemoteSession === 'function'
-        ) {
-          const merged = await mergeStoreRemoteSession(brief.latestRemoteSession, ctx.contentHash || null);
-          if (pageContextRef.current?.url !== ctx.url) return;
-          if (typeof merged?.stale === 'boolean') {
-            setSessionStale(merged.stale);
-          }
-          if (merged?.discussion && Array.isArray(merged.discussion)) {
-            setTurns(mergeWithPendingQuickTurns(normalizeReadingTurns(merged.discussion)));
+        const disconnectedInFlight =
+          (initialConnected && !accountRef.current.connected) ||
+          (initialMode === 'platform' && readingModeRef.current === 'local');
+        if (disconnectedInFlight) {
+          setPageBrief({
+            url: ctx.url,
+            radar: null,
+            relatedNotes: [],
+            latestRemoteSession: null,
+          });
+        } else {
+          setPageBrief(
+            brief && !syncPrefsRef.current.radarBrief
+              ? { ...brief, radar: null, relatedNotes: [] }
+              : brief,
+          );
+          if (
+            syncPrefsRef.current.crossDeviceSession &&
+            brief?.latestRemoteSession &&
+            typeof readerStore.mergeRemoteSession === 'function'
+          ) {
+            const merged = await mergeStoreRemoteSession(brief.latestRemoteSession, ctx.contentHash || null);
+            if (pageContextRef.current?.url !== ctx.url) return;
+            if (
+              (initialConnected && !accountRef.current.connected) ||
+              (initialMode === 'platform' && readingModeRef.current === 'local')
+            ) {
+              return;
+            }
+            if (typeof merged?.stale === 'boolean') {
+              setSessionStale(merged.stale);
+            }
+            if (merged?.discussion && Array.isArray(merged.discussion)) {
+              setTurns(mergeWithPendingQuickTurns(normalizeReadingTurns(merged.discussion)));
+            }
           }
         }
       } catch (error) {
@@ -836,15 +852,19 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           if (pageContextRef.current?.url !== ctx.url) return;
           const version = ctx.contentHash || null;
           const sameUrlJobs = jobs.filter((item: any) => item?.documentUrl === ctx.url);
+          const preserveJobId = options?.preserveActiveJobId || null;
           const staleJobs = sameUrlJobs.filter(
             (item: any) =>
               version &&
               item.status !== 'stale' &&
               item.contentHash &&
-              item.contentHash !== version,
+              item.contentHash !== version &&
+              (!preserveJobId || item.id !== preserveJobId),
           );
           if (staleJobs.length > 0) {
-            setSessionStale(true);
+            if (!preserveJobId) {
+              setSessionStale(true);
+            }
             if (typeof readerStore.saveJob === 'function') {
               await Promise.all(
                 staleJobs.map((item: any) =>
@@ -870,6 +890,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
             })
             .sort((a: any, b: any) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
           if (
+            !preserveJobId &&
             staleJobs.length === 0 &&
             matchingJobs.length === 0 &&
             sameUrlJobs.some(
@@ -1018,8 +1039,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   );
 
   const hydratePageSession = useCallback(
-    async (ctx: PageContextData) => {
-      await hydrateTurnsAndBrief(ctx);
+    async (ctx: PageContextData, options?: { preserveActiveJobId?: string | null }) => {
+      await hydrateTurnsAndBrief(ctx, options);
       if (pageContextRef.current?.url === ctx.url) {
         void resumeBackgroundAnswer(ctx);
       }
@@ -1185,100 +1206,100 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         }
 
         const pinnedId = pinnedTabIdRef.current;
-        if (pinnedId !== null || chrome?.tabs?.query) {
-          const tab =
-            pinnedId !== null && chrome?.tabs?.get
-              ? await chrome.tabs.get(pinnedId).catch(() => ({ id: pinnedId }))
-              : pinnedId !== null
-                ? { id: pinnedId }
-                : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []))[0];
-          const isIgnoredExtensionTab =
-            pinnedId === null &&
-            typeof tab?.url === 'string' &&
-            /^(chrome-extension|moz-extension):\/\//iu.test(tab.url) &&
-            !/\/demo\.html(?:[?#]|$)/iu.test(tab.url);
-          const sessionKeys =
-            !cancelled && Number.isInteger(tab?.id) && !isIgnoredExtensionTab
-              ? [`readerContext:${tab.id}`, 'readerPendingPageAction', 'readerPendingSelectionAction']
-              : ['readerPendingPageAction', 'readerPendingSelectionAction'];
-          const sessionData = await chrome?.storage?.session?.get?.(sessionKeys).catch(() => ({}));
+        const tab =
+          pinnedId !== null && chrome?.tabs?.get
+            ? await chrome.tabs.get(pinnedId).catch(() => ({ id: pinnedId }))
+            : pinnedId !== null
+              ? { id: pinnedId }
+              : chrome?.tabs?.query
+                ? (await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []))[0]
+                : undefined;
+        const isIgnoredExtensionTab =
+          pinnedId === null &&
+          typeof tab?.url === 'string' &&
+          /^(chrome-extension|moz-extension):\/\//iu.test(tab.url) &&
+          !/\/demo\.html(?:[?#]|$)/iu.test(tab.url);
+        const sessionKeys =
+          !cancelled && Number.isInteger(tab?.id) && !isIgnoredExtensionTab
+            ? [`readerContext:${tab.id}`, 'readerPendingPageAction', 'readerPendingSelectionAction']
+            : ['readerPendingPageAction', 'readerPendingSelectionAction'];
+        const sessionData = await chrome?.storage?.session?.get?.(sessionKeys).catch(() => ({}));
 
-          let hasPageCtx = false;
-          if (!cancelled && Number.isInteger(tab?.id) && !isIgnoredExtensionTab) {
-            activeTabIdRef.current = tab.id;
-            if ((pinnedId !== null || boundWindowIdRef.current === null) && Number.isInteger(tab?.windowId)) {
-              boundWindowIdRef.current = tab.windowId;
-            }
-            const cachedCtx = sessionData?.[`readerContext:${tab.id}`];
-            if (cachedCtx?.type === 'deep-research:page-context' && cachedCtx?.context) {
-              hasPageCtx = true;
-              pageContextRef.current = cachedCtx.context;
-              setPageContext(cachedCtx.context);
-              await hydratePageSession(cachedCtx.context);
-            } else if (cachedCtx?.type === 'deep-research:selection' && cachedCtx?.context?.selection?.quote) {
-              selectionContextRef.current = cachedCtx.context as SelectionContextData;
-              setSelectionContext(cachedCtx.context as SelectionContextData);
-            }
-
-            if (!cancelled && !hasPageCtx) {
-              void chrome.runtime
-                ?.sendMessage?.({ type: 'deep-research:activate-current-page', tabId: tab.id })
-                .catch(() => {});
-            }
+        let hasPageCtx = false;
+        if (!cancelled && Number.isInteger(tab?.id) && !isIgnoredExtensionTab) {
+          activeTabIdRef.current = tab.id;
+          if ((pinnedId !== null || boundWindowIdRef.current === null) && Number.isInteger(tab?.windowId)) {
+            boundWindowIdRef.current = tab.windowId;
+          }
+          const cachedCtx = sessionData?.[`readerContext:${tab.id}`];
+          if (cachedCtx?.type === 'deep-research:page-context' && cachedCtx?.context) {
+            hasPageCtx = true;
+            pageContextRef.current = cachedCtx.context;
+            setPageContext(cachedCtx.context);
+            await hydratePageSession(cachedCtx.context);
+          } else if (cachedCtx?.type === 'deep-research:selection' && cachedCtx?.context?.selection?.quote) {
+            selectionContextRef.current = cachedCtx.context as SelectionContextData;
+            setSelectionContext(cachedCtx.context as SelectionContextData);
           }
 
-          const pendingPage = sessionData?.readerPendingPageAction;
-          if (!cancelled && pendingPage?.action) {
-            const fresh =
-              Number.isFinite(Number(pendingPage.createdAt)) &&
-              Date.now() - Number(pendingPage.createdAt) <= 15_000;
-            const sameTab =
-              isIgnoredExtensionTab ||
-              !Number.isInteger(tab?.id) ||
-              !Number.isInteger(pendingPage.tabId) ||
-              pendingPage.tabId === tab.id;
-            if (fresh && sameTab) {
-              if (isIgnoredExtensionTab && Number.isInteger(pendingPage.tabId) && pinnedId === null) {
-                activeTabIdRef.current = pendingPage.tabId;
-              }
-              await chrome.storage?.session?.remove?.('readerPendingPageAction').catch(() => {});
-              if (hasPageCtx) {
-                void handlePageActionRef.current?.(String(pendingPage.action));
-              } else {
-                pendingPageActionRef.current = String(pendingPage.action);
-              }
-            } else if (!fresh) {
-              void chrome.storage?.session?.remove?.('readerPendingPageAction').catch(() => {});
-            }
+          if (!cancelled && !hasPageCtx) {
+            void chrome?.runtime
+              ?.sendMessage?.({ type: 'deep-research:activate-current-page', tabId: tab.id })
+              .catch(() => {});
           }
+        }
 
-          hydratedRef.current = true;
-          const pendingSelection = sessionData?.readerPendingSelectionAction;
-          if (!cancelled && pendingSelection) {
-            const fresh =
-              Number.isFinite(Number(pendingSelection.createdAt)) &&
-              Date.now() - Number(pendingSelection.createdAt) <= 15_000;
-            const sameTab =
-              isIgnoredExtensionTab ||
-              !Number.isInteger(tab?.id) ||
-              !Number.isInteger(pendingSelection.tabId) ||
-              pendingSelection.tabId === tab.id;
-            if (fresh && sameTab) {
-              if (isIgnoredExtensionTab && Number.isInteger(pendingSelection.tabId) && pinnedId === null) {
-                activeTabIdRef.current = pendingSelection.tabId;
-              }
-              await chrome.storage?.session?.remove?.('readerPendingSelectionAction').catch(() => {});
-              await handleSelectionActionRef.current?.(pendingSelection);
-            } else if (!fresh) {
-              void chrome.storage?.session?.remove?.('readerPendingSelectionAction').catch(() => {});
+        const pendingPage = sessionData?.readerPendingPageAction;
+        if (!cancelled && pendingPage?.action) {
+          const fresh =
+            Number.isFinite(Number(pendingPage.createdAt)) &&
+            Date.now() - Number(pendingPage.createdAt) <= 15_000;
+          const sameTab =
+            isIgnoredExtensionTab ||
+            !Number.isInteger(tab?.id) ||
+            !Number.isInteger(pendingPage.tabId) ||
+            pendingPage.tabId === tab.id;
+          if (fresh && sameTab) {
+            if (isIgnoredExtensionTab && Number.isInteger(pendingPage.tabId) && pinnedId === null) {
+              activeTabIdRef.current = pendingPage.tabId;
             }
+            await chrome?.storage?.session?.remove?.('readerPendingPageAction').catch(() => {});
+            if (hasPageCtx) {
+              void handlePageActionRef.current?.(String(pendingPage.action));
+            } else {
+              pendingPageActionRef.current = String(pendingPage.action);
+            }
+          } else if (!fresh) {
+            void chrome?.storage?.session?.remove?.('readerPendingPageAction').catch(() => {});
           }
+        }
 
-          if (!cancelled && pendingColdSelectionActionsRef.current.length > 0) {
-            const queued = pendingColdSelectionActionsRef.current.splice(0);
-            for (const msg of queued) {
-              await handleSelectionActionRef.current?.(msg);
+        hydratedRef.current = true;
+        const pendingSelection = sessionData?.readerPendingSelectionAction;
+        if (!cancelled && pendingSelection) {
+          const fresh =
+            Number.isFinite(Number(pendingSelection.createdAt)) &&
+            Date.now() - Number(pendingSelection.createdAt) <= 15_000;
+          const sameTab =
+            isIgnoredExtensionTab ||
+            !Number.isInteger(tab?.id) ||
+            !Number.isInteger(pendingSelection.tabId) ||
+            pendingSelection.tabId === tab.id;
+          if (fresh && sameTab) {
+            if (isIgnoredExtensionTab && Number.isInteger(pendingSelection.tabId) && pinnedId === null) {
+              activeTabIdRef.current = pendingSelection.tabId;
             }
+            await chrome?.storage?.session?.remove?.('readerPendingSelectionAction').catch(() => {});
+            await handleSelectionActionRef.current?.(pendingSelection);
+          } else if (!fresh) {
+            void chrome?.storage?.session?.remove?.('readerPendingSelectionAction').catch(() => {});
+          }
+        }
+
+        if (!cancelled && pendingColdSelectionActionsRef.current.length > 0) {
+          const queued = pendingColdSelectionActionsRef.current.splice(0);
+          for (const msg of queued) {
+            await handleSelectionActionRef.current?.(msg);
           }
         }
       } finally {
@@ -1358,282 +1379,34 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         .catch(() => ({ ok: false }));
       if (accepted?.ok) return;
 
-      // Panel-local fallback when the worker handoff rejects or is unavailable.
+      localTranslationAbortRef.current?.abort();
       const localAbort = new AbortController();
-      const persisted =
-        typeof readerStore.getJob === 'function'
-          ? await readerStore.getJob(jobId).catch(() => null)
-          : null;
-      const blocks: any[] = Array.isArray(bounded.blocks) ? bounded.blocks : [];
-      const images: any[] = Array.isArray(bounded.images) ? bounded.images : [];
-      const reconciledFailures: FailedTranslationItem[] = mergeTranslationFailures(
-        persisted?.failedItems,
-        [],
-        [],
-        bounded,
-      );
-      const translatableBlocks = blocks.filter((block) => block.kind !== 'code');
-      const skippedCodeBlocks = blocks.length - translatableBlocks.length;
-      const textTotal = bounded.full
-        ? blocks.length
-        : Math.max(
-            Number(persisted?.textTotal) || 0,
-            new Set([
-              ...(Array.isArray(persisted?.processedTextIds) ? persisted.processedTextIds : []),
-              ...blocks.map((block) => block.id).filter(Boolean),
-            ]).size,
-          );
-      const imageTotal = Math.max(
-        Number(persisted?.imageTotal) || 0,
-        new Set([
-          ...(Array.isArray(persisted?.processedImageIds) ? persisted.processedImageIds : []),
-          ...images.map((image) => image.id).filter(Boolean),
-        ]).size,
-      );
-
+      localTranslationAbortRef.current = localAbort;
       try {
-        let baseProvider: any = null;
-        if (isPlatform) {
-          const storedAuth = await chrome?.storage?.local
-            ?.get?.(['readerToken', 'readerPlatformUrl'])
-            .catch(() => ({}));
-          const token = String(storedAuth?.readerToken || '');
-          const origin = resolvePlatformOrigin(
-            String(storedAuth?.readerPlatformUrl || platformOriginRef.current || ''),
-          );
-          if (token) {
-            baseProvider = await platformTranslationProvider(
-              origin,
-              token,
-              resolvedLang,
-              localAbort.signal,
-            );
-          }
-        } else {
-          baseProvider = await loadProvider().catch(() => null);
-        }
-        if (!providerReady(baseProvider)) {
-          throw new Error(t('请先配置可用阅读模型后再开启全文翻译。'));
-        }
-
-        const [storedGlossary, storedTranslationModel] = await Promise.all([
-          getStoreSetting<string>('glossary', '').catch(() => ''),
-          getStoreSetting<string>('translationModel', '').catch(() => ''),
-        ]);
-        const glossaryPromptText = buildGlossaryPrompt(
-          parseGlossary(typeof storedGlossary === 'string' ? storedGlossary : ''),
-          resolvedLang,
-        );
-        const preferredModel =
-          typeof storedTranslationModel === 'string' && storedTranslationModel.trim()
-            ? storedTranslationModel.trim()
-            : '';
-        const readingProvider = {
-          ...baseProvider,
-          ...(!baseProvider.platform && preferredModel ? { model: preferredModel } : {}),
-          language: resolvedLang,
-        };
-        const visionProvider = { ...baseProvider, language: resolvedLang };
-        const doc = makeDocument(bounded);
-
-        const runningProgress: TranslationProgressState = {
+        await runLocalTranslationFallback({
           jobId,
-          status: 'running',
-          textDone: Math.max(
-            Number(persisted?.textDone) || 0,
-            Array.isArray(persisted?.processedTextIds) ? persisted.processedTextIds.length : 0,
-          ),
-          textTotal,
-          imageDone: Math.max(
-            Number(persisted?.imageDone) || 0,
-            Array.isArray(persisted?.processedImageIds) ? persisted.processedImageIds.length : 0,
-          ),
-          imageTotal,
-          targetLanguage: resolvedLang,
-          failedItems: reconciledFailures,
-        };
-        translationProgressRef.current = runningProgress;
-        setTranslationProgress(runningProgress);
-
-        const sendTranslationsToTab = (payload: Record<string, unknown>) =>
-          sendToPage({ ...payload, documentUrl: bounded.url }, tabId);
-
-        const translations: any[] = await translateBlocks(readingProvider, doc, translatableBlocks, {
-          signal: localAbort.signal,
-          glossaryPrompt: glossaryPromptText,
-          onResult: async (item: any) => {
-            if (!item?.text) return;
-            await applyTextTranslations(
-              [{ ...item, targetLanguage: resolvedLang }],
-              sendTranslationsToTab,
-            );
-          },
-          onProgress: (done: number) => {
-            const updated: TranslationProgressState = {
-              ...runningProgress,
-              textDone: Math.max(Number(runningProgress.textDone) || 0, done + skippedCodeBlocks),
-              textTotal,
-            };
-            translationProgressRef.current = updated;
-            setTranslationProgress(updated);
-          },
-        });
-
-        const usableText = translations.filter((item) => item?.text);
-        if (usableText.length) {
-          await applyTextTranslations(
-            usableText.map((item) => ({ ...item, targetLanguage: resolvedLang })),
-            sendTranslationsToTab,
-          );
-        }
-
-        const processedTextIds = mergeProcessedIds(persisted?.processedTextIds || [], [
-          ...translations.filter((item) => item?.text || item?.error).map((item) => item.id),
-          ...blocks.filter((block) => block.kind === 'code').map((block) => block.id),
-        ]);
-
-        const imageTranslations: any[] = [];
-        let processedImageIds: string[] = Array.isArray(persisted?.processedImageIds)
-          ? [...persisted.processedImageIds]
-          : [];
-        for (const image of images) {
-          if (localAbort.signal.aborted) throw new DOMException('翻译已取消', 'AbortError');
-          try {
-            const translated = await (visionProvider.platform
-              ? translatePlatformImage(visionProvider, doc, image, { signal: localAbort.signal })
-              : translateImage(visionProvider, doc, image, {
-                  signal: localAbort.signal,
-                  fetchImageBytes: true,
-                }));
-            imageTranslations.push(translated);
-            if (
-              translated?.regions?.length ||
-              translated?.fallbackText ||
-              translated?.fallbackRegions?.length
-            ) {
-              await sendToPage(
-                {
-                  type: 'deep-research:apply-image-translations',
-                  documentUrl: bounded.url,
-                  translations: [translated],
-                },
-                tabId,
-              );
-            }
-          } catch (error) {
-            if ([401, 403, 404, 429].includes((error as any)?.status)) throw error;
-            imageTranslations.push({
-              ...image,
-              regions: [],
-              confidence: 0,
-              note: error instanceof Error ? error.message : t('图片翻译失败'),
-            });
-          }
-          processedImageIds = mergeProcessedIds(processedImageIds, [image.id]);
-        }
-
-        const currentFailures: FailedTranslationItem[] = [
-          ...translations
-            .filter((item) => item?.error)
-            .map((item) => ({ id: String(item.id), kind: 'text' as const, error: String(item.error) })),
-          ...imageTranslations
-            .filter(
-              (item) =>
-                !item?.regions?.length &&
-                !item?.fallbackText &&
-                !item?.noText &&
-                !item?.keptOriginal,
-            )
-            .map((item) => ({
-              id: String(item.id),
-              kind: 'image' as const,
-              error: String(item?.note || t('图片翻译失败')),
-            })),
-        ];
-        const resolvedIds = [
-          ...translations.filter((item) => item?.text).map((item) => item.id),
-          ...imageTranslations
-            .filter(
-              (item) =>
-                item?.regions?.length ||
-                item?.fallbackText ||
-                item?.noText ||
-                item?.keptOriginal,
-            )
-            .map((item) => item.id),
-        ].filter(Boolean);
-        const failures: FailedTranslationItem[] = mergeTranslationFailures(
-          reconciledFailures,
-          currentFailures,
-          resolvedIds,
+          tabId,
+          mode,
           bounded,
-        );
-        const finalStatus: TranslationProgressState['status'] = failures.length
-          ? 'completed_with_errors'
-          : 'completed';
-        const terminalTextDone = Math.max(Number(persisted?.textDone) || 0, processedTextIds.length);
-        const terminalImageDone = Math.max(
-          Number(persisted?.imageDone) || 0,
-          processedImageIds.length,
-        );
-
-        if (typeof readerStore.saveJob === 'function') {
-          await readerStore
-            .saveJob({
-              ...(persisted || {}),
-              id: jobId,
-              documentUrl: bounded.url,
-              title: bounded.title,
-              mode,
-              contentHash: bounded.contentHash || bounded.version || null,
-              targetLanguage: resolvedLang,
-              status: finalStatus,
-              textDone: terminalTextDone,
-              textTotal,
-              imageDone: terminalImageDone,
-              imageTotal,
-              processedTextIds,
-              processedImageIds,
-              failedItems: failures,
-              workerManaged: false,
-              recoveryRequired: false,
-              updatedAt: new Date().toISOString(),
-            })
-            .catch(() => {});
+          resolvedLang,
+          isPlatform,
+          platformOrigin: platformOriginRef.current,
+          signal: localAbort.signal,
+          isCurrent: () =>
+            pageContextRef.current?.url === bounded.url &&
+            activeJobIdRef.current === jobId &&
+            !localAbort.signal.aborted,
+          sendToPage,
+          onProgress: (progress) => {
+            translationProgressRef.current = progress;
+            setTranslationProgress(progress);
+          },
+          onToast: showToast,
+        });
+      } finally {
+        if (localTranslationAbortRef.current === localAbort) {
+          localTranslationAbortRef.current = null;
         }
-
-        const terminalProgress: TranslationProgressState = {
-          jobId,
-          status: finalStatus,
-          textDone: terminalTextDone,
-          textTotal,
-          imageDone: terminalImageDone,
-          imageTotal,
-          targetLanguage: resolvedLang,
-          failedItems: failures,
-        };
-        translationProgressRef.current = terminalProgress;
-        setTranslationProgress(terminalProgress);
-        showToast(
-          failures.length ? t('翻译未完成，可重试') : t('全文翻译完成。'),
-          failures.length ? 'warning' : 'success',
-        );
-      } catch (error) {
-        const message = error instanceof Error ? error.message : t('全文翻译失败');
-        const failedProgress: TranslationProgressState = {
-          jobId,
-          status: 'failed',
-          textDone: Number(persisted?.textDone) || 0,
-          textTotal,
-          imageDone: Number(persisted?.imageDone) || 0,
-          imageTotal,
-          targetLanguage: resolvedLang,
-          failedItems: reconciledFailures,
-          error: message,
-        };
-        translationProgressRef.current = failedProgress;
-        setTranslationProgress(failedProgress);
-        showToast(message, 'error');
       }
     },
     [capabilities.canConnectPlatform, sendToPage, showToast],
@@ -1742,6 +1515,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         pageContextRef.current = nextCtx;
         setPageContext(nextCtx);
         if (urlChanged) {
+          localTranslationAbortRef.current?.abort();
+          localTranslationAbortRef.current = null;
           autoTranslatedUrlRef.current = null;
           setSessionStale(false);
           answerDetachRef.current?.abort();
@@ -1760,7 +1535,16 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           setTranslationProgress(null);
           setTranslationModeState('off');
         }
-        void hydratePageSession(nextCtx);
+        const preserveActiveJobId =
+          !urlChanged &&
+          (['queued', 'running'].includes(translationProgressRef.current?.status || '') ||
+            Boolean(pendingTranslationRef.current))
+            ? activeJobIdRef.current
+            : null;
+        void hydratePageSession(
+          nextCtx,
+          preserveActiveJobId ? { preserveActiveJobId } : undefined,
+        );
         if (pendingPageActionRef.current) {
           const queuedAction = pendingPageActionRef.current;
           pendingPageActionRef.current = null;
@@ -1845,7 +1629,10 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         return;
       }
 
-      if (message.type === 'deep-research:anchor-unresolved') {
+      if (
+        message.type === 'deep-research:annotation-unresolved' ||
+        message.type === 'deep-research:anchor-unresolved'
+      ) {
         if (activeAnswerTaskRef.current || toastRef.current?.tone === 'error') {
           return;
         }
@@ -2108,8 +1895,20 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     const normalized = normalizeReasoningMode(mode) as ReasoningMode;
     reasoningModeRef.current = normalized;
     setReasoningModeState(normalized);
-    await readerStore.setSetting('answerReasoningMode', normalized).catch(() => {});
-  }, []);
+    const run = reasoningSaveQueueRef.current.then(async () => {
+      try {
+        await readerStore.setSetting('answerReasoningMode', normalized);
+      } catch {
+        const stored = await readerStore.getSetting('answerReasoningMode').catch(() => 'auto');
+        const restored = normalizeReasoningMode(stored || 'auto') as ReasoningMode;
+        reasoningModeRef.current = restored;
+        setReasoningModeState(restored);
+        showToast(t('思考强度保存失败，请重试。'), 'error');
+      }
+    });
+    reasoningSaveQueueRef.current = run.catch(() => {});
+    await run;
+  }, [showToast]);
 
   const setProviderModel = useCallback(async (model: string) => {
     const trimmed = model.trim();
@@ -2153,6 +1952,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       setTranslationModeState(mode);
 
       if (mode === 'off') {
+        localTranslationAbortRef.current?.abort();
+        localTranslationAbortRef.current = null;
         pausingJobIdRef.current = null;
         pendingTranslationRef.current = null;
         const jobId = activeJobIdRef.current;
@@ -2212,6 +2013,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       const currentMode = translationModeRef.current;
       if (currentMode === 'off') return;
 
+      localTranslationAbortRef.current?.abort();
+      localTranslationAbortRef.current = null;
       const oldJobId = activeJobIdRef.current;
       activeJobIdRef.current = null;
       pendingTranslationRef.current = null;
@@ -2243,6 +2046,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
   const pauseTranslation = useCallback(async () => {
     const chrome = getChrome();
+    localTranslationAbortRef.current?.abort();
+    localTranslationAbortRef.current = null;
     const jobId = activeJobIdRef.current;
     if (jobId) {
       pausingJobIdRef.current = jobId;
@@ -3224,16 +3029,29 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   );
 
   const resumeSession = useCallback(
-    (session: SessionSummary) => {
+    async (session: SessionSummary & { pendingEvidenceAnchor?: SourceAnchor | null }) => {
       if (!session) return;
-      const nextTurns = normalizeReadingTurns(session.turns);
-      turnsRef.current = nextTurns;
-      setTurns(nextTurns);
-
       const currentPage = pageContextRef.current;
       const samePage =
         Boolean(currentPage?.url && session.url) &&
         readerStore.pageKey(currentPage!.url) === readerStore.pageKey(session.url);
+
+      let resolvedSession: any = null;
+      if (session.url) {
+        resolvedSession = await getStoreReadingSession(
+          session.url,
+          (samePage ? currentPage?.contentHash : session.version) || null,
+        ).catch(() => null);
+        if (!resolvedSession && typeof readerStore.getSession === 'function') {
+          resolvedSession = await readerStore.getSession(session.url).catch(() => null);
+        }
+      }
+
+      const passedTurns = normalizeReadingTurns(session.turns);
+      const latestTurns = normalizeReadingTurns(resolvedSession?.discussion);
+      const nextTurns = latestTurns.length >= passedTurns.length ? latestTurns : passedTurns;
+      turnsRef.current = nextTurns;
+      setTurns(nextTurns);
 
       if (!samePage && session.url) {
         const restoredPage: PageContextData = {
@@ -3264,22 +3082,24 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         setImageContext(null);
       }
 
+      const effectiveVersion = resolvedSession?.version || session.version;
       const stale = Boolean(
         session.stale ||
+          resolvedSession?.stale ||
           (samePage &&
             currentPage?.contentHash &&
-            session.version &&
-            currentPage.contentHash !== session.version),
+            effectiveVersion &&
+            currentPage.contentHash !== effectiveVersion),
       );
       setSessionStale(stale);
       setActiveTab('study');
 
       if (samePage) {
-        void sendToPage({
+        await sendToPage({
           type: 'deep-research:restore-progress',
           scrollY: session.scrollY ?? 0,
           scrollHeight: session.scrollHeight ?? 0,
-          anchor: session.selection ?? null,
+          anchor: session.pendingEvidenceAnchor ?? session.selection ?? null,
         });
       }
       showToast(t('已恢复阅读会话：{0}', session.title || session.url), 'success');

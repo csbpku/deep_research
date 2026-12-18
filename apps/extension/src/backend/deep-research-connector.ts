@@ -340,7 +340,12 @@ export function createDeepResearchConnector(options: DeepResearchConnectorOption
     },
 
     async saveKnowledge(input: SaveKnowledgeInput): Promise<KnowledgeRecord> {
-      const localRecord = await localBackend.saveKnowledge(input);
+      const validRadarSummaryId = normalizeUuid(input.radarSummaryId, store);
+      const localRecord = await localBackend.saveKnowledge({
+        ...input,
+        ...(validRadarSummaryId ? { radarSummaryId: validRadarSummaryId } : {}),
+        ...(validRadarSummaryId === null ? { radarSummaryId: undefined } : {}),
+      });
       const method = localRecord.platformResearchId && localRecord.platformOrigin === origin ? 'PUT' : 'POST';
       const body = JSON.stringify({
         idempotencyKey: localRecord.id,
@@ -351,7 +356,7 @@ export function createDeepResearchConnector(options: DeepResearchConnectorOption
         ...(localRecord.aiAnswer ? { aiAnswer: localRecord.aiAnswer } : {}),
         ...(localRecord.anchor ? { anchor: localRecord.anchor } : {}),
         tags: localRecord.tags,
-        ...(input.radarSummaryId ? { radarSummaryId: input.radarSummaryId } : {}),
+        ...(validRadarSummaryId ? { radarSummaryId: validRadarSummaryId } : {}),
       });
 
       let res = await requestJson('/api/reading/save', { method, body });

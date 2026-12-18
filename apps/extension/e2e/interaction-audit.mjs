@@ -121,9 +121,21 @@ async function checkTopChromeLayout(language) {
         const rect = el.getBoundingClientRect();
         return { x: rect.x, right: rect.right, width: rect.width, height: rect.height, clipped: el.scrollWidth > el.clientWidth + 1 };
       });
-      return { overflow: document.documentElement.scrollWidth > innerWidth, tabs };
+      const smallTargets = [...document.querySelectorAll('button,input,select,textarea')]
+        .filter((el) => {
+          const style = getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+        })
+        .flatMap((el) => {
+          const hitTarget = el instanceof HTMLInputElement && ['checkbox', 'radio'].includes(el.type) && el.labels?.length ? el.labels[0] : el;
+          const rect = hitTarget.getBoundingClientRect();
+          return rect.width < 24 || rect.height < 24 ? [{ id: el.getAttribute('data-testid') || el.tagName, width: rect.width, height: rect.height }] : [];
+        });
+      return { overflow: document.documentElement.scrollWidth > innerWidth, tabs, smallTargets };
     });
     assert.equal(navStats.overflow, false, `${language} ${width}px: top chrome must not overflow horizontally`);
+    assert.deepEqual(navStats.smallTargets, [], `${language} ${width}px: interactive targets must be at least 24x24px`);
     assert.ok(navStats.tabs.length >= 4);
     for (const tab of navStats.tabs) {
       assert.equal(tab.clipped, false, `${language} ${width}px: tab/action fits without clipping`);
@@ -344,8 +356,12 @@ try {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.documentElement.lang === 'en' && document.documentElement.dataset.readerReady === 'true');
   await checkTopChromeLayout('en');
-  await page.locator('[data-testid="followup-chips"] .r-followup-chip').first().waitFor({ state: 'visible' });
-  checks.push('中英文切换、追问芯片与英文窄栏布局');
+  const firstChip = page.locator('[data-testid="followup-chips"] .r-followup-chip').first();
+  await firstChip.waitFor({ state: 'visible' });
+  const turnsBeforeChip = await page.locator('[data-testid^="turn-answer-"]').count();
+  await firstChip.click();
+  await page.waitForFunction((expected) => document.querySelectorAll('[data-testid^="turn-answer-"]').length > expected, turnsBeforeChip, { timeout: 15_000 });
+  checks.push('中英文切换、点击追问芯片发送追问与英文窄栏布局');
 
   assert.deepEqual(errors, []);
   assert.deepEqual(await page.evaluate(() => window.__readerCspViolations), [], 'CSS/React must not violate extension CSP');

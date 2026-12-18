@@ -52,8 +52,13 @@ const server = createServer(async (request, response) => {
     response.end(`<!doctype html><meta charset="utf-8"><title>Mock radar</title><button onclick='window.open(${JSON.stringify(source)}, "_blank")'>打开原文</button>`);
     return;
   }
-  if (url.pathname === '/article' || url.pathname === '/other') {
+  if (url.pathname === '/article') {
     response.setHeader('content-type', 'text/html; charset=utf-8'); response.end(fixture); return;
+  }
+  if (url.pathname === '/other') {
+    response.setHeader('content-type', 'text/html; charset=utf-8');
+    response.end(fixture.replace('Reader Extension E2E Fixture', 'Other Target Article'));
+    return;
   }
   if (url.pathname === '/api/reading/me') {
     json({ ok: true, user: { id: 'u1', name: 'Tester' } });
@@ -198,9 +203,17 @@ try {
   const drawer = panel.locator('[data-testid="context-drawer"]');
   await drawer.waitFor({ state: 'visible' });
   assert.match(await drawer.innerText(), /Previous local judgement/);
+  assert.match(await drawer.innerText(), /Previous source note/);
+  assert.equal(await drawer.getByText('旧版本', { exact: true }).count(), 1);
   assert.doesNotMatch(await drawer.innerText(), /UNCONFIRMED_CHAT|MUST_NOT_RECALL_OTHER_QUERY/);
   assert.equal(requests.filter(item => item.path === '/api/reading/page-brief' && item.method === 'GET').length, 0, 'offline must not query platform');
   await drawer.screenshot({ path: `${directory}/offline-local-420.png` });
+  await panel.locator('[data-nav-tab="library"]').click();
+  await panel.locator('[data-testid="library-view"]').waitFor({ state: 'visible' });
+  assert.match(await panel.locator('[data-testid="library-notes-list"]').innerText(), /Confirmed local judgement/);
+  assert.match(await panel.locator('[data-testid="library-notes-list"]').innerText(), /Confirmed source note/);
+  assert.doesNotMatch(await panel.locator('[data-testid="library-notes-list"]').innerText(), /UNCONFIRMED_CHAT|MUST_NOT_RECALL_OTHER_QUERY/);
+  await panel.locator('[data-nav-tab="study"]').click();
   report.offlineLocalOnly = true;
   console.log('Offline confirmed-only recall: passed');
 
@@ -232,15 +245,14 @@ try {
   await panel.locator('[data-nav-tab="library"]').click();
   await panel.locator('[data-testid="library-view"]').waitFor({ state: 'visible' });
   const remoteCard = panel.locator(`[data-testid="library-note-${remoteId}"]`);
-  if (await remoteCard.count()) {
-    const [research] = await Promise.all([
-      context.waitForEvent('page'),
-      remoteCard.getByRole('button', { name: /研究库/, exact: false }).click(),
-    ]);
-    await research.waitForLoadState('domcontentloaded');
-    assert.equal(research.url(), `${origin}/researches/${remoteId}`);
-    await research.close();
-  }
+  await remoteCard.waitFor({ state: 'visible' });
+  const [research] = await Promise.all([
+    context.waitForEvent('page'),
+    panel.locator(`[data-testid="library-open-platform-${remoteId}"]`).click(),
+  ]);
+  await research.waitForLoadState('domcontentloaded');
+  assert.equal(research.url(), `${origin}/researches/${remoteId}`);
+  await research.close();
   report.connectedRecallAndSourceLink = true;
   console.log('Connected recall, links and screenshots: passed');
 
@@ -304,10 +316,16 @@ try {
     await chrome.tabs.sendMessage(tabId, { type: 'deep-research:request-page' });
   }, tabId);
   await panel.locator('[data-nav-tab="study"]').click();
-  await panel.waitForFunction(() => document.querySelector('[data-testid="context-ribbon"]')?.textContent?.includes('Fixture'), null, { timeout: 10_000 }).catch(() => {});
+  await panel.waitForFunction(() => document.querySelector('[data-testid="context-ribbon"]')?.textContent?.includes('Other Target Article'), null, { timeout: 10_000 });
   delayRecall = false;
   pendingRecalls.splice(0).forEach(reply => reply());
-  await panel.waitForTimeout(200);
+  await panel.waitForTimeout(250);
+  const drawerBtnAfterOther = panel.locator('[data-testid="context-ribbon-btn"]');
+  if (await drawerBtnAfterOther.getAttribute('aria-expanded') !== 'true') {
+    await drawerBtnAfterOther.click();
+  }
+  const drawerTextAfterOther = await panel.locator('[data-testid="context-drawer"]').innerText();
+  assert.doesNotMatch(drawerTextAfterOther, /Previous platform judgement/, 'old-page late recall must never render on an unrelated URL');
   report.pageRaceRejected = true;
 
   await panel.locator('[data-testid="topchrome-settings-btn"]').click();

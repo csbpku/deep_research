@@ -660,3 +660,38 @@ test('contentHash falls back to a deterministic 64-hex digest when crypto.subtle
     }
   }
 });
+
+test('resolveAnchorRange disambiguates repeated short quotes inside a single long block using prefix/suffix', async () => {
+  const { dom, cleanup } = setupDom(
+    '<!doctype html><html><body><article><p id="long">First prefix alpha target token first suffix. Unrelated middle words. Second prefix target token second suffix.</p></article></body></html>',
+  );
+  (dom.document as any).createRange = () => {
+    const r: any = {
+      startContainer: null,
+      startOffset: 0,
+      endContainer: null,
+      endOffset: 0,
+      setStart(node: Node, offset: number) { r.startContainer = node; r.startOffset = offset; },
+      setEnd(node: Node, offset: number) { r.endContainer = node; r.endOffset = offset; },
+    };
+    return r;
+  };
+  try {
+    const root = dom.document.querySelector('article')!;
+    const resolved = await resolveAnchorRange(
+      {
+        quote: 'target token',
+        prefix: 'Second prefix ',
+        suffix: ' second suffix.',
+      },
+      root,
+    );
+    assert.equal(resolved.error, undefined);
+    assert.ok(resolved.range);
+    const pText = dom.document.querySelector('#long')!.firstChild!.nodeValue || '';
+    const expectedStart = pText.indexOf('target token', pText.indexOf('Second prefix'));
+    assert.equal((resolved.range as any).startOffset, expectedStart);
+  } finally {
+    cleanup();
+  }
+});

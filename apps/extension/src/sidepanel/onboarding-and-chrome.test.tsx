@@ -2109,3 +2109,317 @@ test('follow-up sendQuestion is not blocked while previous turn post-answer sync
     cleanup();
   }
 });
+
+test('active running translation job is not marked stale when contentHash changes mid-translation', async () => {
+  await readerStore.clearAll();
+  const pageUrl = 'https://example.com/active-dynamic';
+  const activeJobId = 'job-active-dyn-1';
+  await readerStore.saveJob({
+    id: activeJobId,
+    documentUrl: pageUrl,
+    title: 'Active Dynamic Page',
+    mode: 'stacked',
+    targetLanguage: 'zh-CN',
+    contentHash: 'hash-run-1',
+    status: 'running',
+    textDone: 1,
+    textTotal: 2,
+    imageDone: 0,
+    imageTotal: 0,
+    updatedAt: new Date().toISOString(),
+  });
+
+  const { dom, cleanup } = setupDom();
+  const prevChrome = (globalThis as any).chrome;
+  const runtimeListeners: Array<(msg: any) => void> = [];
+  (globalThis as any).chrome = {
+    storage: {
+      local: { get: async () => ({}), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+    },
+    runtime: {
+      sendMessage: async () => ({ ok: true }),
+      onMessage: {
+        addListener(fn: (msg: any) => void) {
+          runtimeListeners.push(fn);
+        },
+        removeListener() {},
+      },
+    },
+    tabs: { query: async () => [{ id: 44, url: pageUrl, active: true }] },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await readerStore.setSetting('provider', {
+      providerKind: 'custom',
+      baseUrl: 'http://127.0.0.1:41999/v1',
+      model: 'gpt-test',
+      apiKey: 'sk-test',
+    });
+    await act(async () => {
+      root.render(
+        <ReaderProvider>
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    await act(async () => {
+      for (const fn of runtimeListeners) {
+        fn({
+          type: 'deep-research:page-context',
+          tabId: 44,
+          context: {
+            url: pageUrl,
+            title: 'Active Dynamic Page',
+            text: 'First block',
+            blocks: [{ id: 'b0', text: 'First block', kind: 'paragraph' }],
+            images: [],
+            contentHash: 'hash-run-1',
+            full: true,
+          },
+        });
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    assert.equal(latestCtx!.translationProgress?.status, 'queued');
+
+    await act(async () => {
+      for (const fn of runtimeListeners) {
+        fn({
+          type: 'deep-research:page-context',
+          tabId: 44,
+          context: {
+            url: pageUrl,
+            title: 'Active Dynamic Page',
+            text: 'First block\n\nSecond dynamic block',
+            blocks: [
+              { id: 'b0', text: 'First block', kind: 'paragraph' },
+              { id: 'b1', text: 'Second dynamic block', kind: 'paragraph' },
+            ],
+            images: [],
+            contentHash: 'hash-run-2',
+            full: false,
+          },
+        });
+      }
+      await new Promise((r) => setTimeout(r, 35));
+    });
+
+    const jobAfterUpdate = await readerStore.getJob(activeJobId);
+    assert.notEqual(jobAfterUpdate?.status, 'stale', 'actively running job must not be poisoned as stale mid-translation');
+    assert.equal(latestCtx!.sessionStale, false, 'sessionStale banner must not flash mid-translation');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    await readerStore.clearAll();
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('cold-start panel drains pending selection action and runtime queue even when chrome.tabs.query is unavailable', async () => {
+  await readerStore.clearAll();
+  const pageUrl = 'https://example.com/no-tabs-query';
+  const { dom, cleanup } = setupDom();
+  const prevChrome = (globalThis as any).chrome;
+  const runtimeListeners: Array<(msg: any) => void> = [];
+  const startedInputs: any[] = [];
+  let pendingSelectionStore: any = {
+    type: 'deep-research:selection-action',
+    action: 'explain',
+    tabId: 91,
+    actionId: 'cold-no-query-1',
+    createdAt: Date.now(),
+    context: {
+      url: pageUrl,
+      title: 'No Query Page',
+      selection: { quote: 'Cold quote without tabs.query' },
+    },
+  };
+
+  (globalThis as any).chrome = {
+    storage: {
+      local: { get: async () => ({}), set: async () => {} },
+      session: {
+        get: async () => ({ readerPendingSelectionAction: pendingSelectionStore }),
+        remove: async (key: string) => {
+          if (key === 'readerPendingSelectionAction') pendingSelectionStore = null;
+        },
+        set: async () => {},
+      },
+    },
+    runtime: {
+      sendMessage: async (msg: any) => {
+        if (msg?.type === 'deep-research:answer-start') {
+          startedInputs.push(msg.input);
+          return { ok: false, error: 'captured' };
+        }
+        return { ok: true };
+      },
+      onMessage: {
+        addListener(fn: (msg: any) => void) {
+          runtimeListeners.push(fn);
+        },
+        removeListener() {},
+      },
+    },
+    // Intentionally omit chrome.tabs.query
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+  try {
+    await readerStore.setSetting('provider', {
+      providerKind: 'custom',
+      baseUrl: 'http://127.0.0.1:41999/v1',
+      model: 'gpt-test',
+      apiKey: 'sk-test',
+    });
+    await act(async () => {
+      root.render(
+        <ReaderProvider>
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+    await act(async () => {
+      // Queue a runtime selection action BEFORE hydration completes
+      for (const fn of runtimeListeners) {
+        fn({
+          type: 'deep-research:selection-action',
+          action: 'explain',
+          actionId: 'queued-no-query-2',
+          context: {
+            url: pageUrl,
+            title: 'No Query Page',
+            selection: { quote: 'Queued cold quote' },
+          },
+        });
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    assert.equal(pendingSelectionStore, null, 'readerPendingSelectionAction must be drained even without chrome.tabs.query');
+    assert.equal(startedInputs.length >= 1, true, 'drained cold selection action must run');
+    assert.equal(latestCtx!.selectionContext?.selection.quote, 'Queued cold quote');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    await readerStore.clearAll();
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('local translation fallback updates image progress, aborts on cancel, and persists failed status on error', async () => {
+  await readerStore.clearAll();
+  const prevChrome = (globalThis as any).chrome;
+  const prevFetch = globalThis.fetch;
+  const providerConfig = {
+    providerKind: 'custom',
+    baseUrl: 'http://127.0.0.1:41999/v1',
+    model: 'm-fb-unit',
+    apiKey: 'k-test',
+  };
+  await readerStore.setSetting('provider', providerConfig);
+
+  (globalThis as any).chrome = {
+    storage: { local: { get: async () => ({}), set: async () => {} } },
+    runtime: { sendMessage: async () => ({ ok: true }) },
+  };
+
+  const { runLocalTranslationFallback } = await import('./state/local-translation-fallback.ts');
+  const docUrl = 'https://example.com/fb-unit';
+  const bounded: any = {
+    url: docUrl,
+    title: 'Fallback Unit',
+    contentHash: 'h-fb-u',
+    full: true,
+    blocks: [{ id: 'b0', text: 'One block.', kind: 'paragraph' }],
+    images: [{ id: 'img-1', src: 'https://example.com/a.png', alt: 'Diagram' }],
+    imageTruncated: false,
+    imageCandidateCount: 1,
+  };
+
+  const progressUpdates: any[] = [];
+  const toasts: any[] = [];
+  const abortController = new AbortController();
+
+  // Case A: error path persists status: 'failed'
+  globalThis.fetch = (async () =>
+    Response.json({ error: { message: 'unauthorized' } }, { status: 401 })) as any;
+
+  await runLocalTranslationFallback({
+    jobId: 'job-fb-fail',
+    tabId: 10,
+    mode: 'stacked',
+    bounded,
+    resolvedLang: 'zh-CN',
+    isPlatform: false,
+    platformOrigin: 'https://example.com',
+    signal: abortController.signal,
+    isCurrent: () => !abortController.signal.aborted,
+    sendToPage: async () => ({ ok: true }),
+    onProgress: (p: any) => progressUpdates.push(p),
+    onToast: (msg: string, tone?: string) => toasts.push({ msg, tone }),
+  });
+
+  const failedJob = await readerStore.getJob('job-fb-fail');
+  assert.equal(failedJob?.status, 'failed');
+  assert.equal(progressUpdates.at(-1)?.status, 'failed');
+
+  // Case B: user abort exits cleanly without marking status: 'failed'
+  const abort2 = new AbortController();
+  let releaseHang: (() => void) | undefined;
+  globalThis.fetch = (async () => {
+    await new Promise<void>((resolve) => { releaseHang = resolve; });
+    return Response.json({ choices: [{ message: { content: '译文' } }] });
+  }) as any;
+
+  const progress2: any[] = [];
+  const toasts2: any[] = [];
+  const p = runLocalTranslationFallback({
+    jobId: 'job-fb-abort',
+    tabId: 10,
+    mode: 'stacked',
+    bounded: { ...bounded, images: [] },
+    resolvedLang: 'zh-CN',
+    isPlatform: false,
+    platformOrigin: 'https://example.com',
+    signal: abort2.signal,
+    isCurrent: () => true,
+    sendToPage: async () => ({ ok: true }),
+    onProgress: (prog: any) => progress2.push(prog),
+    onToast: (msg: string, tone?: string) => toasts2.push({ msg, tone }),
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  abort2.abort();
+  if (releaseHang) releaseHang();
+  await p;
+  assert.equal(toasts2.some((tItem) => tItem.tone === 'error'), false);
+
+  globalThis.fetch = prevFetch;
+  await readerStore.clearAll();
+  (globalThis as any).chrome = prevChrome;
+});

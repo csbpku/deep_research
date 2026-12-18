@@ -77,6 +77,10 @@ test('resuming an older history row uses the latest persisted turns, including a
   try {
     for (const currentVersion of ['v1', 'v2']) {
       const listeners = [];
+      const sentToPage = [];
+      const url = `https://resume-history.test/${currentVersion}`;
+      const pending = await readerStore.saveSession({ id: `legacy-${currentVersion}`, url, version: 'v1', answer: 'A1', discussion: turn(1) });
+      await readerStore.saveSession({ ...pending, answer: 'A2', discussion: [...turn(1), ...turn(2)] });
       globalThis.chrome = {
         runtime: {
           onMessage: {
@@ -86,13 +90,22 @@ test('resuming an older history row uses the latest persisted turns, including a
               if (idx >= 0) listeners.splice(idx, 1);
             },
           },
-          sendMessage: async () => ({ ok: true }),
+          sendMessage: async (msg) => {
+            if (msg?.type === 'deep-research:to-page') sentToPage.push(msg.payload);
+            return { ok: true };
+          },
         },
-        storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {}, removeListener() {} } },
+        storage: {
+          local: { get: async () => ({}), set: async () => {} },
+          session: {
+            get: async () => ({
+              readerPendingSession: { ...pending, resumedFromHistory: true, pendingEvidenceAnchor: { quote: 'chosen quote' } },
+            }),
+            remove: async () => {},
+          },
+          onChanged: { addListener() {}, removeListener() {} },
+        },
       };
-      const url = `https://resume-history.test/${currentVersion}`;
-      const pending = await readerStore.saveSession({ id: `legacy-${currentVersion}`, url, version: 'v1', answer: 'A1', discussion: turn(1) });
-      await readerStore.saveSession({ ...pending, answer: 'A2', discussion: [...turn(1), ...turn(2)] });
 
       let ctxRef = null;
       function Probe() {
@@ -126,8 +139,21 @@ test('resuming an older history row uses the latest persisted turns, including a
         );
       });
       await waitFor(() => ctxRef?.turns?.length === 4);
-      assert.equal(ctxRef.turns.length, 4);
+      // Explicitly call resumeSession with an older snapshot + pendingEvidenceAnchor on same page
+      await act(async () => {
+        await ctxRef.resumeSession({
+          id: pending.id,
+          url,
+          title: 'Article',
+          version: 'v1',
+          turns: [{ id: 'old-u1', role: 'user', content: 'Q1' }, { id: 'old-a1', role: 'assistant', content: 'A1' }],
+          pendingEvidenceAnchor: { quote: 'chosen quote' },
+        });
+      });
+      assert.equal(ctxRef.turns.length, 4, 'resuming older row must retain latest 4 persisted turns');
       assert.deepEqual(ctxRef.turns.filter((m) => m.role === 'user').map((m) => m.content), ['Q1', 'Q2']);
+      const restoreMsg = sentToPage.find((m) => m.type === 'deep-research:restore-progress');
+      assert.equal(restoreMsg?.anchor?.quote, 'chosen quote', 'resuming with pendingEvidenceAnchor forwards anchor to page');
       await readerStore.saveSession({
         url,
         version: currentVersion,
@@ -263,7 +289,7 @@ test('saving pricing settings does not overwrite the independently saved compose
   }
 });
 
-test('composer effort updates immediately, saves changes in order and normalizes unsupported values', async () => {
+test('composer effort updates immediately, saves changes in order, disables unsupported controls, and rolls back on failure', async () => {
   await readerStore.clearAll();
   const { dom, cleanup } = setupDom();
   const [{ ReaderProvider, useReader }, { Composer }, { createLocalBackend }] = await loadTsModules([
@@ -271,6 +297,11 @@ test('composer effort updates immediately, saves changes in order and normalizes
     'src/sidepanel/components/Composer.tsx',
     'src/backend/local-backend.ts',
   ]);
+  const origSetSetting = readerStore.setSetting.bind(readerStore);
+  const origGetSetting = readerStore.getSetting.bind(readerStore);
+  let releaseFirst;
+  const waitingFirst = new Promise((resolve) => { releaseFirst = resolve; });
+  const savedOrder = [];
   let ctxRef = null;
   function Probe() {
     ctxRef = useReader();
@@ -278,6 +309,13 @@ test('composer effort updates immediately, saves changes in order and normalizes
   }
   const root = createRoot(dom.document.getElementById('root'));
   try {
+    readerStore.setSetting = async (key, val) => {
+      if (key === 'answerReasoningMode') {
+        savedOrder.push(val);
+        if (savedOrder.length === 1) await waitingFirst;
+      }
+      return origSetSetting(key, val);
+    };
     await act(async () => {
       root.render(
         React.createElement(
@@ -297,19 +335,50 @@ test('composer effort updates immediately, saves changes in order and normalizes
         ),
       );
     });
+    let firstPromise;
+    let secondPromise;
+    await act(async () => {
+      firstPromise = ctxRef.setReasoningMode('high');
+    });
+    assert.equal(ctxRef.reasoningMode, 'high');
+    await act(async () => {
+      secondPromise = ctxRef.setReasoningMode('low');
+    });
+    assert.equal(ctxRef.reasoningMode, 'low');
+    await act(async () => {
+      releaseFirst();
+      await Promise.all([firstPromise, secondPromise]);
+    });
+    assert.deepEqual(savedOrder, ['high', 'low'], 'concurrent reasoning mode writes must serialize in order');
+    assert.equal(await origGetSetting('answerReasoningMode'), 'low');
+    assert.equal(normalizeReasoningMode('invalid-mode'), 'auto');
+    assert.equal(providerReasoningCapability({ model: 'unknown-model' }), null);
+
+    // Unsupported model disables composer-reasoning-select in the popover
+    await act(async () => {
+      await ctxRef.setProviderModel('unknown-model');
+    });
+    const modelMenuBtn = dom.document.querySelector('[data-testid="composer-model-btn"]');
+    await act(async () => {
+      modelMenuBtn.click();
+    });
+    const reasoningSelect = dom.document.querySelector('[data-testid="composer-reasoning-select"]');
+    assert.equal(reasoningSelect.disabled, true, 'unsupported model must disable reasoning selector');
+
+    // Storage failure rolls back UI state to stored value and surfaces an error notice
+    readerStore.setSetting = async (key) => {
+      if (key === 'answerReasoningMode') throw new Error('storage failed');
+      return origSetSetting(key, undefined);
+    };
+    readerStore.getSetting = async (key) => (key === 'answerReasoningMode' ? 'medium' : origGetSetting(key));
     await act(async () => {
       await ctxRef.setReasoningMode('high');
     });
-    assert.equal(ctxRef.reasoningMode, 'high');
-    assert.equal(await readerStore.getSetting('answerReasoningMode'), 'high');
-    await act(async () => {
-      await ctxRef.setReasoningMode('low');
-    });
-    assert.equal(ctxRef.reasoningMode, 'low');
-    assert.equal(await readerStore.getSetting('answerReasoningMode'), 'low');
-    assert.equal(normalizeReasoningMode('invalid-mode'), 'auto');
-    assert.equal(providerReasoningCapability({ model: 'unknown-model' }), null);
+    assert.equal(ctxRef.reasoningMode, 'medium', 'failed reasoning save must roll back to stored value');
+    assert.equal(ctxRef.toast?.tone, 'error');
   } finally {
+    readerStore.setSetting = origSetSetting;
+    readerStore.getSetting = origGetSetting;
     await act(async () => root.unmount());
     await readerStore.clearAll();
     cleanup();

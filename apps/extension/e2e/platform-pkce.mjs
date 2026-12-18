@@ -432,9 +432,16 @@ try {
   });
   await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 10_000 });
   await panel.locator('[data-testid^="save-turn-"]').first().click();
-  await panel.waitForTimeout(400);
+  await panel.locator('.r-toast').filter({ hasText: '已保存到本地知识库' }).waitFor({ state: 'visible', timeout: 10_000 });
   await panel.locator('[data-nav-tab="library"]').click();
   await panel.locator('[data-testid="library-view"]').waitFor({ state: 'visible', timeout: 10_000 });
+  const retrySyncBtn = panel.locator('[data-testid^="library-retry-sync-"]').first();
+  await retrySyncBtn.waitFor({ state: 'visible', timeout: 10_000 });
+  await retrySyncBtn.click();
+  await panel.locator('.r-sync-badge[data-source="synced"]').first().waitFor({ state: 'visible', timeout: 10_000 });
+  if (received.saves.length !== 2 || received.saves[0].input.idempotencyKey !== received.saves[1].input.idempotencyKey) {
+    throw new Error(`automatic save and explicit retry must reuse the same idempotency key: ${JSON.stringify(received.saves)}`);
+  }
   await panel.locator('[data-testid="topchrome-settings-btn"]').click();
   await panel.locator('[data-testid="settings-disconnect-btn"]').click();
   await panel.locator('[data-testid="settings-connector-card"][data-connected="false"]').waitFor({ state: 'visible', timeout: 10_000 });

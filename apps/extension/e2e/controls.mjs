@@ -284,12 +284,64 @@ try {
     }
   }
   await fixture.waitForSelector('[data-deep-research-selection-translation]', { timeout: 30_000 });
+  const translationText = fixture.locator('[data-deep-research-selection-translation] .text');
+  await translationText.evaluate((element) => {
+    const text = element.firstChild;
+    if (!text) throw new Error('选段译文文本节点为空');
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, Math.min(6, text.textContent.length));
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, composed: true }));
+  });
+  await fixture.waitForTimeout(100);
+  if (!(await translationText.isVisible())) throw new Error('拖选译文后浮层被删除');
+  await fixture.locator('[data-deep-research-selection-translation] .expand').click();
+  if ((await fixture.locator('[data-deep-research-selection-translation] .expand').getAttribute('aria-pressed')) !== 'true') {
+    throw new Error('译文放大没有生效');
+  }
+  await fixture.locator('[data-deep-research-selection-translation] .expand').click();
   await panel.locator('[data-testid="topchrome-summary-btn"]').click();
   await panel.waitForFunction(() => document.querySelector('[data-testid="chat-stream"]')?.textContent?.includes('有界队列'), null, { timeout: 15_000 });
   await restorePage(panel);
   await fixture.waitForSelector('[data-deep-research-selection-translation]', { state: 'detached', timeout: 10_000 });
 
-  // 5. Save card + export -> clear -> import
+  // 5. Quick Popover highlight-save -> Library delete & undo -> turn save -> export -> clear -> import
+  await fixture.bringToFront();
+  await waitForPageMutationQuiet(fixture);
+  await fixture.evaluate(() => {
+    const node = document.querySelector('#target');
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await fixture.locator('[data-deep-research-toolbar] button[data-action="explain"]').click();
+  await fixture.locator('[data-deep-research-quick-popover] [data-quick-action="highlight-save"]').click();
+  await panel.locator('.r-toast').filter({ hasText: /高亮并保存|已保存到本地知识库/ }).waitFor({ state: 'visible', timeout: 10_000 });
+  await fixture.waitForSelector('[data-deep-research-annotation-highlight] span', { timeout: 10_000 });
+  const annotationState = await fixture.evaluate(() => ({
+    hosts: document.querySelectorAll('[data-deep-research-annotation-highlight]').length,
+    marks: document.querySelectorAll('[data-deep-research-annotation-highlight] span').length,
+  }));
+  if (annotationState.hosts !== 1 || annotationState.marks < 1) {
+    throw new Error(`标注没有在原文中高亮：${JSON.stringify(annotationState)}`);
+  }
+
+  await panel.locator('[data-nav-tab="library"]').click();
+  await panel.locator('[data-testid="library-view"]').waitFor({ state: 'visible' });
+  const highlightedCard = panel.locator('[data-testid^="library-note-"]').filter({ hasText: 'Bounded queues keep browser work responsive' }).first();
+  await highlightedCard.locator('[data-testid^="library-delete-"]').click();
+  await highlightedCard.locator('[data-testid^="library-confirm-delete-"]').click();
+  await fixture.waitForSelector('[data-deep-research-annotation-highlight] span', { state: 'detached', timeout: 10_000 });
+  await panel.locator('[data-testid="library-undo-delete-btn"]').click();
+  await fixture.waitForSelector('[data-deep-research-annotation-highlight] span', { timeout: 10_000 });
+  await panel.locator('[data-nav-tab="study"]').click();
+
   const saveTurnBtn = panel.locator('[data-testid^="save-turn-"]').first();
   await saveTurnBtn.click();
   await panel.locator('[data-testid^="inline-note-input-"]').first().fill('可复用的本地阅读判断');
@@ -308,6 +360,14 @@ try {
   if (JSON.stringify(exported).includes('local-test-key') || JSON.stringify(exported).includes('taskInputs')) {
     throw new Error('导出文件包含 API Key 或临时任务输入');
   }
+  if (!Array.isArray(exported.annotations) || exported.annotations.length !== 0 || exported.insights.filter((item) => item.highlight).length !== 1) {
+    throw new Error(`导出文件没有包含唯一标注：${JSON.stringify({ annotations: exported.annotations?.length, highlighted: exported.insights?.filter((item) => item.highlight).length })}`);
+  }
+  const savedInsight = exported.insights?.find((item) => item.quote?.startsWith('Bounded queues keep browser'));
+  const savedAnchorHash = savedInsight?.anchor?.contentHash || '';
+  if (!savedInsight?.document?.version || !savedAnchorHash || savedInsight.document.version !== savedAnchorHash) {
+    throw new Error(`收藏没有保存原文版本指纹：${JSON.stringify({ documentVersion: savedInsight?.document?.version, anchorHash: savedAnchorHash })}`);
+  }
 
   await panel.locator('[data-testid="settings-clear-data-btn"]').click();
   await panel.locator('[data-testid="settings-confirm-clear-data-btn"]').click();
@@ -318,6 +378,61 @@ try {
   });
   await panel.locator('[data-nav-tab="library"]').click();
   await panel.waitForFunction(() => document.querySelector('[data-testid="library-notes-list"]')?.textContent?.includes('可复用的本地阅读判断'), null, { timeout: 10_000 });
+
+  // 6. Imported annotation re-attach & DOM drift invalidation
+  await fixture.bringToFront();
+  const reattachMark = await readerMessageMark(panel);
+  await worker.evaluate(async () => {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tab?.id) await chrome.tabs.sendMessage(tab.id, { type: 'deep-research:request-page' });
+  });
+  await waitForPanelMessage(panel, 'deep-research:annotation-resolved', { from: reattachMark, timeout: 15_000 });
+  await fixture.waitForSelector('[data-deep-research-annotation-highlight]', { state: 'attached', timeout: 10_000 });
+  await fixture.evaluate(() => {
+    const target = document.querySelector('#target');
+    if (!target) throw new Error('标注漂移测试缺少目标段落');
+    target.textContent = `${target.textContent} Changed after the annotation was saved.`;
+  });
+  await fixture.waitForFunction(() => document.querySelectorAll('[data-deep-research-annotation-highlight]').length === 0, null, { timeout: 10_000 });
+  await waitForPageMutationQuiet(fixture, { timeout: 15_000 }).catch(() => {});
+
+  // 7. Low-confidence image must keep labels outside the source image
+  const lowConfidenceImageId = await fixture.locator('[data-deep-research-image]').nth(1).getAttribute('data-deep-research-image');
+  if (!lowConfidenceImageId) throw new Error('低置信度图片断言缺少图片 ID');
+  await worker.evaluate(async ({ imageId }) => {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tab?.id) {
+      await chrome.tabs.sendMessage(tab.id, {
+        type: 'deep-research:apply-image-translations',
+        translations: [{
+          id: imageId,
+          confidence: 0.5,
+          regions: [{ translation: '不可靠覆盖', x: 1, y: 1, width: 10, height: 10 }],
+          fallbackText: '保留原图的旁侧译文',
+          fallbackRegions: [
+            { text: 'tiny', translation: '锚定在原文旁', x: 1, y: 1, width: 10, height: 10 },
+            { text: 'middle', translation: '图片外部下方', x: 155, y: 1, width: 10, height: 10 },
+          ],
+        }],
+      });
+    }
+  }, { imageId: lowConfidenceImageId });
+  await fixture.waitForFunction(() => document.querySelectorAll('[data-deep-research-image-side-translations] [data-deep-research-image-side-translation]').length === 2, null, { timeout: 10_000 });
+  const lowConfidenceState = await fixture.evaluate(() => ({
+    overlays: document.querySelectorAll('[data-deep-research-image-overlay]').length,
+    fallbacks: document.querySelectorAll('[data-deep-research-image-fallback]').length,
+    sideTranslations: document.querySelectorAll('[data-deep-research-image-side-translations] [data-deep-research-image-side-translation]').length,
+    outsideCount: Array.from(document.querySelectorAll('[data-deep-research-image-side-translation]')).filter((node) => {
+      const image = node.closest('[data-deep-research-image-wrap]')?.querySelector('img,svg');
+      if (!image) return false;
+      const label = node.getBoundingClientRect();
+      const source = image.getBoundingClientRect();
+      return label.top >= source.bottom || label.right <= source.left || label.left >= source.right;
+    }).length,
+  }));
+  if (lowConfidenceState.overlays !== 0 || lowConfidenceState.fallbacks !== 0 || lowConfidenceState.sideTranslations !== 2 || lowConfidenceState.outsideCount !== 2) {
+    throw new Error(`低置信度图片旁侧译文位置不正确：${JSON.stringify(lowConfidenceState)}`);
+  }
 
   console.log(JSON.stringify({
     extensionId,

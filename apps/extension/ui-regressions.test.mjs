@@ -610,20 +610,85 @@ test('background annotation failures preserve an active answer task and show war
           {
             flavor: 'standalone',
             backend: createLocalBackend({ flavor: 'standalone', store: readerStore }),
-            initialState: { flavor: 'standalone', onboardingOpen: false },
+            initialState: {
+              flavor: 'standalone',
+              onboardingOpen: false,
+              provider: { providerKind: 'openai', baseUrl: 'https://api.example.com/v1', model: 'gpt-test', apiKey: 'k' },
+            },
           },
           React.createElement(Probe),
         ),
       );
     });
+    // While an answer task is active, neither annotation-unresolved nor anchor-unresolved may clobber state
+    globalThis.chrome.runtime.sendMessage = async (msg) => {
+      if (msg?.type === 'deep-research:answer-start') return { ok: true };
+      if (msg?.type === 'deep-research:answer-state') return null;
+      return { ok: true };
+    };
+    let answerPromise;
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          type: 'deep-research:page-context',
+          tabId: 1,
+          context: { url: 'https://annot-fail.test/article', title: 'Article', body: 'Body', contentHash: 'v1' },
+        }),
+      );
+    });
+    await act(async () => {
+      answerPromise = ctxRef.sendQuestion('Why does this fail?');
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    assert.ok(ctxRef.activeAnswerTask, 'answer task must remain active');
+    await act(async () => {
+      listeners.forEach((fn) => fn({ type: 'deep-research:annotation-unresolved', id: 'saved', reason: '定位失败' }));
+      listeners.forEach((fn) => fn({ type: 'deep-research:anchor-unresolved', reason: '锚点失败' }));
+    });
+    assert.ok(ctxRef.activeAnswerTask, 'unresolved annotation/anchor must preserve activeAnswerTask');
+    assert.equal(ctxRef.toast, null, 'active answer must not be overwritten by unresolved warning toast');
+
+    // Finish active answer and return to idle with no error toast
+    const runningId = ctxRef.activeAnswerTask.id;
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          type: 'deep-research:answer-update',
+          task: {
+            id: runningId,
+            status: 'completed',
+            result: { answer: 'Done', structured: { answer: 'Done', evidence: [] } },
+          },
+        }),
+      );
+      await answerPromise;
+    });
+    assert.equal(ctxRef.activeAnswerTask, null);
+
+    // When idle, both annotation-unresolved and anchor-unresolved surface warning toasts
+    await act(async () => {
+      listeners.forEach((fn) => fn({ type: 'deep-research:annotation-unresolved', id: 'saved', reason: '定位失败' }));
+    });
+    assert.equal(ctxRef.toast?.message, '定位失败');
+    assert.equal(ctxRef.toast?.tone, 'warning');
+
+    // An existing error toast is still preserved over unresolved notices
     await act(async () => {
       ctxRef.showToast('回答失败', 'error');
     });
-    // When an answer task is active, an unrelated anchor-unresolved event must not clobber the toast
     await act(async () => {
-      listeners.forEach((fn) => fn({ type: 'deep-research:anchor-unresolved', reason: '定位失败' }));
+      listeners.forEach((fn) => fn({ type: 'deep-research:anchor-unresolved', reason: '锚点失败' }));
     });
-    assert.equal(ctxRef.toast.message, '回答失败');
+    assert.equal(ctxRef.toast?.message, '回答失败');
+
+    await act(async () => {
+      ctxRef.dismissToast();
+    });
+    await act(async () => {
+      listeners.forEach((fn) => fn({ type: 'deep-research:anchor-unresolved', reason: '锚点失败' }));
+    });
+    assert.equal(ctxRef.toast?.message, '锚点失败');
+    assert.equal(ctxRef.toast?.tone, 'warning');
   } finally {
     await act(async () => root.unmount());
     if (prevChrome === undefined) delete globalThis.chrome;
@@ -835,7 +900,7 @@ test('background page updates cannot replace the visible tab context', async () 
       sender: { tab: { windowId: 2 } },
       forwarded: { context: 'article' },
       chrome: {
-        tabs: { query: async () => [{ id: 7 }], runtime: undefined },
+        tabs: { query: async () => [{ id: 7 }] },
         runtime: { sendMessage: async (m) => { sent.push(m); } },
       },
     };
@@ -1122,8 +1187,14 @@ test('insight sync sends only valid radarSummaryId on session sync and retains r
         id: 'local',
         url: 'https://source.test',
         quote: 'Evidence',
-        ...(radarSummaryId === draftId ? { radarSummaryId } : {}),
+        ...(radarSummaryId !== undefined ? { radarSummaryId } : {}),
       });
+      assert.equal(saveReqs.length, 1);
+      if (radarSummaryId === draftId) {
+        assert.equal(saveReqs[0].radarSummaryId, draftId);
+      } else {
+        assert.equal(Object.hasOwn(saveReqs[0], 'radarSummaryId'), false, 'non-UUID radarSummaryId must be stripped from saveKnowledge');
+      }
       assert.equal(saved.platformResearchId, draftId);
       assert.equal(saved.platformOrigin, 'https://platform.test');
       await connector.syncSession({
@@ -1141,40 +1212,131 @@ test('insight sync sends only valid radarSummaryId on session sync and retains r
   }
 });
 
-test('same-page recall is offline while disconnected and includes remote items when connected', async () => {
-  const [{ createDeepResearchConnector }] = await loadTsModules(['src/backend/deep-research-connector.ts']);
-  try {
+test('same-page recall is offline while disconnected and rejects late results after page or connection changes', async () => {
+  const { dom, cleanup } = setupDom();
+  const prevChrome = globalThis.chrome;
+  const [{ ReaderProvider, useReader }, { createDeepResearchConnector }] = await loadTsModules([
+    'src/sidepanel/state/ReaderContext.tsx',
+    'src/backend/deep-research-connector.ts',
+  ]);
+  for (const transition of ['offline', 'page', 'disconnect', 'connected']) {
     await readerStore.clearAll();
-    const calls = [];
-    const fetchImpl = async (url, request) => {
-      calls.push({ url: String(url), request });
-      return Response.json({
-        radar: null,
-        relatedNotes: [{ id: 'remote', title: 'Remote note', url: 'https://recall-source.test/article', matchReason: '同一来源' }],
-      });
+    const listeners = [];
+    globalThis.chrome = {
+      runtime: {
+        onMessage: {
+          addListener: (fn) => listeners.push(fn),
+          removeListener: (fn) => {
+            const idx = listeners.indexOf(fn);
+            if (idx >= 0) listeners.splice(idx, 1);
+          },
+        },
+        sendMessage: async () => ({ ok: true }),
+      },
+      storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {}, removeListener() {} } },
     };
-    const offlineConnector = createDeepResearchConnector({
+    let release;
+    const slowArticleBrief = new Promise((resolve) => { release = resolve; });
+    const calls = [];
+    const token = transition === 'offline' ? '' : 'bound-token';
+    const connector = createDeepResearchConnector({
       origin: 'https://platform.test',
-      getToken: async () => ({ token: '', tokenOrigin: '' }),
+      getToken: async () => ({ token, tokenOrigin: token ? 'https://platform.test' : '' }),
       store: readerStore,
-      fetchImpl,
+      fetchImpl: async (url, request) => {
+        const parsed = new URL(String(url));
+        calls.push({ url: parsed.toString(), request });
+        if (parsed.pathname === '/api/reading/me') {
+          return Response.json(token ? { user: { id: 'u1', email: 'u@test' } } : {});
+        }
+        if (parsed.pathname === '/api/reading/page-brief') {
+          if (parsed.searchParams.get('url')?.includes('/other')) {
+            return Response.json({
+              radar: null,
+              relatedNotes: [{ id: 'other-local-safe', title: 'Other note', url: 'https://recall-source.test/other', matchReason: '同一来源' }],
+            });
+          }
+          await slowArticleBrief;
+          return Response.json({
+            radar: null,
+            relatedNotes: [{ id: 'remote', title: 'Remote note', url: 'https://recall-source.test/article', matchReason: '同一来源' }],
+          });
+        }
+        return Response.json({ items: [] });
+      },
     });
-    const offlineBrief = await offlineConnector.getPageBrief('https://recall-source.test/article?utm_source=radar#intro');
-    assert.equal(calls.length, 0);
-    assert.equal(offlineBrief.relatedNotes.length, 0);
-
-    const onlineConnector = createDeepResearchConnector({
-      origin: 'https://platform.test',
-      getToken: async () => ({ token: 'bound-token', tokenOrigin: 'https://platform.test' }),
-      store: readerStore,
-      fetchImpl,
-    });
-    const onlineBrief = await onlineConnector.getPageBrief('https://recall-source.test/article?utm_source=radar#intro');
-    assert.equal(calls.length, 1);
-    assert.equal(onlineBrief.relatedNotes[0].id, 'remote');
-  } finally {
-    await readerStore.clearAll();
+    let ctxRef = null;
+    function Probe() {
+      ctxRef = useReader();
+      return null;
+    }
+    const root = createRoot(dom.document.getElementById('root'));
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(
+            ReaderProvider,
+            {
+              flavor: 'full',
+              backend: connector,
+              initialState: {
+                flavor: 'full',
+                onboardingOpen: false,
+                readingMode: transition === 'offline' ? 'local' : 'platform',
+                account: { connected: transition !== 'offline', origin: 'https://platform.test' },
+              },
+            },
+            React.createElement(Probe),
+          ),
+        );
+      });
+      await act(async () => {
+        listeners.forEach((fn) =>
+          fn({
+            type: 'deep-research:page-context',
+            tabId: 1,
+            context: { url: 'https://recall-source.test/article?utm_source=radar#intro', title: 'Article', body: 'Body', contentHash: 'v1' },
+          }),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+      const briefCallsBeforeTransition = calls.filter((c) => c.url.includes('/api/reading/page-brief'));
+      if (transition === 'offline') {
+        assert.equal(briefCallsBeforeTransition.length, 0);
+      } else {
+        assert.equal(briefCallsBeforeTransition.length, 1);
+      }
+      if (transition === 'page') {
+        await act(async () => {
+          listeners.forEach((fn) =>
+            fn({
+              type: 'deep-research:page-context',
+              tabId: 1,
+              context: { url: 'https://recall-source.test/other', title: 'Other', body: 'Other body', contentHash: 'v2' },
+            }),
+          );
+          await new Promise((resolve) => setTimeout(resolve, 15));
+        });
+      }
+      if (transition === 'disconnect') {
+        await act(async () => {
+          await ctxRef.disconnectPlatform();
+        });
+      }
+      await act(async () => {
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+      const renderedRemote = Boolean(ctxRef.pageBrief?.relatedNotes?.some((item) => item.id === 'remote'));
+      assert.equal(renderedRemote, transition === 'connected', `transition=${transition} renderedRemote=${renderedRemote}`);
+    } finally {
+      await act(async () => root.unmount());
+    }
   }
+  if (prevChrome === undefined) delete globalThis.chrome;
+  else globalThis.chrome = prevChrome;
+  await readerStore.clearAll();
+  cleanup();
 });
 
 test('session restoration recovers explicit radar and marks stale sessions without focusing old anchors', async () => {
@@ -1640,7 +1802,7 @@ test('a model list that resolves after a newer settings action keeps consistent 
               flavor: 'standalone',
               onboardingOpen: false,
               activeTab: 'settings',
-              provider: { providerKind: 'openai', baseUrl: 'http://localhost:11434/v1', model: 'local-test-chat', apiKey: '' },
+              provider: { providerKind: 'custom', baseUrl: 'http://localhost:11434/v1', model: 'local-test-chat', apiKey: '' },
             },
           },
           React.createElement(SettingsView),
@@ -1648,18 +1810,31 @@ test('a model list that resolves after a newer settings action keeps consistent 
       );
     });
     const fetchBtn = dom.document.querySelector('[data-testid="settings-discover-models-btn"]');
+    const urlInput = dom.document.querySelector('[data-testid="settings-provider-url"]');
     assert.ok(fetchBtn);
-    let fetchPromise;
+    assert.ok(urlInput);
     await act(async () => {
       fetchBtn.click();
-      fetchPromise = Promise.resolve();
+      await Promise.resolve();
     });
+    // Trigger a newer settings action (changing provider endpoint) BEFORE the slow /models response resolves
     await act(async () => {
-      releaseModels(Response.json({ data: [{ id: 'local-test-chat-alt' }] }));
-      await fetchPromise;
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      urlInput.dispatchEvent(new dom.window.Event('focusin', { bubbles: true }));
+      const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')?.set;
+      if (setter) setter.call(urlInput, 'https://newer.provider.test/v1');
+      else urlInput.value = 'https://newer.provider.test/v1';
+      urlInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      urlInput.dispatchEvent(new dom.window.Event('keyup', { bubbles: true }));
+      urlInput.dispatchEvent(new dom.window.Event('focusout', { bubbles: true }));
+    });
+    assert.equal(urlInput.value, 'https://newer.provider.test/v1');
+    await act(async () => {
+      releaseModels(Response.json({ data: [{ id: 'stale-model-from-old-url' }] }));
+      await new Promise((resolve) => setTimeout(resolve, 15));
     });
     const modelInput = dom.document.querySelector('[data-testid="settings-model-input"]');
+    const selectEl = dom.document.querySelector('[data-testid="settings-model-select"]');
+    assert.equal(Boolean(selectEl), false, 'stale model list resolving after URL change must not render into Settings');
     assert.equal(modelInput.value, 'local-test-chat');
   } finally {
     await act(async () => root.unmount());

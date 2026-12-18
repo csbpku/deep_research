@@ -59,8 +59,11 @@ try {
   await panel.locator('[data-testid="composer-stop-btn"]').waitFor({ state: 'visible' });
   await panel.locator('[data-testid="composer-model-btn"]').click();
   await panel.locator('[data-testid="composer-model-popover"]').waitFor({ state: 'visible' });
-  assert.ok(await panel.locator('[data-testid="composer-stop-btn"]').isVisible(), 'opening the model popover does not stop a running answer');
-  await panel.keyboard.press('Escape');
+  const altModelOption = panel.locator('[data-testid="composer-model-popover"] button[data-model-id="local-test-chat-alt"]');
+  await altModelOption.waitFor({ state: 'visible' });
+  await altModelOption.click();
+  await panel.locator('[data-testid="composer-model-btn"]').filter({ hasText: 'local-test-chat-alt' }).waitFor();
+  assert.ok(await panel.locator('[data-testid="composer-stop-btn"]').isVisible(), 'switching the next model does not stop a running answer');
   // A real selection event used to abort this request.
   await fixture.evaluate(() => { const p = document.querySelectorAll('p')[1]; const range = document.createRange(); range.selectNodeContents(p); const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range); p.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); });
   await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('选段'), null, { timeout: 10_000 });
@@ -83,13 +86,18 @@ try {
   const backgroundType = await panel.locator('[data-testid^="evidence-drawer-"] .r-evidence-text').first().evaluate(el => { const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.lineHeight]; });
   assert.ok(backgroundType[0] === responseType[0], 'evidence drawer and live response share the same font family');
   const sectionColors = await panel.locator('[data-testid^="evidence-drawer-"] .r-evidence-label').evaluateAll(labels => labels.map(el => ({ tone: el.dataset.tone, color: getComputedStyle(el).color })));
-  assert.ok(new Set(sectionColors.map(s => s.color)).size >= 3, 'each labeled section has a distinct heading color');
+  assert.equal(new Set(sectionColors.map(s => s.color)).size, 4, 'each labeled section has a distinct heading color');
   await panel.locator('[data-testid^="evidence-toggle-"]').first().click();
   await panel.locator('[data-testid^="evidence-drawer-"]').waitFor({ state: 'detached' });
 
   const answerRequests = requests.filter(r => r.stream);
   assert.equal(answerRequests.length, 1, 'reopening panel does not restart the answer');
   assert.equal(answerRequests[0].model, 'local-test-chat', 'the running request retains its original model');
+  await panel.locator('[data-testid="composer-model-btn"]').filter({ hasText: 'local-test-chat-alt' }).waitFor();
+  await panel.locator('[data-testid="composer-input"]').fill('Follow up with the switched model.');
+  await panel.locator('[data-testid="composer-send-btn"]').click();
+  await panel.waitForFunction(() => document.querySelectorAll('[data-testid^="turn-answer-"]').length >= 2, null, { timeout: 15_000 });
+  assert.equal(requests.filter(r => r.stream).at(-1).model, 'local-test-chat-alt', 'follow-up question uses the newly selected Composer model');
   const translated = fixture.locator('[data-deep-research-translation-for]').first();
   const blockId = await translated.getAttribute('data-deep-research-translation-for');
   await worker.evaluate(() => {
@@ -187,7 +195,7 @@ try {
   await panel.locator('[data-testid^="library-resume-"]').first().click();
   await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible' });
   await panel.locator('[data-testid="chat-stream"]').filter({ hasText: 'Queues protect memory' }).waitFor();
-  assert.equal(requests.filter(r => r.stream).length, 2, 'history does not replay a stopped or completed answer');
+  assert.equal(requests.filter(r => r.stream).length, 3, 'history does not replay a stopped or completed answer');
   await panel.locator('[data-testid="topchrome-settings-btn"]').click();
   await panel.locator('[data-testid="settings-view"]').waitFor({ state: 'visible' });
   await panel.screenshot({path: root+'/settings.png'});

@@ -147,6 +147,13 @@ export function ContextRibbon() {
                 <div className="r-drawer-list">
                   {pageNotes.map((item) => {
                     const anchor = 'anchor' in item ? item.anchor : undefined;
+                    const docVersion =
+                      ('documentVersion' in item ? item.documentVersion : undefined) ??
+                      ('document' in item ? (item as any).document?.version : undefined) ??
+                      null;
+                    const isOlderVersion = Boolean(
+                      docVersion && pageContext?.contentHash && docVersion !== pageContext.contentHash,
+                    );
                     return (
                       <button
                         key={item.id}
@@ -160,7 +167,14 @@ export function ContextRibbon() {
                           }
                         }}
                       >
-                        <span className="r-drawer-note-title">{item.title || t('未命名摘录')}</span>
+                        <span className="r-drawer-note-title">
+                          {item.title || t('未命名摘录')}
+                          {isOlderVersion && (
+                            <span className="r-drawer-match-badge" style={{ marginLeft: 6 }}>
+                              {t('旧版本')}
+                            </span>
+                          )}
+                        </span>
                         <span className="r-drawer-note-action">
                           {anchor?.quote ? t('定位') : t('查看')}
                           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">

@@ -82,6 +82,17 @@ async function layoutReport(page, name) {
         ? [{ id: element.getAttribute('data-testid') || element.id || element.tagName, tag: element.tagName, type: element.getAttribute('type') }]
         : [];
     });
+    const smallTargets = controls.flatMap((element) => {
+      const hitTarget = element instanceof HTMLInputElement
+        && ['checkbox', 'radio'].includes(element.type)
+        && element.labels?.length
+        ? element.labels[0]
+        : element;
+      const rect = hitTarget.getBoundingClientRect();
+      return rect.width < 24 || rect.height < 24
+        ? [{ id: element.getAttribute('data-testid') || element.id || element.textContent?.trim() || element.tagName, width: rect.width, height: rect.height }]
+        : [];
+    });
     return {
       state: stateName,
       viewport: { width: innerWidth, height: innerHeight },
@@ -89,11 +100,12 @@ async function layoutReport(page, name) {
       bodyWidth: document.body.scrollWidth,
       overflowX: document.documentElement.scrollWidth > innerWidth + 1 || document.body.scrollWidth > innerWidth + 1,
       clippedControls,
+      smallTargets,
       unlabeledControls,
       scheme: document.querySelector('main.r-shell')?.getAttribute('data-reader-scheme') || document.documentElement.dataset.readerScheme || 'light',
     };
   }, name);
-  if (report.overflowX || report.clippedControls.length > 0 || report.unlabeledControls.length > 0) {
+  if (report.overflowX || report.clippedControls.length > 0 || report.smallTargets.length > 0 || report.unlabeledControls.length > 0) {
     throw new Error(`visual layout assertion failed: ${JSON.stringify(report)}`);
   }
   return report;

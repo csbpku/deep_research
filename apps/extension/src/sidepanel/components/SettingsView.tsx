@@ -92,8 +92,23 @@ export function SettingsView() {
   const [platformOriginInput, setPlatformOriginInput] = useState<string>(account.origin || '');
   const [confirmClearData, setConfirmClearData] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const discoverSeqRef = useRef(0);
+  const discoverAbortRef = useRef<AbortController | null>(null);
+
+  const cancelModelDiscovery = () => {
+    discoverSeqRef.current += 1;
+    discoverAbortRef.current?.abort();
+    discoverAbortRef.current = null;
+    setDiscovering(false);
+  };
+
+  useEffect(() => () => {
+    discoverSeqRef.current += 1;
+    discoverAbortRef.current?.abort();
+  }, []);
 
   useEffect(() => {
+    cancelModelDiscovery();
     if (!provider) {
       setProviderKind('openai');
       setBaseUrl(findProvider('openai')?.baseUrl || '');
@@ -131,6 +146,7 @@ export function SettingsView() {
   );
 
   const handleProviderChange = (nextKind: string) => {
+    cancelModelDiscovery();
     setProviderKind(nextKind);
     const catalogItem = findProvider(nextKind);
     setBaseUrl(catalogItem?.baseUrl || '');
@@ -140,10 +156,18 @@ export function SettingsView() {
 
   const handleDiscoverModels = async () => {
     if (discovering) return;
+    const seq = ++discoverSeqRef.current;
+    discoverAbortRef.current?.abort();
+    const controller = new AbortController();
+    discoverAbortRef.current = controller;
     setDiscovering(true);
     setProviderStatus({ tone: 'idle', text: t('正在读取模型列表…') });
     try {
-      const list = await discoverProviderModels({ providerKind, baseUrl, apiKey, model });
+      const list = await discoverProviderModels(
+        { providerKind, baseUrl, apiKey, model },
+        { signal: controller.signal },
+      );
+      if (discoverSeqRef.current !== seq) return;
       setDiscoveredModels(list);
       if (!model && list[0]?.id) {
         setModel(list[0].id);
@@ -153,12 +177,16 @@ export function SettingsView() {
         text: t('已读取 {0} 个模型。', list.length),
       });
     } catch (error) {
+      if (discoverSeqRef.current !== seq) return;
       setProviderStatus({
         tone: 'error',
         text: error instanceof Error ? error.message : t('读取模型列表失败'),
       });
     } finally {
-      setDiscovering(false);
+      if (discoverSeqRef.current === seq) {
+        setDiscovering(false);
+        discoverAbortRef.current = null;
+      }
     }
   };
 
@@ -424,7 +452,11 @@ export function SettingsView() {
               data-testid="settings-provider-url"
               className="r-input"
               value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
+              onChange={(e) => {
+                cancelModelDiscovery();
+                setDiscoveredModels([]);
+                setBaseUrl(e.target.value);
+              }}
               placeholder="https://api.example.com/v1"
             />
           </div>

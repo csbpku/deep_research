@@ -640,6 +640,16 @@ export function LibraryView() {
                           >
                             {t('定位原文')}
                           </button>
+                          {capabilities.remoteKnowledgeSync && account.connected && item.source === 'local' && (
+                            <button
+                              type="button"
+                              data-testid={`library-retry-sync-${item.id}`}
+                              className="r-turn-action-btn"
+                              onClick={() => void updateKnowledgeNote(item.id, item.note, item.tags)}
+                            >
+                              {t('重试同步')}
+                            </button>
+                          )}
                           <button
                             type="button"
                             data-testid={`library-edit-${item.id}`}

@@ -50,7 +50,11 @@ let annotationApplySeq = 0;
 const BLOCK_BOUNDARY_SELECTOR =
   'h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,td,th,dt,dd,figcaption,caption,div,section,article,aside,header,footer';
 
-function rangeForQuoteInElements(elements: Element[], quote: string): Range | null {
+function rangeForQuoteInElements(
+  elements: Element[],
+  quote: string,
+  anchor?: Pick<AnchorPayload, 'prefix' | 'suffix'> | null,
+): Range | null {
   const textNodes: Array<{ node: Text; start: number; end: number }> = [];
   const showText = typeof NodeFilter !== 'undefined' ? NodeFilter.SHOW_TEXT : 4;
   let body = '';
@@ -78,20 +82,47 @@ function rangeForQuoteInElements(elements: Element[], quote: string): Range | nu
       textNodes.push({ node: node as Text, start: startOffset, end: body.length });
     }
   }
-  let start = body.indexOf(quote);
-  let end = start >= 0 ? start + quote.length : -1;
-  if (start < 0) {
+  const occurrences: Array<{ start: number; end: number }> = [];
+  let searchFrom = 0;
+  while (searchFrom <= body.length - quote.length) {
+    const pos = body.indexOf(quote, searchFrom);
+    if (pos < 0) break;
+    occurrences.push({ start: pos, end: pos + quote.length });
+    searchFrom = pos + 1;
+  }
+  if (occurrences.length === 0) {
     const normalized = normalizedTextWithMap(body);
     const normalizedQuote = clean(quote);
-    const normalizedStart = normalized.text.indexOf(normalizedQuote);
-    if (normalizedStart < 0) return null;
-    const normalizedEnd = normalizedStart + normalizedQuote.length - 1;
-    const mappedStart = normalized.offsets[normalizedStart];
-    const mappedEnd = normalized.offsets[normalizedEnd];
-    if (mappedStart === undefined || mappedEnd === undefined) return null;
-    start = mappedStart;
-    end = mappedEnd + 1;
+    let normSearch = 0;
+    while (normSearch <= normalized.text.length - normalizedQuote.length) {
+      const normalizedStart = normalized.text.indexOf(normalizedQuote, normSearch);
+      if (normalizedStart < 0) break;
+      const normalizedEnd = normalizedStart + normalizedQuote.length - 1;
+      const mappedStart = normalized.offsets[normalizedStart];
+      const mappedEnd = normalized.offsets[normalizedEnd];
+      if (mappedStart !== undefined && mappedEnd !== undefined) {
+        occurrences.push({ start: mappedStart, end: mappedEnd + 1 });
+      }
+      normSearch = normalizedStart + 1;
+    }
   }
+  if (occurrences.length === 0) return null;
+  let chosen = occurrences[0]!;
+  if (occurrences.length > 1 && (anchor?.prefix || anchor?.suffix)) {
+    const prefix = clean(anchor.prefix || '');
+    const suffix = clean(anchor.suffix || '');
+    const narrowed = occurrences.filter((occ) => {
+      const before = clean(body.slice(Math.max(0, occ.start - 120), occ.start));
+      const after = clean(body.slice(occ.end, occ.end + 120));
+      return (
+        (!prefix || before.includes(prefix.slice(-40))) &&
+        (!suffix || after.includes(suffix.slice(0, 40)))
+      );
+    });
+    if (narrowed.length !== 1) return null;
+    chosen = narrowed[0]!;
+  }
+  const { start, end } = chosen;
   if (start < 0 || end <= start) return null;
   const locate = (offset: number, isEnd: boolean) => {
     for (const item of textNodes) {
@@ -195,7 +226,7 @@ function resolveMultiBlockAnchorRange(
   const chosen = narrowed[0];
   if (!chosen) return { error: t('原文已变化，无法准确定位') };
   const spanNodes = entries.slice(chosen.startIdx, chosen.endIdx + 1).map((entry) => entry.node);
-  const range = rangeForQuoteInElements(spanNodes, quote);
+  const range = rangeForQuoteInElements(spanNodes, quote, anchor);
   if (!range) return { error: t('原文存在多个可能位置，无法安全定位') };
   return { target: spanNodes[0] as HTMLElement, range };
 }
@@ -273,7 +304,7 @@ export async function resolveAnchorRange(
     };
   }
   const target = candidates[0] as HTMLElement;
-  const range = rangeForQuoteInElements([target], quote);
+  const range = rangeForQuoteInElements([target], quote, anchor);
   if (!range) return { error: t('原文存在多个可能位置，无法安全定位') };
   return { target, range };
 }
