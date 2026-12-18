@@ -33,10 +33,9 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Annotated, Any, cast
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
 
 import structlog
 import httpx
@@ -91,6 +90,20 @@ from ai_engine.llm.token_budget import (
     settle_llm_tokens,
 )
 from ai_engine.text_chunking import count_text_tokens, split_text_by_token_budget
+from ai_engine.settings import settings
+from ai_engine.server.workers import (
+    RADAR_DEFAULT_TIER_MINUTES as _RADAR_DEFAULT_TIER_MINUTES,  # noqa: F401
+    build_worker_specs,
+    enrichment_recovery_interval_seconds as _enrichment_recovery_interval_seconds,  # noqa: F401
+    enrichment_worker_count as _enrichment_worker_count,  # noqa: F401
+    llm_recovery_interval_seconds as _llm_recovery_interval_seconds,  # noqa: F401
+    llm_recovery_limit as _llm_recovery_limit,  # noqa: F401
+    radar_polling_interval_minutes as _radar_polling_interval_minutes,  # noqa: F401
+    radar_tiered_sync_loop as _radar_tiered_sync_loop,  # noqa: F401
+    seconds_until_next_radar_window as _seconds_until_next_radar_window,  # noqa: F401
+    start_background_workers,
+    stop_background_workers,
+)
 
 load_dotenv()
 
@@ -194,11 +207,25 @@ def _is_idempotency_replay(existing: JobRowView | None, requested_job_id: str) -
 # ──────────────────────────────────────────────────────────────────────
 
 
+async def _run_ai_job_once(
+    store: JobStore,
+    adapter: ResearchEngineAdapter,
+    worker_id: str,
+) -> Any:
+    async with _run_gate():
+        return await run_one_available_job(
+            store=store,
+            adapter=adapter,
+            worker_id=worker_id,
+            draft_factory=_make_draft_factory(store),
+        )
+
+
 @asynccontextmanager
 async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     structlog.get_logger("ai_engine.server").info(
         "ai-engine.boot",
-        extra={"adapter": os.environ.get("AI_ENGINE_ADAPTER", "direct")},
+        extra={"adapter": settings.api.adapter},
     )
     # W2 review 修正:process-level store singleton,所有 endpoint / 后台
     # task 共享同一个 instance。否则每次请求新建,POST 写进去的 job 在
@@ -211,22 +238,7 @@ async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     # Start the process-level DB pool once. Radar routes and the share
     # submission worker reuse this pool; HTTP handlers only enqueue work.
     from ai_engine.job_runner.db_store import DbJobStore
-    share_worker_task: asyncio.Task[None] | None = None
-    ai_job_worker_task: asyncio.Task[None] | None = None
-    fact_review_worker_task: asyncio.Task[None] | None = None
-    import_worker_task: asyncio.Task[None] | None = None
-    radar_sync_task: asyncio.Task[None] | None = None
-    submission_task: asyncio.Task[None] | None = None
-    personal_knowledge_index_task: asyncio.Task[None] | None = None
-    topic_proposal_task: asyncio.Task[None] | None = None
-    topic_synth_task: asyncio.Task[None] | None = None
-    topic_issue_task: asyncio.Task[None] | None = None
-    enrichment_recovery_task: asyncio.Task[None] | None = None
-    llm_recovery_task: asyncio.Task[None] | None = None
-    render_review_task: asyncio.Task[None] | None = None
-    review_reconciliation_task: asyncio.Task[None] | None = None
-    evidence_reconciliation_task: asyncio.Task[None] | None = None
-    reaper_task: asyncio.Task[None] | None = None
+    worker_tasks: list[asyncio.Task[None]] = []
     audit_writer: UsageAuditWriter | None = None
     reset_llm_runtime: Callable[[], None] | None = None
     # asyncio tasks can start immediately, so publish the adapter before any
@@ -249,121 +261,21 @@ async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
             import_stale_seconds=app_instance.state.import_store.stale_heartbeat_seconds)
         app_instance.state.worker_wakeups = wakeups
         await wakeups.start()
-        reaper_task = asyncio.create_task(_unified_reaper_loop(app_instance), name="lease-reaper")
-        if os.environ.get("SHARE_WORKER_ENABLED", "1") == "1":
-            share_worker_task = asyncio.create_task(
-                _share_submission_worker_loop(app_instance),
-                name="share-submission-worker",
-            )
-        if os.environ.get("AI_JOB_WORKER_ENABLED", "1") == "1":
-            ai_job_worker_task = asyncio.create_task(
-                _ai_job_worker_loop(app_instance),
-                name="ai-job-worker",
-            )
-        if os.environ.get("FACT_REVIEW_WORKER_ENABLED", "1") == "1":
-            fact_review_worker_task = asyncio.create_task(
-                _fact_review_worker_loop(app_instance),
-                name="fact-review-worker",
-            )
-        if os.environ.get("EVIDENCE_RECONCILIATION_ENABLED", "1") == "1":
-            evidence_reconciliation_task = asyncio.create_task(
-                _evidence_reconciliation_loop(app_instance),
-                name="evidence-reconciliation-worker",
-            )
-        if os.environ.get("IMPORT_WORKER_ENABLED", "1") == "1":
-            import_worker_task = asyncio.create_task(
-                _import_worker_loop(app_instance),
-                name="content-import-worker",
-            )
-        if os.environ.get("RADAR_SYNC_CRON_ENABLED", "1") == "1":
-            radar_sync_task = asyncio.create_task(
-                _radar_sync_loop(app_instance),
-                name="radar-sync-cron",
-            )
-        from ai_engine.radar.runtime_flags import radar_enrichment_enabled
-
-        enrichment_enabled = radar_enrichment_enabled()
-        if enrichment_enabled and os.environ.get("RADAR_ENRICHMENT_RECOVERY_ENABLED", "1") == "1":
-            enrichment_recovery_task = asyncio.create_task(
-                _enrichment_recovery_loop(app_instance),
-                name="radar-enrichment-recovery",
-            )
-        if enrichment_enabled and os.environ.get("LLM_RECOVERY_ENABLED", "1") == "1":
-            llm_recovery_task = asyncio.create_task(
-                _llm_recovery_loop(app_instance),
-                name="llm-recovery",
-            )
-        # Browser-reading radar rows intentionally stop after metadata
-        # discovery. Do not even start the legacy content/render review
-        # workers in that mode; their queries are guarded too, but avoiding
-        # the workers makes the migration boundary explicit and observable.
-        if enrichment_enabled and os.environ.get("RADAR_RENDER_REVIEW_ENABLED", "1") == "1":
-            render_review_task = asyncio.create_task(
-                _render_review_loop(app_instance),
-                name="radar-render-review",
-            )
-        if enrichment_enabled and os.environ.get("RADAR_REVIEW_RECONCILIATION_ENABLED", "1") == "1":
-            review_reconciliation_task = asyncio.create_task(
-                _review_reconciliation_loop(app_instance),
-                name="radar-review-reconciliation",
-            )
-        # P1-B: submission worker
-        if os.environ.get("SUBMISSION_WORKER_ENABLED", "1") == "1":
-            submission_task = asyncio.create_task(
-                _submission_worker_loop(app_instance),
-                name="radar-submission-worker",
-            )
-        # P1-D: existing topics refresh after the radar pipeline; proposal
-        # generation is a separate daily cron for Admin review only.
-        if os.environ.get("TOPIC_PROPOSAL_ENABLED", "1") == "1":
-            topic_proposal_task = asyncio.create_task(
-                _topic_proposal_loop(app_instance),
-                name="radar-topic-proposals",
-            )
-        # Synthesis remains a separate five-minute worker.
-        if os.environ.get("TOPIC_SYNTHESIS_ENABLED", "1") == "1":
-            topic_synth_task = asyncio.create_task(
-                _topic_synthesis_loop(app_instance),
-                name="radar-topic-synthesis",
-            )
-        if os.environ.get("TOPIC_ISSUE_ENABLED", "1") == "1":
-            topic_issue_task = asyncio.create_task(
-                _topic_issue_loop(app_instance),
-                name="radar-topic-issues",
-            )
-        from ai_engine.personal_knowledge_index import personal_knowledge_index_enabled
-
-        if personal_knowledge_index_enabled():
-            from ai_engine.personal_knowledge_index import personal_knowledge_index_worker_loop
-
-            personal_knowledge_index_task = asyncio.create_task(
-                personal_knowledge_index_worker_loop(store.pool),
-                name="personal-knowledge-index-worker",
-            )
+        worker_specs = build_worker_specs(
+            app_instance,
+            run_ai_job_once=_run_ai_job_once,
+            review_one_item=_review_one_item,
+        )
+        worker_tasks = start_background_workers(worker_specs)
     from ai_engine.blocking import parser_scheduler
 
     with parser_scheduler():
         try:
             yield
         finally:
-            workers = [task for task in (
-                share_worker_task, ai_job_worker_task, fact_review_worker_task,
-                evidence_reconciliation_task, import_worker_task, radar_sync_task,
-                submission_task, topic_proposal_task, topic_synth_task, topic_issue_task,
-                personal_knowledge_index_task, enrichment_recovery_task, llm_recovery_task,
-                render_review_task, review_reconciliation_task, reaper_task,
-            ) if task is not None]
             # Stop every producer before draining audits, including siblings of
             # a worker which already failed. Never let one failure skip cleanup.
-            for task in workers:
-                task.cancel()
-            outcomes = await asyncio.gather(*workers, return_exceptions=True)
-            for task, outcome in zip(workers, outcomes, strict=True):
-                if isinstance(outcome, Exception):
-                    structlog.get_logger("ai_engine.server").warning(
-                        "ai-engine.worker.shutdown_failed", worker=task.get_name(),
-                        error_type=type(outcome).__name__,
-                    )
+            await stop_background_workers(worker_tasks)
             if isinstance(store, DbJobStore):
                 try:
                     from ai_engine.radar.enrichment_worker import release_enrichment_leases
@@ -401,70 +313,6 @@ async def _lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
 import os  # noqa: E402  (kept here to keep import block visually grouped)
 
 
-async def _share_submission_worker_loop(app_instance: FastAPI) -> None:
-    """Poll frozen share_submissions without blocking request handlers."""
-    from ai_engine.share_submission_worker import run_one_share_submission
-
-    while True:
-        try:
-            result = await run_one_share_submission(
-                app_instance.state.db_pool,
-                app_instance.state.adapter,
-                worker_id=f"share-{os.getpid()}",
-            )
-            if result is None:
-                await app_instance.state.worker_wakeups.wait("share")
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            structlog.get_logger("ai_engine.share_submission").error(
-                "ai-engine.share_submission.loop_failed",
-                error_type=type(exc).__name__,
-            )
-            await app_instance.state.worker_wakeups.wait("share")
-
-
-async def _ai_job_worker_loop(app_instance: FastAPI) -> None:
-    """Poll ai_research_jobs every 1s, acquire+run one job at a time.
-
-    Mirrors share_submission loop — single acquire+run per iteration;
-    returns after each job so failures never block the entire queue.
-    """
-    store: JobStore = app_instance.state.job_store
-    adapter: ResearchEngineAdapter = app_instance.state.adapter
-    logger = structlog.get_logger("ai_engine.worker")
-    wid = f"ai-worker-{os.getpid()}"
-    while True:
-        try:
-            await store.open()
-            async with _run_gate():
-                outcome = await run_one_available_job(
-                    store=store,
-                    adapter=adapter,
-                    worker_id=wid,
-                    draft_factory=_make_draft_factory(store),
-                )
-            if outcome is None:
-                await app_instance.state.worker_wakeups.wait("ai")
-            else:
-                logger.info(
-                    "ai-engine.worker.done",
-                    job_id=outcome.job_id,
-                    final_status=outcome.final_status,
-                    cost_cents=outcome.cost.cost_cents,
-                )
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            logger.warning(
-                "ai-engine.worker.loop_failed",
-                exc_info=True,
-                error_type=type(exc).__name__,
-                error_message=str(exc)[:300],
-            )
-            await app_instance.state.worker_wakeups.wait("ai")
-
-
 def _fact_review_timeout_seconds(report_chars: int = 0) -> int:
     """Bound one independent review attempt; it must not hold the job queue.
 
@@ -473,10 +321,7 @@ def _fact_review_timeout_seconds(report_chars: int = 0) -> int:
     the review off mid-batch (``review_unavailable``) even though every model
     call succeeded.
     """
-    try:
-        base = int(os.environ.get("FACT_REVIEW_TIMEOUT_SECONDS", "300"))
-    except (TypeError, ValueError):
-        base = 300
+    base = settings.research.fact_review_timeout_base_seconds
     scaled = base + max(0, report_chars) // 30
     return min(max(scaled, 30), 1500)
 
@@ -868,643 +713,12 @@ async def _review_one_item(store: JobStore, work: ReviewWorkItem) -> None:
             await heartbeat_task
 
 
-async def _fact_review_worker_loop(app_instance: FastAPI) -> None:
-    """Recover and process review work independently from research jobs."""
-    store: JobStore = app_instance.state.job_store
-    review_logger = structlog.get_logger("ai_engine.fact_review")
-    worker_id = f"fact-review-{os.getpid()}"
-    while True:
-        try:
-            await store.open()
-            work = await store.claim_next_review(worker_id)
-            if work is None:
-                await app_instance.state.worker_wakeups.wait("review")
-                continue
-            await _review_one_item(store, work)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            review_logger.warning(
-                "ai-engine.fact-review.loop_failed",
-                exc_info=True,
-                error_type=type(exc).__name__,
-            )
-            await app_instance.state.worker_wakeups.wait("review")
-
-
-async def _import_worker_loop(app_instance: FastAPI) -> None:
-    """Import queue uses the process pool and unified lease recovery."""
-    from ai_engine.import_worker import run_one_import_job
-
-    while True:
-        try:
-            job_id = await run_one_import_job(
-                app_instance.state.import_store, worker_id=f"import-{os.getpid()}",
-            )
-            if job_id is None:
-                await app_instance.state.worker_wakeups.wait("import")
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            structlog.get_logger("ai_engine.import_worker").warning(
-                "ai-engine.import_worker.loop_failed", exc_info=True,
-            )
-            await app_instance.state.worker_wakeups.wait("import")
-
-
-async def _unified_reaper_loop(app_instance: FastAPI) -> None:
-    """One cheap idle check; isolate existing recovery steps when work exists."""
-    while True:
-        try:
-            async with app_instance.state.db_pool.connection() as conn:
-                row = await (await conn.execute('''SELECT
-                    EXISTS (SELECT 1 FROM ai_research_jobs WHERE status = 'running'
-                            AND "leaseExpiresAt" < now()) AS ai,
-                    EXISTS (SELECT 1 FROM content_import_jobs WHERE status = 'running'
-                            AND ("leaseExpiresAt" < now() OR "heartbeatAt" < now() -
-                                 (%s * interval '1 second'))) AS imports''',
-                    (app_instance.state.import_store.stale_heartbeat_seconds,),
-                )).fetchone()
-            if row and row["ai"]:
-                await app_instance.state.job_store.reap_expired_leases()
-            if row and row["imports"]:
-                await app_instance.state.import_store.reap_expired_leases()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            structlog.get_logger("ai_engine.reaper").warning("reaper.failed", exc_info=True)
-        await app_instance.state.worker_wakeups.wait("reaper")
-
-
-def _seconds_until_next_radar_window(
-    schedule: str,
-    tz: ZoneInfo,
-    *,
-    now: datetime | None = None,
-) -> float:
-    """Seconds until the next daily HH:MM window in ``tz`` (Asia/Shanghai)."""
-    try:
-        hour_s, _, minute_s = schedule.partition(":")
-        hour = int(hour_s)
-        minute = int(minute_s)
-        if not (0 <= hour <= 23 and 0 <= minute <= 59):
-            raise ValueError
-    except ValueError:
-        hour, minute = 8, 0
-    now = now or datetime.now(tz)
-    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if target <= now:
-        target += timedelta(days=1)
-    return (target - now).total_seconds()
-
-
-# P1.6: tiered polling intervals.
-# Per-source-type default cadence (minutes) — overrides live in
-# radar_sources.config["pollingIntervalMinutes"] when set, otherwise the
-# tier default applies. ``hot`` is reserved for sources that benefit from
-# sub-hour freshness (HN Algolia, vendor news, vendor changelogs);
-# ``mid`` covers arXiv + community feeds; curated GitHub repositories are
-# intentionally polled less often because their detail view has an explicit
-# Zread refresh action.
-_RADAR_DEFAULT_TIER_MINUTES: dict[str, int] = {
-    "hackernews": 30,
-    "hn_algolia": 30,
-    "vendor_news": 60,
-    "vendor_changelog": 60,
-    "rss": 60,
-    "huggingface_papers": 30,
-    "huggingface_models": 120,
-    "openreview": 60,
-    "arxiv": 60,
-    "devto": 120,
-    "lobsters": 120,
-    "reddit": 120,
-    "github": 30,
-    "github_trending": 30,
-    "github_topic_search": 120,
-    "producthunt": 240,
-    "sitemap_watch": 360,
-    "wechat": 360,
-}
-
-
-def _radar_polling_interval_minutes(source_type: str, config: Mapping[str, Any]) -> int:
-    """Pick the smallest positive interval allowed for a source.
-
-    Order of precedence:
-        1. explicit ``pollingIntervalMinutes`` in the radar_sources.config
-        2. tier default keyed by source_type
-        3. 60 minutes (one hour, the universal fallback)
-    """
-    raw = config.get("pollingIntervalMinutes")
-    try:
-        explicit = int(raw) if raw is not None else None
-    except (TypeError, ValueError):
-        explicit = None
-    if explicit is not None and explicit > 0:
-        return max(5, min(explicit, 24 * 60))
-    return _RADAR_DEFAULT_TIER_MINUTES.get(source_type, 60)
-
-
-async def _radar_tiered_sync_loop(app_instance: FastAPI) -> None:
-    """P1.6: per-source polling cadence.
-
-    Replaces the previous single-shot daily loop. Every ``RADAR_TICK_SECONDS``
-    (default 60) we wake, query ``radar_sources`` for sources whose next-fire
-    moment has arrived, and run only those. The cron-time ``RADAR_SYNC_CRON_TIME``
-    stays as a once-a-day forced full sweep so the system always catches up
-    even if the loop wedged.
-
-    Concurrency is the same as before (single asyncio.Lock; per-source fetcher
-    concurrency lives in the runner).
-    """
-    from ai_engine.radar.sync_endpoint import run_radar_sync_job
-
-    log = structlog.get_logger("ai_engine.radar")
-    tick_seconds = max(15.0, float(os.environ.get("RADAR_TICK_SECONDS", "60")))
-    daily_full_sync_time = os.environ.get("RADAR_SYNC_CRON_TIME", "08:00")
-    tz = ZoneInfo("Asia/Shanghai")
-    # Do not force a full sweep on every process restart. launchd can restart
-    # the worker during a dependency outage; initializing this two days in the
-    # past multiplied every restart into another full source fan-out. Each
-    # source's persisted lastSyncAt still determines whether it is due.
-    last_daily_full_sync = datetime.now(tz)
-    last_run_at_per_source: dict[str, datetime] = {}
-    consecutive_failures = 0
-
-    while True:
-        try:
-            await asyncio.sleep(tick_seconds)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.warning(
-                "ai-engine.radar.tiered_loop_tick_failed",
-                error_type=type(exc).__name__,
-            )
-            continue
-
-        now = datetime.now(tz)
-        due_source_ids: list[str] = []
-        try:
-            async with app_instance.state.db_pool.connection() as conn:
-                rows = await (
-                    await conn.execute(
-                        'SELECT "id", "sourceType", "config", "lastSyncAt" '
-                        'FROM "radar_sources" WHERE "enabled" = true '
-                        'AND "autoPausedAt" IS NULL '
-                        'ORDER BY "createdAt" ASC'
-                    )
-                ).fetchall()
-            today_at_8am = now.replace(
-                hour=int(daily_full_sync_time.split(":")[0]),
-                minute=int(daily_full_sync_time.split(":")[1]),
-                second=0,
-                microsecond=0,
-            )
-            full_sync_overdue = (
-                last_daily_full_sync.date() < now.date()
-                or (last_daily_full_sync < today_at_8am <= now)
-            )
-
-            for row in rows:
-                raw_config = row.get("config") or {}
-                config = dict(raw_config) if isinstance(raw_config, dict) else {}
-                interval_minutes = _radar_polling_interval_minutes(
-                    str(row["sourceType"]), config
-                )
-                last_run = last_run_at_per_source.get(str(row["id"]))
-                last_sync = row.get("lastSyncAt")
-                anchor = last_run or (
-                    last_sync if isinstance(last_sync, datetime) else None
-                )
-                if anchor is None:
-                    due_source_ids.append(str(row["id"]))
-                    continue
-                if anchor.tzinfo is None:
-                    anchor = anchor.replace(tzinfo=tz)
-                if (now - anchor).total_seconds() >= interval_minutes * 60:
-                    due_source_ids.append(str(row["id"]))
-
-            # Force a full sweep at the configured daily window so any tier
-            # drift or missed loop iteration gets caught up.
-            if full_sync_overdue:
-                due_source_ids = [str(row["id"]) for row in rows]
-                last_daily_full_sync = now
-        except Exception as exc:
-            log.warning(
-                "ai-engine.radar.due_source_query_failed",
-                error_type=type(exc).__name__,
-            )
-            continue
-
-        # Stamp first so even a failed run still suppresses re-firing within
-        # the pollingIntervalMinutes window after we exit the loop body.
-        for source_id in due_source_ids:
-            last_run_at_per_source[source_id] = now
-
-        if not due_source_ids:
-            continue
-
-        try:
-            started = await run_radar_sync_job(
-                pool=app_instance.state.db_pool,
-                adapter=app_instance.state.adapter,
-                triggered_by="cron",
-                request_id=f"tiered-{uuid.uuid4()}",
-                source_ids=set(due_source_ids),
-                lock=getattr(app_instance.state, "radar_sync_lock", None),
-            )
-            if started is False:
-                # An active-run guard did no work. Keep due sources eligible
-                # so the next tick can reap a lease that expires meanwhile.
-                for source_id in due_source_ids:
-                    last_run_at_per_source.pop(source_id, None)
-            consecutive_failures = 0
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            # Log with full message + traceback so future regressions
-            # don't show up as a 5-line structlog entry with no context.
-            log.warning(
-                "ai-engine.radar.tiered_job_failed",
-                error_type=type(exc).__name__,
-                error_message=str(exc)[:500],
-                sources=len(due_source_ids),
-                consecutive_failures=consecutive_failures + 1,
-            )
-            log.error(
-                "ai-engine.radar.tiered_job_traceback",
-                exc_info=exc,
-            )
-            consecutive_failures += 1
-            if consecutive_failures >= 5:
-                log.error(
-                    "ai-engine.radar.tiered_job_persistent",
-                    note="5+ consecutive failures — investigate scheduler health",
-                )
-
-
-async def _radar_sync_loop(app_instance: FastAPI) -> None:
-    """Scheduled radar sync → enrichment at 08:00 Asia/Shanghai.
-
-    Controlled by ``RADAR_SYNC_CRON_ENABLED`` (default 1 when a real DB pool
-    is present) and ``RADAR_SYNC_CRON_TIME`` (default "08:00"). The shared
-    ``radar_sync_lock`` prevents overlap with an admin-triggered sync.
-
-    Kept as a thin shim that delegates to ``_radar_tiered_sync_loop``; the
-    old name is preserved so historical ``lifespan`` callers stay valid.
-    """
-    await _radar_tiered_sync_loop(app_instance)
-
-
-def _llm_recovery_interval_seconds() -> float:
-    try:
-        return max(
-            300.0,
-            float(os.environ.get("LLM_RECOVERY_INTERVAL_SECONDS", "600")),
-        )
-    except (TypeError, ValueError):
-        return 600.0
-
-
-def _llm_recovery_limit() -> int:
-    try:
-        return max(1, int(os.environ.get("LLM_RECOVERY_LIMIT", "50")))
-    except (TypeError, ValueError):
-        return 50
-
-
-def _enrichment_recovery_interval_seconds() -> float:
-    try:
-        return max(
-            30.0,
-            float(os.environ.get("RADAR_ENRICHMENT_RECOVERY_INTERVAL_SECONDS", "60")),
-        )
-    except (TypeError, ValueError):
-        return 60.0
-
-
-def _enrichment_worker_count() -> int:
-    """Return the number of independent durable enrichment consumers."""
-    try:
-        return max(
-            1,
-            int(os.environ.get("RADAR_ENRICHMENT_CONCURRENCY", "2")),
-        )
-    except (TypeError, ValueError):
-        return 2
-
-
-async def _enrichment_recovery_loop(app_instance: FastAPI) -> None:
-    """Reclaim crashed enrichment leases independently of long source calls."""
-    from ai_engine.radar.enrichment_worker import recover_expired_enrichment_leases
-
-    interval = _enrichment_recovery_interval_seconds()
-    limit = _llm_recovery_limit()
-    log = structlog.get_logger("ai_engine.radar.enrichment_recovery")
-    log.info(
-        "ai-engine.radar.enrichment_recovery.started",
-        interval_seconds=interval,
-        limit=limit,
-    )
-    while True:
-        try:
-            recovered = await recover_expired_enrichment_leases(
-                app_instance.state.db_pool,
-                limit=limit,
-            )
-            if recovered:
-                log.info(
-                    "ai-engine.radar.enrichment_recovery.completed",
-                    recovered=recovered,
-                )
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.warning(
-                "ai-engine.radar.enrichment_recovery.failed",
-                error_type=type(exc).__name__,
-                error_message=str(exc)[:500],
-            )
-        try:
-            await asyncio.sleep(interval)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.warning(
-                "ai-engine.radar.enrichment_recovery.sleep_failed",
-                error_type=type(exc).__name__,
-            )
-
-
-async def _llm_recovery_loop(app_instance: FastAPI) -> None:
-    """Retry recoverable radar work after a temporary local/network outage.
-
-    A provider outage is not a content-quality decision.  The radar pipeline
-    therefore leaves score/enrichment work retryable, and this loop revisits a
-    bounded batch on a fixed cadence instead of waiting for the next source
-    publication.  The existing workers own the quality gates and per-call
-    retry/fallback policy.
-    """
-    from ai_engine.radar.candidate_postprocessor import score_missing_candidates
-    from ai_engine.radar.content_pending_recovery import (
-        recover_content_pending_candidates,
-    )
-    from ai_engine.radar.enrichment_worker import run_enrichment_for_pending
-
-    interval = _llm_recovery_interval_seconds()
-    limit = _llm_recovery_limit()
-    worker_count = _enrichment_worker_count()
-    consumer_idle_interval = min(
-        30.0,
-        _enrichment_recovery_interval_seconds(),
-    )
-    log = structlog.get_logger("ai_engine.llm_recovery")
-    log.info(
-        "ai-engine.llm_recovery.started",
-        interval_seconds=interval,
-        limit=limit,
-        enrichment_workers=worker_count,
-    )
-
-    stats = {"enriched": 0}
-    stats_lock = asyncio.Lock()
-
-    async def _enrichment_consumer(worker_index: int) -> None:
-        """Keep one durable claim slot busy without blocking its siblings."""
-        while True:
-            try:
-                completed_ids: list[str] = []
-                enriched = await run_enrichment_for_pending(
-                    app_instance.state.db_pool,
-                    limit=1,
-                    concurrency=1,
-                    completed_ids=completed_ids,
-                )
-                if enriched:
-                    rescored = await score_missing_candidates(
-                        app_instance.state.db_pool,
-                        limit=len(completed_ids),
-                        summary_ids=tuple(completed_ids),
-                        rescore=True,
-                    )
-                    async with stats_lock:
-                        stats["enriched"] += enriched
-                    log.info(
-                        "ai-engine.llm_recovery.enrichment_rescored",
-                        worker_index=worker_index,
-                        enriched=enriched,
-                        rescored=rescored,
-                    )
-                else:
-                    await asyncio.sleep(consumer_idle_interval)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                log.warning(
-                    "ai-engine.llm_recovery.enrichment_consumer_failed",
-                    worker_index=worker_index,
-                    error_type=type(exc).__name__,
-                    error_message=str(exc)[:500],
-                )
-                await asyncio.sleep(consumer_idle_interval)
-
-    consumers = [
-        asyncio.create_task(
-            _enrichment_consumer(index),
-            name=f"radar-enrichment-consumer-{index}",
-        )
-        for index in range(worker_count)
-    ]
-    try:
-        # Scoring is periodic work, while enrichment is a durable queue with
-        # independent consumers. A slow Zread/remote call must not hold the
-        # radar sync lock or prevent other source kinds from being claimed.
-        while True:
-            try:
-                lock = getattr(app_instance.state, "radar_sync_lock", None)
-                if lock is None:
-                    raise RuntimeError("radar sync lock is not initialized")
-                async with lock:
-                    content_recovery = await recover_content_pending_candidates(
-                        app_instance.state.db_pool,
-                    )
-                    scored = await score_missing_candidates(
-                        app_instance.state.db_pool,
-                        limit=limit,
-                    )
-                async with stats_lock:
-                    enriched = stats["enriched"]
-                    stats["enriched"] = 0
-                log.info(
-                    "ai-engine.llm_recovery.completed",
-                    interval_seconds=interval,
-                    limit=limit,
-                    scored=scored,
-                    enriched=enriched + content_recovery.enriched,
-                    content_recovery=content_recovery.to_dict(),
-                    rescored=0,
-                    enrichment_workers=worker_count,
-                )
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                log.warning(
-                    "ai-engine.llm_recovery.failed",
-                    error_type=type(exc).__name__,
-                    error_message=str(exc)[:500],
-                    interval_seconds=interval,
-                )
-            try:
-                await asyncio.sleep(interval)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                log.warning(
-                    "ai-engine.llm_recovery.sleep_failed",
-                    error_type=type(exc).__name__,
-                )
-    finally:
-        for consumer in consumers:
-            consumer.cancel()
-        await asyncio.gather(*consumers, return_exceptions=True)
-
-
-async def _render_review_loop(app_instance: FastAPI) -> None:
-    """Run real-browser review after content review queues an enriched row."""
-    from ai_engine.radar.render_review_worker import render_review_loop
-
-    await render_review_loop(app_instance.state.db_pool)
-
-
-async def _review_reconciliation_loop(app_instance: FastAPI) -> None:
-    """Converge persisted high-value radar review state after restarts."""
-    from ai_engine.radar.review_reconciliation import review_reconciliation_loop
-
-    await review_reconciliation_loop(app_instance.state.db_pool)
-
-
-async def _evidence_reconciliation_loop(app_instance: FastAPI) -> None:
-    """Finish claim-scoped evidence handoffs after the browser is gone."""
-    from ai_engine.evidence_reconciliation import reconciliation_loop
-
-    await reconciliation_loop(app_instance.state.db_pool, wakeups=app_instance.state.worker_wakeups)
-
-
-# ──────────────────────────────────────────────────────────────────────
-# P1-B / P1-D 进程内 worker loop
-# ──────────────────────────────────────────────────────────────────────
-
-
-async def _submission_worker_loop(app_instance: FastAPI) -> None:
-    """P1-B: 持续消费 radar_submissions 行的状态推进。
-    失败隔离：worker 抛任何异常都不会让 loop 退出。
-    """
-    from ai_engine.radar.submission_worker import run_submission_worker
-
-    log = structlog.get_logger("ai_engine.radar.submission")
-    while True:
-        try:
-            processed = await run_submission_worker(
-                app_instance.state.db_pool,
-                max_iterations=int(os.environ.get("SUBMISSION_WORKER_ITERATIONS", "1")),
-            )
-            if processed == 0:
-                await app_instance.state.worker_wakeups.wait("submission")
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.warning(
-                "ai-engine.radar.submission.loop_failed",
-                error_type=type(exc).__name__,
-            )
-            await app_instance.state.worker_wakeups.wait("submission")
-
-
-async def _topic_synthesis_loop(app_instance: FastAPI) -> None:
-    """P1-D V2: 每 5 分钟跑一次 hash-gated 主题 AI 综述。"""
-    from ai_engine.radar.topic_synthesis_v2 import run_topic_synthesis_v2
-
-    log = structlog.get_logger("ai_engine.radar.topic_synth")
-    interval = float(os.environ.get("TOPIC_SYNTHESIS_INTERVAL_SECONDS", "300"))
-    while True:
-        try:
-            await asyncio.sleep(interval)
-            await run_topic_synthesis_v2(app_instance.state.db_pool)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.warning(
-                "ai-engine.radar.topic_synth.loop_failed",
-                error_type=type(exc).__name__,
-            )
-            await asyncio.sleep(interval)
-
-
-async def _topic_issue_loop(app_instance: FastAPI) -> None:
-    """P1-D V2: periodically cluster eligible candidates into TopicIssue."""
-    from ai_engine.radar.topic_issue_worker import run_topic_issue_worker
-
-    log = structlog.get_logger("ai_engine.radar.topic_issue")
-    interval = float(os.environ.get("TOPIC_ISSUE_INTERVAL_SECONDS", "300"))
-    while True:
-        try:
-            await asyncio.sleep(interval)
-            result = await run_topic_issue_worker(app_instance.state.db_pool)
-            log.info("ai-engine.radar.topic_issue.done", **result)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.warning(
-                "ai-engine.radar.topic_issue.loop_failed",
-                error_type=type(exc).__name__,
-            )
-            await asyncio.sleep(interval)
-
-
-async def _topic_proposal_loop(app_instance: FastAPI) -> None:
-    """P1-D: daily proposal generation for Admin review only.
-
-    This job writes ``topic_proposals`` and ``topic_proposal_candidates``;
-    approval remains an explicit Admin action in the web BFF.
-    """
-    from ai_engine.radar.topic_proposal_worker import run_topic_proposal_generation
-
-    log = structlog.get_logger("ai_engine.radar.topic_proposals")
-    schedule = os.environ.get("TOPIC_PROPOSAL_CRON_TIME", "09:00")
-    tz = ZoneInfo("Asia/Shanghai")
-    while True:
-        try:
-            await asyncio.sleep(_seconds_until_next_radar_window(schedule, tz))
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.warning(
-                "ai-engine.radar.topic_proposals.schedule_failed",
-                error_type=type(exc).__name__,
-            )
-            await asyncio.sleep(3600.0)
-            continue
-        try:
-            result = await run_topic_proposal_generation(
-                app_instance.state.db_pool
-            )
-            log.info(
-                "ai-engine.radar.topic_proposals.done",
-                **result,
-            )
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.warning(
-                "ai-engine.radar.topic_proposals.run_failed",
-                error_type=type(exc).__name__,
-            )
+# Keep worker loops and tier scheduling helpers in ai_engine.server.workers;
+# re-exported above for backward compatibility with server unit tests.
 
 
 def _api_documentation_enabled() -> bool:
-    return os.environ.get("AI_ENGINE_OPENAPI_ENABLED", "0").strip().lower() in {"1", "true"}
+    return settings.api.openapi_enabled
 
 
 _api_docs_enabled = _api_documentation_enabled()
@@ -3616,11 +2830,7 @@ _RUN_GATE: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore, int] | None = Non
 
 def _ai_job_max_concurrency() -> int:
     """Max simultaneous research runs in this process (AI_JOB_MAX_CONCURRENCY, default 2)."""
-    try:
-        value = int(os.environ.get("AI_JOB_MAX_CONCURRENCY", "2"))
-    except (TypeError, ValueError):
-        value = 2
-    return max(1, value)
+    return settings.research.ai_job_max_concurrency
 
 
 def _run_gate() -> asyncio.Semaphore:
