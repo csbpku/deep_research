@@ -7,7 +7,7 @@ import {
   resolveColorScheme,
   shouldFollowSystem,
 } from './color-scheme.js';
-import { loadTsModules } from './test-helpers/ts-module-loader.mjs';
+import { loadTsModules } from '../../test-helpers/ts-module-loader.mjs';
 
 test('the storage key stays the one the settings surface writes', () => {
   assert.equal(READER_COLOR_SCHEME_KEY, 'readerColorScheme');
@@ -54,8 +54,8 @@ test('shouldFollowSystem only reports the system preference', () => {
 // The modular content theme module imports the shared resolver directly instead
 // of carrying a copied helper, so both runtimes stay in sync.
 test('the content-script theme module uses the shared resolver', async () => {
-  const themeSource = readFileSync(new URL('./src/content/theme.ts', import.meta.url), 'utf8');
-  assert.match(themeSource, /from\s+['"]\.\.\/\.\.\/color-scheme\.js['"]/u);
+  const themeSource = readFileSync(new URL('../content/theme.ts', import.meta.url), 'utf8');
+  assert.match(themeSource, /from\s+['"]\.\.\/lib\/color-scheme\.js['"]/u);
 
   let darkMatches = false;
   const prevWindow = globalThis.window;

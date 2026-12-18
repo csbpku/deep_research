@@ -6,7 +6,6 @@ import asyncio
 import hmac
 import inspect
 import logging
-import os
 import sys
 from contextlib import suppress
 from datetime import datetime, timezone
@@ -160,7 +159,7 @@ def _internal_service_auth_failure(request: Request) -> JSONResponse | None:
     if request.url.path in {"/health", "/healthz"}:
         return None
 
-    expected = os.environ.get("INTERNAL_SERVICE_TOKEN", "").strip()
+    expected = settings.api.internal_service_token
     if not expected:
         return JSONResponse(
             status_code=503,

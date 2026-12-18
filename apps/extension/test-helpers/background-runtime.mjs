@@ -1,20 +1,20 @@
-import { createResultBatcher } from '../result-batcher.js';
-import { platformTranslationProvider, translatePlatformImage } from '../platform-translation.js';
-import { resolvePlatformOrigin, tokenBoundToOrigin } from '../platform-config.js';
+import { createResultBatcher } from '../src/lib/result-batcher.js';
+import { platformTranslationProvider, translatePlatformImage } from '../src/lib/platform-translation.js';
+import { resolvePlatformOrigin, tokenBoundToOrigin } from '../src/lib/platform-config.js';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import * as core from '../reader-core.js';
-import { readerStore } from '../reader-store.js';
-import { activationReason } from '../activation.js';
-import { isBundledDemoUrl, requestDemoContext } from '../reader-demo.js';
-import { GLOSSARY_MAX_PROMPT_CHARS, glossaryPrompt as buildGlossaryPrompt, parseGlossary } from '../glossary.js';
-import { createUsageRecorder } from '../usage-persistence.js';
-import { estimateTranslation } from '../cost-estimate.js';
-import { requestPlatformAnswer } from '../platform-answer.js';
-import { resolveTranslationLanguage } from '../translation-language.js';
-import { getUiLanguage } from '../i18n.js';
+import * as core from '../src/lib/reader-core.js';
+import { readerStore } from '../src/lib/reader-store.js';
+import { activationReason } from '../src/lib/activation.js';
+import { isBundledDemoUrl, requestDemoContext } from '../src/lib/reader-demo.js';
+import { GLOSSARY_MAX_PROMPT_CHARS, glossaryPrompt as buildGlossaryPrompt, parseGlossary } from '../src/lib/glossary.js';
+import { createUsageRecorder } from '../src/lib/usage-persistence.js';
+import { estimateTranslation } from '../src/lib/cost-estimate.js';
+import { requestPlatformAnswer } from '../src/lib/platform-answer.js';
+import { resolveTranslationLanguage } from '../src/lib/translation-language.js';
+import { getUiLanguage } from '../src/lib/i18n.js';
 
-const source = readFileSync(new URL('../background.js', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../src/lib/background.js', import.meta.url), 'utf8')
   .replace(/^import .*;\s*$/gmu, '');
 const event = () => ({ listeners: [], addListener(listener) { this.listeners.push(listener); } });
 

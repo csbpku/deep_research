@@ -2,7 +2,7 @@ import {
   layoutForBlock,
   resolveTranslationLayout,
   type TranslationLayout,
-} from '../../translation-layout.js';
+} from '../lib/translation-layout.js';
 import {
   MIN_INLINE_IMAGE_CONFIDENCE,
   clean,

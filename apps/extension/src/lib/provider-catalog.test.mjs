@@ -44,9 +44,9 @@ test('MiniMax has one visible provider while both saved region IDs remain loadab
 
 test('every provider has a packaged SVG with no executable or external resource references', async () => {
   for (const filename of new Set(PROVIDER_CATALOG.map(item => item.icon))) {
-    const svg = await readFile(new URL(`assets/providers/${filename}`, import.meta.url), 'utf8');
+    const svg = await readFile(new URL(`../../assets/providers/${filename}`, import.meta.url), 'utf8');
     assert.match(svg, /<svg\b/u, filename);
     assert.doesNotMatch(svg, /<(?:script|foreignObject)\b|\son[a-z]+\s*=|(?:href|src)\s*=\s*["']https?:|url\(\s*["']?https?:/iu, filename);
   }
-  assert.match(await readFile(new URL('assets/providers/LICENSE.txt', import.meta.url), 'utf8'), /MIT/u);
+  assert.match(await readFile(new URL('../../assets/providers/LICENSE.txt', import.meta.url), 'utf8'), /MIT/u);
 });

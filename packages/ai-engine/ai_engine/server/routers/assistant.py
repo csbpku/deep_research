@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -27,6 +26,7 @@ from ai_engine.llm.client import (
     stream_text,
 )
 from ai_engine.llm.config import resolve_spec
+from ai_engine.settings import settings
 from ai_engine.llm.token_budget import (
     TokenBudgetExceeded,
     TokenBudgetUnavailable,
@@ -73,9 +73,9 @@ def _anythingllm_enabled_for(body: ResearchAssistantBody) -> bool:
     """Enable AnythingLLM for configured radar IDs, or all when none are listed."""
     if body.operation not in {"guide", "guide_section", "guide_synthesis"} or not body.summary_id:
         return False
-    if not os.environ.get("ANYTHINGLLM_URL", "").strip() or not os.environ.get("ANYTHINGLLM_API_KEY", "").strip():
+    if not settings.anythingllm.url or not settings.anythingllm.api_key:
         return False
-    configured = {item.strip() for item in os.environ.get("ANYTHINGLLM_RADAR_IDS", "").split(",") if item.strip()}
+    configured = settings.anythingllm.radar_ids
     return not configured or body.summary_id in configured
 
 
@@ -221,10 +221,10 @@ async def _generate_full_page_answer(
     progress_callback: Callable[[int, int, str], Awaitable[None]] | None = None,
     delta_callback: Callable[[str], Awaitable[None]] | None = None,
 ) -> TextGenerationResult | None:
-    direct_budget = max(1000, int(os.environ.get("READER_ANSWER_DIRECT_TOKENS", "48000")))
+    direct_budget = settings.assistant.reader_answer_direct_tokens
     if count_text_tokens(body.body, reading_context=True) <= direct_budget:
         return None
-    chunk_budget = max(1_000, int(os.environ.get("READER_ANSWER_CHUNK_TOKENS", "6000")))
+    chunk_budget = settings.assistant.reader_answer_chunk_tokens
     chunks = split_text_by_token_budget(body.body, chunk_budget)
     if len(chunks) <= 1:
         return None
@@ -300,7 +300,7 @@ async def _generate_full_page_answer(
                     user_prompt=prompt,
                     system_prompt=system_prompt,
                     llm_spec=resolve_spec(
-                        "utility", explicit=os.environ.get("RESEARCH_ASSISTANT_LLM")
+                        "utility", explicit=settings.assistant.research_assistant_llm
                     ),
                     tier="light",
                     max_tokens=analysis_output_tokens,
@@ -347,7 +347,7 @@ async def _generate_full_page_answer(
                         user_prompt=merge_prompt,
                         system_prompt=system_prompt,
                         llm_spec=resolve_spec(
-                            "utility", explicit=os.environ.get("RESEARCH_ASSISTANT_LLM")
+                            "utility", explicit=settings.assistant.research_assistant_llm
                         ),
                         tier="light",
                         max_tokens=merge_output_tokens,
@@ -392,7 +392,7 @@ async def _generate_full_page_answer(
                 user_prompt=final_prompt,
                 system_prompt=system_prompt,
                 llm_spec=resolve_spec(
-                    "utility", explicit=os.environ.get("RESEARCH_ASSISTANT_LLM")
+                    "utility", explicit=settings.assistant.research_assistant_llm
                 ),
                 tier="light",
                 max_tokens=final_output_tokens,
@@ -408,7 +408,7 @@ async def _generate_full_page_answer(
                 user_prompt=final_prompt,
                 system_prompt=system_prompt,
                 llm_spec=resolve_spec(
-                    "utility", explicit=os.environ.get("RESEARCH_ASSISTANT_LLM")
+                    "utility", explicit=settings.assistant.research_assistant_llm
                 ),
                 tier="light",
                 max_tokens=final_output_tokens,
@@ -445,7 +445,7 @@ async def _generate_full_draft_operation(
 ) -> TextGenerationResult | None:
     if body.selection or body.operation not in {"rewrite", "summarize", "counterpoint"}:
         return None
-    chunk_budget = max(1_000, int(os.environ.get("RESEARCH_ASSISTANT_CHUNK_TOKENS", "6000")))
+    chunk_budget = settings.assistant.chunk_tokens
     chunks = split_text_by_token_budget(body.body, chunk_budget)
     if len(chunks) <= 1:
         return None
@@ -456,10 +456,7 @@ async def _generate_full_draft_operation(
         "不得编造或丢弃重要限定条件、事实、代码和结构。"
     )
     if operation == "rewrite":
-        chunk_output_tokens = max(
-            6_000,
-            int(os.environ.get("RESEARCH_ASSISTANT_REWRITE_OUTPUT_TOKENS", "9000")),
-        )
+        chunk_output_tokens = settings.assistant.rewrite_output_tokens
         prompts = [
             f"主题：{body.topic}\n这是全文第 {chunk.index}/{len(chunks)} 块（字符 {chunk.start}-{chunk.end}）。"
             "完整改写本块，保留原意、事实、限定条件、标题、列表和代码；不要概括或遗漏。只返回改写正文。\n"
@@ -519,7 +516,7 @@ async def _generate_full_draft_operation(
                 user_prompt=prompt,
                 system_prompt=system_prompt,
                 llm_spec=resolve_spec(
-                    "utility", explicit=os.environ.get("RESEARCH_ASSISTANT_LLM")
+                    "utility", explicit=settings.assistant.research_assistant_llm
                 ),
                 tier="light",
                 max_tokens=chunk_output_tokens,
@@ -571,7 +568,7 @@ async def _generate_full_draft_operation(
                     user_prompt=merge_prompt,
                     system_prompt=system_prompt,
                     llm_spec=resolve_spec(
-                        "utility", explicit=os.environ.get("RESEARCH_ASSISTANT_LLM")
+                        "utility", explicit=settings.assistant.research_assistant_llm
                     ),
                     tier="light",
                     max_tokens=chunk_output_tokens,
@@ -600,7 +597,7 @@ async def _generate_full_draft_operation(
             user_prompt=final_prompt,
             system_prompt=system_prompt,
             llm_spec=resolve_spec(
-                "utility", explicit=os.environ.get("RESEARCH_ASSISTANT_LLM")
+                "utility", explicit=settings.assistant.research_assistant_llm
             ),
             tier="light",
             max_tokens=2_000,
@@ -660,9 +657,9 @@ async def _anythingllm_guide(
     body: ResearchAssistantBody,
 ) -> tuple[dict[str, object] | None, int | None, int | None, str | None]:
     """Call AnythingLLM for the opt-in radar experiment; failures fall back upstream."""
-    base_url = os.environ.get("ANYTHINGLLM_URL", "").strip().rstrip("/")
-    api_key = os.environ.get("ANYTHINGLLM_API_KEY", "").strip()
-    workspace = os.environ.get("ANYTHINGLLM_WORKSPACE", "").strip()
+    base_url = settings.anythingllm.url
+    api_key = settings.anythingllm.api_key
+    workspace = settings.anythingllm.workspace
     if not base_url or not api_key or not workspace:
         return None, None, None, None
     if body.operation == "guide":
@@ -672,7 +669,7 @@ async def _anythingllm_guide(
     else:
         instruction = "只输出紧凑 JSON，不要输出<think>、解释或 Markdown。将这些分段笔记合并为 {\"version\":2,\"summary\":\"一句话判断\",\"outline\":[{\"heading\":\"主题\",\"takeaway\":\"说明\"}],\"keyTakeaways\":[{\"claim\":\"观点\",\"evidence\":\"引用\"}]}。"
     prompt = f"主题：{body.topic}\n原文或分段笔记：\n{body.body}\n\n{instruction}"
-    max_output_tokens = int(os.environ.get("ANYTHINGLLM_MAX_OUTPUT_TOKENS", "8192"))
+    max_output_tokens = settings.anythingllm.max_output_tokens
     reservation = await reserve_llm_tokens(
         operation=f"research_assistant.{body.operation}.anythingllm",
         requested_tokens=estimate_call_tokens(
@@ -783,7 +780,7 @@ async def research_assistant(body: ResearchAssistantBody, request: Request) -> d
         with bind_budget_user(body.requester_id):
             reviewed = await DefaultResearchReviewer(
                 llm_spec=resolve_spec(
-                    "utility", explicit=os.environ.get("FACT_REVIEWER_LLM")
+                    "utility", explicit=settings.research.fact_reviewer_llm
                 )
             ).review(
                 original if body.operation == "fact_check" else context,
@@ -832,7 +829,7 @@ async def research_assistant(body: ResearchAssistantBody, request: Request) -> d
             user_prompt=f"主题：{body.topic}\n原文：\n{context}\n\n{guide_instruction}",
             system_prompt=guide_system,
             llm_spec=resolve_spec(
-                "utility", explicit=os.environ.get("RESEARCH_ASSISTANT_LLM")
+                "utility", explicit=settings.assistant.research_assistant_llm
             ),
             tier="light",
             max_tokens=max_tokens,
@@ -892,7 +889,7 @@ async def research_assistant(body: ResearchAssistantBody, request: Request) -> d
                 "只返回合法 JSON。"
             ),
             llm_spec=resolve_spec(
-                "utility", explicit=os.environ.get("RESEARCH_ASSISTANT_LLM")
+                "utility", explicit=settings.assistant.research_assistant_llm
             ),
             tier="light",
             max_tokens=900,
@@ -1003,7 +1000,7 @@ async def research_assistant(body: ResearchAssistantBody, request: Request) -> d
             ),
             llm_spec=resolve_spec(
                 "translation" if is_translation else "utility",
-                explicit=None if is_translation else os.environ.get("RESEARCH_ASSISTANT_LLM"),
+                explicit=None if is_translation else settings.assistant.research_assistant_llm,
             ),
             tier="light",
             max_tokens=_reading_answer_token_limit(body.operation) if body.operation in {"ask", "explain"} else 6000 if is_translation else 5000,
@@ -1169,7 +1166,7 @@ async def research_assistant_stream(body: ResearchAssistantBody, request: Reques
                 system_prompt=system_prompt,
                 llm_spec=resolve_spec(
                     "translation" if is_translation else "utility",
-                    explicit=None if is_translation else os.environ.get("RESEARCH_ASSISTANT_LLM"),
+                    explicit=None if is_translation else settings.assistant.research_assistant_llm,
                 ),
                 tier="light",
                 max_tokens=max_tokens,
@@ -1210,7 +1207,7 @@ async def research_assistant_stream(body: ResearchAssistantBody, request: Reques
                     system_prompt=system_prompt,
                     llm_spec=resolve_spec(
                         "translation" if is_translation else "utility",
-                        explicit=None if is_translation else os.environ.get("RESEARCH_ASSISTANT_LLM"),
+                        explicit=None if is_translation else settings.assistant.research_assistant_llm,
                     ),
                     tier="light",
                     max_tokens=max_tokens,

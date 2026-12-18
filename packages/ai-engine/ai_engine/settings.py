@@ -184,6 +184,110 @@ class ResearchBudgetSettings:
         return os.environ.get("FACT_CHALLENGE_REVIEWER_LLM")
 
 
+class AnythingLLMSettings:
+    """Optional AnythingLLM endpoint, workspace, and personal-index runtime settings."""
+
+    @property
+    def url(self) -> str:
+        return env_str("ANYTHINGLLM_URL", "").rstrip("/")
+
+    @property
+    def api_key(self) -> str:
+        return env_str("ANYTHINGLLM_API_KEY", "")
+
+    @property
+    def workspace(self) -> str:
+        return env_str("ANYTHINGLLM_WORKSPACE", "")
+
+    @property
+    def radar_ids(self) -> set[str]:
+        return {item.strip() for item in env_str("ANYTHINGLLM_RADAR_IDS", "").split(",") if item.strip()}
+
+    @property
+    def max_output_tokens(self) -> int:
+        return env_int("ANYTHINGLLM_MAX_OUTPUT_TOKENS", 8192)
+
+    @property
+    def personal_knowledge_enabled(self) -> bool:
+        return (
+            env_str("ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED", "0").lower() in {"1", "true", "yes"}
+            and bool(self.url)
+            and bool(self.api_key)
+        )
+
+    @property
+    def knowledge_index_lease_seconds(self) -> int:
+        return env_int("KNOWLEDGE_INDEX_LEASE_SECONDS", 300, min_value=60)
+
+    @property
+    def knowledge_index_worker_poll_seconds(self) -> float:
+        return env_float("KNOWLEDGE_INDEX_WORKER_POLL_SECONDS", 2.0, min_value=0.5)
+
+
+class AssistantSettings:
+    """Research assistant and browser-reading model routing and token budgets."""
+
+    @property
+    def research_assistant_llm(self) -> str | None:
+        return env_str("RESEARCH_ASSISTANT_LLM", "") or None
+
+    @property
+    def reading_vision_llm(self) -> str | None:
+        return env_str("READING_VISION_LLM", "") or None
+
+    @property
+    def reader_answer_direct_tokens(self) -> int:
+        return env_int("READER_ANSWER_DIRECT_TOKENS", 48_000, min_value=1_000)
+
+    @property
+    def reader_answer_chunk_tokens(self) -> int:
+        return env_int("READER_ANSWER_CHUNK_TOKENS", 6_000, min_value=1_000)
+
+    @property
+    def chunk_tokens(self) -> int:
+        return env_int("RESEARCH_ASSISTANT_CHUNK_TOKENS", 6_000, min_value=1_000)
+
+    @property
+    def rewrite_output_tokens(self) -> int:
+        return env_int("RESEARCH_ASSISTANT_REWRITE_OUTPUT_TOKENS", 9_000, min_value=6_000)
+
+
+class LlmClientSettings:
+    """Retry, streaming, circuit-breaker, and slot concurrency controls for LLM calls."""
+
+    @property
+    def retry_attempts(self) -> int:
+        return env_int("LLM_RETRY_ATTEMPTS", 1, min_value=0)
+
+    @property
+    def retry_backoff_seconds(self) -> float:
+        return env_float("LLM_RETRY_BACKOFF_SECONDS", 1.5, min_value=0.0)
+
+    @property
+    def retry_backoff_max_seconds(self) -> float:
+        return env_float("LLM_RETRY_BACKOFF_MAX_SECONDS", 12.0, min_value=self.retry_backoff_seconds)
+
+    @property
+    def streaming_disabled(self) -> bool:
+        return env_bool("LLM_STREAMING_DISABLED", False)
+
+    @property
+    def circuit_enabled(self) -> bool:
+        return env_str("LLM_CIRCUIT_ENABLED", "true").lower() != "false"
+
+    @property
+    def circuit_failure_threshold(self) -> int:
+        return env_int("LLM_CIRCUIT_FAILURE_THRESHOLD", 3, min_value=1)
+
+    @property
+    def circuit_cooldown_seconds(self) -> int:
+        return env_int("LLM_CIRCUIT_COOLDOWN_SECONDS", 45, min_value=1)
+
+    @property
+    def radar_llm_concurrency(self) -> int:
+        return env_int("RADAR_LLM_CONCURRENCY", 8, min_value=1)
+
+
 class AppSettings:
     """Top-level grouped settings facade."""
 
@@ -191,13 +295,19 @@ class AppSettings:
         self.api = ApiSettings()
         self.workers = WorkerSettings()
         self.research = ResearchBudgetSettings()
+        self.anythingllm = AnythingLLMSettings()
+        self.assistant = AssistantSettings()
+        self.llm = LlmClientSettings()
 
 
 settings = AppSettings()
 
 __all__ = [
+    "AnythingLLMSettings",
     "ApiSettings",
     "AppSettings",
+    "AssistantSettings",
+    "LlmClientSettings",
     "ResearchBudgetSettings",
     "WorkerSettings",
     "env_bool",

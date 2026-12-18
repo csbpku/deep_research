@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBackgroundHarness } from './test-helpers/background-runtime.mjs';
+import { createBackgroundHarness } from '../../test-helpers/background-runtime.mjs';
 
 test('the real background message handler preserves simultaneous events from separate panels', async () => {
   const worker = createBackgroundHarness();

@@ -8,8 +8,8 @@ import { parseHTML } from 'linkedom';
 import { applyTextTranslations, mergeTranslationFailures, responseLanguageInstruction, translationBatches, translateBlocks } from './reader-core.js';
 import { answerTaskPresentation } from './answer-task.js';
 import { readerStore } from './reader-store.js';
-import { createBackgroundHarness, waitFor } from './test-helpers/background-runtime.mjs';
-import { loadTsModules } from './test-helpers/ts-module-loader.mjs';
+import { createBackgroundHarness, waitFor } from '../../test-helpers/background-runtime.mjs';
+import { loadTsModules } from '../../test-helpers/ts-module-loader.mjs';
 
 const t = (message, ...values) => message.replace(/\{(\d+)\}/gu, (_, index) => String(values[index] ?? ''));
 const vm = {
@@ -560,7 +560,7 @@ test('a fast failed answer is not reported as interrupted while its final state 
 
 test('automatic reading-position restoration cannot replace an unrelated answer error', async () => {
   const { dom, cleanup } = setupDom('<!doctype html><html><body><article><p>Different text</p></article></body></html>');
-  const contentIndexSource = readFileSync(new URL('./src/content/index.ts', import.meta.url), 'utf8');
+  const contentIndexSource = readFileSync(new URL('../content/index.ts', import.meta.url), 'utf8');
   assert.match(contentIndexSource, /focusAnchor\(message\.anchor,\s*\{\s*silent:\s*true/u);
   try {
     const [annotations] = await loadTsModules(['src/content/annotations.ts']);
@@ -1602,9 +1602,9 @@ test('source navigation keeps chat in place and targets the original article', a
 });
 
 test('the sidebar has no popup entry or duplicated article reader', () => {
-  const mainUi = readFileSync(new URL('./entrypoints/sidepanel/main.tsx', import.meta.url), 'utf8');
-  const appUi = readFileSync(new URL('./src/sidepanel/App.tsx', import.meta.url), 'utf8');
-  const chromeUi = readFileSync(new URL('./src/sidepanel/components/TopChrome.tsx', import.meta.url), 'utf8');
+  const mainUi = readFileSync(new URL('../../entrypoints/sidepanel/main.tsx', import.meta.url), 'utf8');
+  const appUi = readFileSync(new URL('../sidepanel/App.tsx', import.meta.url), 'utf8');
+  const chromeUi = readFileSync(new URL('../sidepanel/components/TopChrome.tsx', import.meta.url), 'utf8');
   for (const ui of [mainUi, appUi, chromeUi]) {
     assert.doesNotMatch(ui, /open-wide-window|article-reader|reader-to-chat|chrome\.windows\.create|wide-workspace/);
   }

@@ -32,7 +32,6 @@ const externalRootJsPlugin = {
       if (
         abs.startsWith(extensionRoot) &&
         !abs.includes(`${extensionRoot}/node_modules`) &&
-        !abs.includes(`${extensionRoot}/src`) &&
         existsSync(abs)
       ) {
         return { path: pathToFileURL(abs).href, external: true };

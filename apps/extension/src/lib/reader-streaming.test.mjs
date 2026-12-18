@@ -4,7 +4,7 @@ import { translateBlocks, parseReadingAnswer, rankTranslationBlocks } from './re
 import { readerStore } from './reader-store.js';
 import { createResultBatcher } from './result-batcher.js';
 import { streamingAnswerText } from './markdown-renderer.js';
-import { createBackgroundHarness, waitFor } from './test-helpers/background-runtime.mjs';
+import { createBackgroundHarness, waitFor } from '../../test-helpers/background-runtime.mjs';
 
 const provider = { platform: true, baseUrl: 'https://platform.test', apiKey: 'reader-secret', model: 'configuration-v1', language: 'zh-CN' };
 const blocks = [{ id: 'first', text: 'First paragraph.' }, { id: 'second', text: 'Second paragraph.' }];

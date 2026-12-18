@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ai_engine.http_pool import pooled_client
+from ai_engine.settings import settings
 
 import asyncio
 import hashlib
@@ -25,12 +26,7 @@ _DOCUMENT_URL_RE = re.compile(r"^deep-research://knowledge/([0-9a-f-]{36})/?$", 
 
 
 def personal_knowledge_index_enabled() -> bool:
-    return (
-        os.environ.get("ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED", "0").strip().lower()
-        in {"1", "true", "yes"}
-        and bool(os.environ.get("ANYTHINGLLM_URL", "").strip())
-        and bool(os.environ.get("ANYTHINGLLM_API_KEY", "").strip())
-    )
+    return settings.anythingllm.personal_knowledge_enabled
 
 
 def workspace_name(user_id: str) -> str:
@@ -170,8 +166,8 @@ def extract_personal_knowledge_ids(payload: object, *, limit: int = 4) -> list[s
 
 class AnythingLLMClient:
     def __init__(self, *, timeout_seconds: float = 30.0) -> None:
-        self.base_url = os.environ.get("ANYTHINGLLM_URL", "").strip().rstrip("/")
-        self.api_key = os.environ.get("ANYTHINGLLM_API_KEY", "").strip()
+        self.base_url = settings.anythingllm.url
+        self.api_key = settings.anythingllm.api_key
         if not self.base_url or not self.api_key:
             raise RuntimeError("personal AnythingLLM index is not configured")
         self.timeout_seconds = timeout_seconds
@@ -320,7 +316,7 @@ class IndexLease:
 
 
 async def _claim(pool: Any, worker_id: str, *, task_id: str | None = None) -> IndexLease | None:
-    lease_seconds = max(60, int(os.environ.get("KNOWLEDGE_INDEX_LEASE_SECONDS", "300")))
+    lease_seconds = settings.anythingllm.knowledge_index_lease_seconds
     task_filter = ' AND "id" = %s' if task_id else ""
     params: tuple[object, ...] = (
         (task_id, worker_id, lease_seconds) if task_id else (worker_id, lease_seconds)
@@ -517,10 +513,7 @@ async def run_one_personal_knowledge_index(
 
 async def personal_knowledge_index_worker_loop(pool: Any) -> None:
     worker_id = f"knowledge-index-{os.getpid()}"
-    try:
-        poll_seconds = max(0.5, float(os.environ.get("KNOWLEDGE_INDEX_WORKER_POLL_SECONDS", "2")))
-    except ValueError:
-        poll_seconds = 2.0
+    poll_seconds = settings.anythingllm.knowledge_index_worker_poll_seconds
     while True:
         try:
             worked = await run_one_personal_knowledge_index(pool, worker_id=worker_id)

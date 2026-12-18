@@ -20,7 +20,7 @@ const darkOverrides = JSON.parse(await readFile(new URL('dark.json', sharedSourc
 // inherit from the page and no key can keep a stale light value.
 const designTokens = { light: lightTokens, dark: { ...lightTokens, ...darkOverrides } };
 // Ship the scope selector and both palettes together in every content-script injection.
-const readingScopeSource = await readFile(resolve(root, 'reading-scope.js'), 'utf8');
+const readingScopeSource = await readFile(resolve(root, 'src/lib/reading-scope.js'), 'utf8');
 const english = JSON.parse(await readFile(resolve(root, 'locales/en.json'), 'utf8'));
 const bundledContent = await esbuild.build({
   entryPoints: [resolve(root, 'src/content/index.ts')],
@@ -40,7 +40,7 @@ if (bundledContent.errors?.length || !bundledContent.outputFiles?.[0]?.text) {
 const contentSource = `${readingScopeSource}\n${bundledContent.outputFiles[0].text}`;
 await writeFile(resolve(publicDir, 'content.js'), contentSource);
 if (flavor === 'full') {
-  await copyFile(resolve(root, 'reader-platform-bridge.js'), resolve(publicDir, 'reader-platform-bridge.js'));
+  await copyFile(resolve(root, 'src/lib/reader-platform-bridge.js'), resolve(publicDir, 'reader-platform-bridge.js'));
 } else {
   await rm(resolve(publicDir, 'reader-platform-bridge.js'), { force: true });
 }

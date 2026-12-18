@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response, status
@@ -10,6 +9,7 @@ from pydantic import BaseModel
 
 from ai_engine.job_runner.store import JobStore
 from ai_engine.server.deps import _adapter_singleton, _store_singleton, server_attr
+from ai_engine.settings import settings
 
 router = APIRouter()
 
@@ -52,7 +52,7 @@ async def _health_payload(request: Request, store: JobStore) -> dict[str, str]:
     del store
     adapter = server_attr("_adapter_singleton", _adapter_singleton)()
     health = await adapter.health()
-    token_configured = bool(os.environ.get("INTERNAL_SERVICE_TOKEN", "").strip())
+    token_configured = bool(settings.api.internal_service_token)
     status_text = "ok" if health.ok and token_configured else "degraded"
     return {
         "status": status_text,

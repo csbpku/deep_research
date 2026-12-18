@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { t } from '../../../i18n.js';
-import { renderMarkdown, streamingAnswerText } from '../../../markdown-renderer.js';
+import { t } from '../../lib/i18n.js';
+import { renderMarkdown, streamingAnswerText } from '../../lib/markdown-renderer.js';
 import { useReader } from '../state/ReaderContext.tsx';
 import { ChatTurn } from './ChatTurn.tsx';
 

@@ -65,8 +65,8 @@ Noise and unassessable results retain different reasons.
 Account-level model quota exhaustion (`AI_QUOTA_EXCEEDED` from the brief path or a
 scorer fallback that reports billing exhaustion, not a transient 429) is a run-scoped
 stop. Once it trips, the remaining candidates of that run record a `filtered`
-`MODEL_QUOTA_STOPPED` diagnostic without a summary row, source retries and the missing-score
-backfill/enrichment stages are skipped, and the run is `partial` with error code
+`MODEL_QUOTA_STOPPED` diagnostic without a summary row, source retries and missing-score
+backfill stages are skipped, and the run is `partial` with error code
 `AI_QUOTA_EXCEEDED`. These candidates are neither confirmed noise nor deterministic
 failures, so they do not create receipts, cannot be directly promoted to summary rows,
 do not count toward the three-failure stop, and

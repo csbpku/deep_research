@@ -11,10 +11,10 @@
 
 **核心能力**
 
-- **技术雷达**：从 GitHub、arXiv、RSS、微信公众号、Hacker News / Product Hunt / Reddit 等社区和成员分享发现候选，并提供评分、筛选、反馈和讨论。默认 `RADAR_READING_MODE=browser` 在同步时临时读取来源正文用于摘要和评分，不持久化全文，也不运行后续 enrichment；`enriched` 是显式兼容/回滚路径。
+- **技术雷达**：从 GitHub、arXiv、RSS、微信公众号、Hacker News / Product Hunt / Reddit 等社区和成员分享发现候选，并提供评分、筛选、反馈和讨论。默认在同步时临时读取来源正文用于摘要和评分，不持久化全文，由原文入口与 Reader 完成阅读。
 - **技术专题**：关注长期专题后自动聚合热点议题，生成带可点击引用的综述；发布的调研可回流专题，`/me/topics` 汇总关注专题的未读议题与最近研究。
 - **研究与知识库**：AI 调研可生成七种产物——决策备忘（默认）、对比矩阵、学习路径、完整研究稿、快速判断、Slides 提纲和网页简报；研究稿支持修订、来源与事实审核，满足修改和质量门禁后才能发布。研究稿与知识卡片支持私人草稿、显式发布、全文搜索和修改审计；已有私人知识可由用户选入调研上下文，Reader 笔记及经确认的 AI 判断可保存为私人知识。
-- **Chrome Reader 扩展**：`apps/extension/` 提供 WXT、React、TypeScript 和 MUI 构建的 MV3 阅读侧栏（v0.3.0+ 已模块化拆分为 `src/sidepanel/`、`src/content/`、`src/backend/`）。用户可在网页中选段问答、连续追问、整页或选段翻译、解读技术图片，并管理会话、收藏和阅读历史。可连接自行配置的模型服务，也可选用平台模式；读取网页和发送内容由用户操作触发。构建和安装见下文及 [`apps/extension/README.md`](./apps/extension/README.md)。
+- **Chrome Reader 扩展**：`apps/extension/` 提供 WXT、React、TypeScript 和 MUI 构建的 MV3 阅读侧栏（模块化拆分为 `src/sidepanel/`、`src/content/`、`src/backend/`、`src/lib/`）。用户可在网页中选段问答、连续追问、整页或选段翻译、解读技术图片，并管理会话、收藏和阅读历史。可连接自行配置的模型服务，也可选用平台模式；读取网页和发送内容由用户操作触发。构建和安装见下文及 [`apps/extension/README.md`](./apps/extension/README.md)。
 - **文件导入与成员分享**：上传 `.md / .txt / .html` 可异步转换为私有 Markdown 草稿；成员也可提交网页链接或文件，经安全抓取和审核进入雷达候选。
 - **团队讨论 + Admin**：雷达和沉淀支持评论、@成员、回复通知和“我的通知”；成员可提议把高价值评论沉淀为知识卡片。Admin 管理成员、雷达治理、分享审核、专题提案、评论提炼、同步状态、失败任务和 LLM 用量。
 - **搜索与分享**：全文检索（PostgreSQL GIN / 触发器）+ 成员对外分享（URL 经 SSRF-safe 抓取 + LLM 摘要后入候选池）。
@@ -36,12 +36,12 @@ flowchart LR
     end
 
     subgraph Engine["packages/ai-engine · FastAPI + Python"]
-        Radar["雷达同步 sync → 评分/摘要 → 原文入口<br/>（legacy enrich 显式启用）→ 主题刷新"]
+        Radar["雷达同步 sync → 评分/摘要 → 原文入口 → 主题刷新"]
         Research["DirectResearchAdapter 异步流水线 + 事实审核"]
         Worker["导入 / 分享 / 投稿 / 证据协调 workers"]
     end
 
-    subgraph Infra["infra / PostgreSQL (默认 4 服务；AnythingLLM / browser-review 可选)"]
+    subgraph Infra["infra / PostgreSQL (默认 4 服务；AnythingLLM 可选)"]
         DB[("PostgreSQL 16<br/>业务 + 队列 + LISTEN/NOTIFY + 全文索引")]
         Nginx["nginx + pg-backup / restore"]
     end
@@ -128,7 +128,7 @@ launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.deep-research.w
 ### 前置条件
 
 - 原生模式：Node.js ≥ 20.11、pnpm ≥ 10、Python ≥ 3.11、uv、PostgreSQL 16。
-- Docker 模式：Docker Engine 24+ 与 Compose v2；默认四服务精简拓扑（PostgreSQL/Web/AI engine/nginx，内存上限合计 1,472 MiB）可运行在 1 vCPU / 2 GB RAM 主机；如需启用 `anythingllm` / `browser-review` 等可选 profile，建议至少 2 vCPU / 4 GB RAM。
+- Docker 模式：Docker Engine 24+ 与 Compose v2；默认四服务精简拓扑（PostgreSQL/Web/AI engine/nginx，内存上限合计 1,472 MiB）可运行在 1 vCPU / 2 GB RAM 主机；如需启用 `anythingllm` 可选 profile，建议至少 2 vCPU / 4 GB RAM。
 - 真实 AI：一个受支持 provider 的 API key，以及 Tavily key（或将 `RETRIEVER=duckduckgo`）。只验 UI 可用 `AI_ENGINE_ADAPTER=fake`。
 - 邮箱注册由 `AUTH_BETA_MODE` 控制：`1`（默认）仅允许 Admin 预创建的账号完成注册（bootstrap Admin 除外），账号由管理员在 Admin 成员页预创建；显式设为 `0` 才开放公开注册，只用于明确对外的部署。生产环境必须使用 HTTPS。
 - Google OAuth（可选）：创建 Web application，并登记 `http://localhost:3000/api/auth/callback/google`。

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { readerStore } from './reader-store.js';
-import { createBackgroundHarness, waitFor } from './test-helpers/background-runtime.mjs';
+import { createBackgroundHarness, waitFor } from '../../test-helpers/background-runtime.mjs';
 
 const originalFetch = globalThis.fetch;
 const provider = { baseUrl: 'http://127.0.0.1:1234/v1', model: 'chat-model', apiKey: '' };

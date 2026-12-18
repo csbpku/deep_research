@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import os
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
@@ -271,9 +270,9 @@ async def _review_one_item(store: JobStore, work: ReviewWorkItem) -> None:
             server_attr("_fact_review_timeout_seconds", _fact_review_timeout_seconds),
         )
         try:
-            reviewer_llm = os.environ.get("FACT_REVIEWER_LLM")
+            reviewer_llm = settings.research.fact_reviewer_llm
             if work.review_mode == "evidence_challenge":
-                reviewer_llm = os.environ.get("FACT_CHALLENGE_REVIEWER_LLM") or reviewer_llm
+                reviewer_llm = settings.research.fact_challenge_reviewer_llm or reviewer_llm
             reviewer = DefaultResearchReviewer(
                 llm_spec=resolve_spec("utility", explicit=reviewer_llm),
             )
@@ -405,7 +404,7 @@ async def _review_one_item(store: JobStore, work: ReviewWorkItem) -> None:
         details["review_mode"] = work.review_mode
         if work.review_mode == "evidence_challenge":
             details["review_strategy"] = "independent_second_opinion"
-            details["challenge_model_configured"] = bool(os.environ.get("FACT_CHALLENGE_REVIEWER_LLM"))
+            details["challenge_model_configured"] = bool(settings.research.fact_challenge_reviewer_llm)
         await store.complete_review(work, details)
     finally:
         heartbeat_task.cancel()

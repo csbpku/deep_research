@@ -61,9 +61,9 @@ UI/UX 状态不等于业务功能端到端通过：`🟡` 和 `⏸` 会明确保
 
 | ID | 功能 | 主路径 | 必测边界 | 覆盖证据 | 状态 |
 |---|---|---|---|---|---|
-| `RAD-01` | 候选发现与列表 | 来源筛选 → 候选列表 → 分页/排序 | 没有候选；来源失败；重复候选；旧缓存 | `radar-flows.spec.ts`、radar sync/enrichment tests | 🟡 |
-| `RAD-02` | 雷达详情阅读 | 列表 → 详情 → 快速判断 → 原文 | GitHub/Zread、RSS、社区、arXiv、用户分享的内容形态差异 | 雷达详情定向测试、`PROJECT_STATUS.md` 真实浏览器记录 | 🟡 |
-| `RAD-03` | 正文质量与渲染审核 | 正文完整性 → 内容审核 → 页面呈现审核 | `partial`、`failed`、`manual`、图片/表格/公式/Mermaid/横向溢出 | `test_enrichment_worker.py`、`test_structured_html.py`、render-review 记录 | 🟡 |
+| `RAD-01` | 候选发现与列表 | 来源筛选 → 候选列表 → 分页/排序 | 没有候选；来源失败；重复候选；旧缓存 | `radar-flows.spec.ts`、`test_radar_sync.py` | 🟡 |
+| `RAD-02` | 雷达详情阅读 | 列表 → 详情 → 快速判断 → 原文 | GitHub、RSS、社区、arXiv、用户分享的内容形态差异 | 雷达详情定向测试、`PROJECT_STATUS.md` 真实浏览器记录 | 🟡 |
+| `RAD-03` | 正文抽取与结构化 | 临时抓取 → 正文抽取 → 摘要/评分 | HTML 清洗、分块、Markdown 转换、超长/空白保护 | `test_structured_html.py`、`test_radar_score_first.py` | 🟡 |
 | `RAD-04` | Reader 阅读动作 | 原网页选段解释/翻译/问答/复制引用与双向原译文切换 | 未安装；定位失效；模型超时；动态正文与图片覆盖 | Reader 单测、浏览器 E2E 与真实文章验收 | 🟡 |
 | `RAD-05` | 雷达反馈与治理 | 收藏/反馈 → Admin 负向治理 → 恢复 | 重复操作幂等；软屏蔽不删除历史；恢复后可见 | `cognition-v2-flows.spec.ts`、radar API tests | ✅ |
 
@@ -106,7 +106,7 @@ UI/UX 状态不等于业务功能端到端通过：`🟡` 和 `⏸` 会明确保
 | `IMP-01` | 文件导入 | 上传 `.md/.txt/.html` → 异步转换 → 私有草稿 | 超大文件；恶意 HTML；转换失败；任务重试；临时文件清理 | `test_import_samples.py`、import route/worker tests | ✅ |
 | `IMP-02` | Confluence 导入（当前未启用） | 仅保留 `confluence_connections` 数据库占位表；待外部企业授权方案确认后再启用 | OAuth 凭据、权限拒绝、远端限流、页面版本变化 | 未挂载活跃页面路由 | ⏸ |
 | `SHR-01` | URL 分享 | 提交 URL → SSRF-safe 抓取 → 候选/审核 → 进入雷达 | 私网地址、重定向、超时、无正文、审核拒绝 | submission worker/API tests | 🟡 |
-| `JOB-01` | 异步任务状态 | queued → running → heartbeat → terminal/retryable | worker 崩溃、lease 过期、重复领取、迟到写回 | job runner E2E、enrichment tests | 🟡 |
+| `JOB-01` | 异步任务状态 | queued → running → heartbeat → terminal/retryable | worker 崩溃、lease 过期、重复领取、迟到写回 | job runner E2E、worker tests | 🟡 |
 | `JOB-02` | LLM 用量与失败审计 | 调用成功/失败 → 用量记录 → Admin 查看 | fallback、熔断、重试、额度错误、敏感内容不入日志 | `llm-usage` tests、LLM client tests | ✅ |
 
 ### Admin 与运维
@@ -115,7 +115,7 @@ UI/UX 状态不等于业务功能端到端通过：`🟡` 和 `⏸` 会明确保
 |---|---|---|---|---|---|
 | `ADM-01` | Admin 权限与控制台 | Admin 登录 → 异常优先摘要 → 进入治理模块 | 非 Admin 拦截；空队列；窄屏；操作失败反馈 | `admin-flows.spec.ts`、Admin route tests | ✅ |
 | `ADM-02` | 雷达治理 | 查看候选诊断 → 软屏蔽/恢复 → 查看失败原因 | 不删除来源；重复操作；失败任务可恢复；外部请求有界 | admin radar tests、真实 Admin 验收 | 🟡 |
-| `ADM-03` | 审核与分享治理 | 查看内容/渲染/分享状态 → 处理或重试 | 审核状态独立；不能越权发布；失败不能伪装成功 | review/admin tests、PROJECT_STATUS 记录 | 🟡 |
+| `ADM-03` | 分享审核治理 | 查看分享/提案状态 → 审批或重试 | 审核状态独立；不能越权发布；失败不能伪装成功 | share/admin tests、`PROJECT_STATUS.md` 记录 | 🟡 |
 | `OPS-01` | 健康、备份与恢复 | `/healthz`、AI health → backup → restore smoke | 服务部分不可用；恢复后 migration/schema 一致；不暴露内部凭据 | backup/restore E2E、部署文档 | 🟡 |
 
 ## 常用测试入口
@@ -145,12 +145,12 @@ uv run mypy ai_engine tools
 uv run pytest -q
 ```
 
-只跑异步任务、调研或 enrichment 相关回归：
+只跑异步任务、调研或雷达结构化回归：
 
 ```bash
 uv run pytest tests/e2e/test_job_runner_e2e.py -q
 uv run pytest tests/test_research_engine_adapter.py tests/test_research_chat.py -q
-uv run pytest tests/test_enrichment_worker.py tests/test_structured_html.py -q
+uv run pytest tests/test_radar_sync.py tests/test_structured_html.py -q
 ```
 
 ## 验收记录模板

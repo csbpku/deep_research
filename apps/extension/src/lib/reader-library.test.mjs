@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { parseHTML } from 'linkedom';
 import { createLibraryDeletion, editTags, libraryFacets, libraryItems, libraryPage, LIBRARY_PAGE_SIZE } from './reader-library.js';
 import { readerStore } from './reader-store.js';
-import { loadTsModules } from './test-helpers/ts-module-loader.mjs';
+import { loadTsModules } from '../../test-helpers/ts-module-loader.mjs';
 
 const items = (count, prefix) => Array.from({ length: count }, (_, index) => ({ id: `${prefix}-${index}`, title: `${prefix} ${index}`,
   createdAt: new Date(2026, 0, index + 1).toISOString(), document: { url: `https://example.test/${index}` }, anchor: { quote: `Source ${index}` } }));

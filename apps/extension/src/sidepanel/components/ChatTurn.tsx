@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { t } from '../../../i18n.js';
-import { renderMarkdown } from '../../../markdown-renderer.js';
-import { answerCitationText, readingAnswerText } from '../../../reader-core.js';
+import { t } from '../../lib/i18n.js';
+import { renderMarkdown } from '../../lib/markdown-renderer.js';
+import { answerCitationText, readingAnswerText } from '../../lib/reader-core.js';
 import type { ReadingTurn, SourceAnchor } from '../../backend/types.ts';
 import { useReader } from '../state/ReaderContext.tsx';
 import { EvidenceDrawer } from './EvidenceDrawer.tsx';

@@ -4,12 +4,12 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { parseHTML } from 'linkedom';
 import { readerStore } from './reader-store.js';
-import { createBackgroundHarness, waitFor } from './test-helpers/background-runtime.mjs';
+import { createBackgroundHarness, waitFor } from '../../test-helpers/background-runtime.mjs';
 import { estimateTranslation } from './cost-estimate.js';
 import { createUsageRecorder } from './usage-persistence.js';
 import { parseLibraryAnswer } from './library-answer.js';
 import { normalizeReasoningMode, providerReasoningCapability } from './model-policy.js';
-import { loadTsModules } from './test-helpers/ts-module-loader.mjs';
+import { loadTsModules } from '../../test-helpers/ts-module-loader.mjs';
 
 function setupDom() {
   const dom = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>');

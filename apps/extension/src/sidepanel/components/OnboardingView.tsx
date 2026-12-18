@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { findProvider } from '../../../provider-catalog.js';
-import { t } from '../../../i18n.js';
+import { findProvider } from '../../lib/provider-catalog.js';
+import { t } from '../../lib/i18n.js';
 import { useReader, type LocalModelFinding } from '../state/ReaderContext.tsx';
 
 type QuickProviderId = 'deepseek' | 'openai' | 'anthropic' | 'custom';

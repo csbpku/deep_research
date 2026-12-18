@@ -1,4 +1,4 @@
-import english from './locales/en.json' with { type: 'json' };
+import english from '../../locales/en.json' with { type: 'json' };
 
 export function resolveUiLanguage(value) {
   return /^zh(?:-|$)/iu.test(String(value || '')) ? 'zh-CN' : 'en';

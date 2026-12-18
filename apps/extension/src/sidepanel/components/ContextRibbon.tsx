@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { t } from '../../../i18n.js';
-import { readerStore } from '../../../reader-store.js';
+import { t } from '../../lib/i18n.js';
+import { readerStore } from '../../lib/reader-store.js';
 import { useReader } from '../state/ReaderContext.tsx';
 
 function formatWordCount(wordCount?: number, bodyLength?: number): string {

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { t } from '../../../i18n.js';
-import { providerReasoningCapability } from '../../../model-policy.js';
+import { t } from '../../lib/i18n.js';
+import { providerReasoningCapability } from '../../lib/model-policy.js';
 import { useReader } from '../state/ReaderContext.tsx';
 
 export function Composer() {

@@ -16,7 +16,7 @@ import {
   type SessionSummary,
   type SourceAnchor,
 } from '../../backend/types.ts';
-import { readerStore } from '../../../reader-store.js';
+import { readerStore } from '../../lib/reader-store.js';
 import {
   PROVIDER_PRESETS,
   boundTaskContext,
@@ -27,55 +27,55 @@ import {
   readingAnswerText,
   requestChat,
   saveProvider,
-} from '../../../reader-core.js';
+} from '../../lib/reader-core.js';
 import { runLocalTranslationFallback } from './local-translation-fallback.ts';
-import { normalizeReasoningMode } from '../../../model-policy.js';
+import { normalizeReasoningMode } from '../../lib/model-policy.js';
 import {
   ModelConnectionError,
   normalizeModelBaseUrl,
   validateModelConnection,
-} from '../../../model-connection.js';
-import { detectLocalModels } from '../../../local-models.js';
+} from '../../lib/model-connection.js';
+import { detectLocalModels } from '../../lib/local-models.js';
 import {
   buildLibraryAnswerMessages,
   parseLibraryAnswer,
   selectLibraryEvidence,
-} from '../../../library-answer.js';
-import { requestPlatformAnswer } from '../../../platform-answer.js';
-import { editTags, libraryItem } from '../../../reader-library.js';
-import { libraryFileName, libraryMarkdown } from '../../../reader-export.js';
-import { exportNotion, exportObsidian } from '../../../export-formats.js';
-import { SITE_RULES_KEY, normalizeSiteRules, setSiteRule, siteRuleFor } from '../../../site-rules.js';
-import { parseGlossary, serializeGlossary } from '../../../glossary.js';
+} from '../../lib/library-answer.js';
+import { requestPlatformAnswer } from '../../lib/platform-answer.js';
+import { editTags, libraryItem } from '../../lib/reader-library.js';
+import { libraryFileName, libraryMarkdown } from '../../lib/reader-export.js';
+import { exportNotion, exportObsidian } from '../../lib/export-formats.js';
+import { SITE_RULES_KEY, normalizeSiteRules, setSiteRule, siteRuleFor } from '../../lib/site-rules.js';
+import { parseGlossary, serializeGlossary } from '../../lib/glossary.js';
 import {
   USAGE_KEY,
   mergeUsage,
   pruneUsage,
   usageDay,
   usageSummary,
-} from '../../../usage-meter.js';
+} from '../../lib/usage-meter.js';
 import {
   READER_COLOR_SCHEME_KEY,
   normalizeColorSchemePreference,
   resolveColorScheme,
-} from '../../../color-scheme.js';
+} from '../../lib/color-scheme.js';
 import {
   READER_TYPE_SCALE_KEY,
   normalizeTypeScale,
   typeScaleVariables,
-} from '../../../reader-typography.js';
+} from '../../lib/reader-typography.js';
 import {
   normalizeTranslationLanguage,
   resolveTranslationLanguage,
-} from '../../../translation-language.js';
+} from '../../lib/translation-language.js';
 import {
   TRANSLATION_LAYOUT_KEY,
   normalizeTranslationLayout,
-} from '../../../translation-layout.js';
-import { getUiLanguage, initializeLocale, t } from '../../../i18n.js';
-import { DEFAULT_WEB_APP_URL, resolvePlatformOrigin } from '../../../platform-config.js';
-import { requestDemoContext } from '../../../reader-demo.js';
-import { requestAnswerTask, waitForAnswerTask } from '../../../answer-task.js';
+} from '../../lib/translation-layout.js';
+import { getUiLanguage, initializeLocale, t } from '../../lib/i18n.js';
+import { DEFAULT_WEB_APP_URL, resolvePlatformOrigin } from '../../lib/platform-config.js';
+import { requestDemoContext } from '../../lib/reader-demo.js';
+import { requestAnswerTask, waitForAnswerTask } from '../../lib/answer-task.js';
 
 export type ActiveTab = 'study' | 'library' | 'settings';
 export type TranslationMode = 'off' | 'stacked' | 'replace';

@@ -9,11 +9,11 @@ import {
   normalizeTranslationLayout,
   resolveTranslationLayout,
 } from './translation-layout.js';
-import { loadTsModules } from './test-helpers/ts-module-loader.mjs';
+import { loadTsModules } from '../../test-helpers/ts-module-loader.mjs';
 
-const cssSource = readFileSync(new URL('./reader-ui.css', import.meta.url), 'utf8');
-const themeSource = readFileSync(new URL('./src/content/theme.ts', import.meta.url), 'utf8');
-const translatorDomSource = readFileSync(new URL('./src/content/translator-dom.ts', import.meta.url), 'utf8');
+const cssSource = readFileSync(new URL('../../reader-ui.css', import.meta.url), 'utf8');
+const themeSource = readFileSync(new URL('../content/theme.ts', import.meta.url), 'utf8');
+const translatorDomSource = readFileSync(new URL('../content/translator-dom.ts', import.meta.url), 'utf8');
 
 function cssBlock(source, label) {
   const startMarker = '/* reader-translation-layout:start */';
@@ -56,7 +56,7 @@ function withDom(html, fn) {
 
 test('the storage key stays the one the settings surface writes and content theme listens to', async () => {
   assert.equal(TRANSLATION_LAYOUT_KEY, 'readerTranslationLayout');
-  assert.match(themeSource, /from\s+['"]\.\.\/\.\.\/translation-layout\.js['"]/u);
+  assert.match(themeSource, /from\s+['"]\.\.\/lib\/translation-layout\.js['"]/u);
 
   const listeners = [];
   const requestedKeys = [];
@@ -145,7 +145,7 @@ test('stacked degrades code blocks and table cells to replace', () => {
 });
 
 test('translator-dom uses the shared translation-layout decisions across blocks', async () => {
-  assert.match(translatorDomSource, /from\s+['"]\.\.\/\.\.\/translation-layout\.js['"]/u);
+  assert.match(translatorDomSource, /from\s+['"]\.\.\/lib\/translation-layout\.js['"]/u);
 
   await withDom('<!doctype html><html><body><article><p>Prose</p><pre><code>code()</code></pre><table><tr><td>Cell</td></tr></table></article></body></html>', async ({ document }) => {
     const [translatorDom] = await loadTsModules(['src/content/translator-dom.ts']);

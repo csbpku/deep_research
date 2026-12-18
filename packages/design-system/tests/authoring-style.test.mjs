@@ -130,7 +130,7 @@ test('the Reader scheme follows one stored preference and never MUI colour schem
   }
   assert.deepEqual(offenders, [], `the Reader must not use MUI colour schemes: ${offenders.join(', ')}`);
 
-  const scheme = await readFile(join(repoRoot, 'apps/extension/color-scheme.js'), 'utf8');
+  const scheme = await readFile(join(repoRoot, 'apps/extension/src/lib/color-scheme.js'), 'utf8');
   assert.ok(scheme.includes("'readerColorScheme'"), 'the scheme preference key must live in one module');
 });
 

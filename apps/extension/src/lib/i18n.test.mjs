@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { initializeLocale, resolveUiLanguage, setUiLanguage, t, localizedMarkup } from './i18n.js';
 
-const enCatalog = JSON.parse(readFileSync(new URL('./locales/en.json', import.meta.url), 'utf8'));
+const enCatalog = JSON.parse(readFileSync(new URL('../../locales/en.json', import.meta.url), 'utf8'));
 
 function collectSourceFiles(dir) {
   const results = [];
@@ -37,7 +37,7 @@ test('interface locale follows the browser with a persistent explicit override',
 });
 
 test('every t() Chinese literal in src/ has an English translation in locales/en.json', () => {
-  const srcRoot = new URL('./src', import.meta.url).pathname;
+  const srcRoot = new URL('..', import.meta.url).pathname;
   const files = collectSourceFiles(srcRoot);
   const missing = [];
   const callPattern = /\bt\(\s*(["'`])((?:\\.|(?!\1)[\s\S])*?)\1/gu;

@@ -6,7 +6,6 @@ import asyncio
 import base64
 import hashlib
 import json
-import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
 
@@ -18,6 +17,7 @@ from ai_engine.llm.client import generate_vision, sanitize_llm_error
 from ai_engine.llm.config import resolve_spec
 from ai_engine.llm.token_budget import TokenBudgetExceeded, TokenBudgetUnavailable
 from ai_engine.server.deps import logger, server_attr
+from ai_engine.settings import settings
 
 router = APIRouter()
 
@@ -104,7 +104,7 @@ async def reading_translation_profile() -> dict[str, str]:
     from ai_engine.llm.config import resolve_route
     from ai_engine.reading.translation import translation_identity
 
-    vision = resolve_route("utility", spec=os.environ.get("READING_VISION_LLM") or None)
+    vision = resolve_route("utility", spec=settings.assistant.reading_vision_llm)
     vision_identity = hashlib.sha256(f"8:{vision.spec}:{vision.base_url}:{vision.protocol}".encode()).hexdigest()
     return {"cacheIdentity": translation_identity(), "visionCacheIdentity": vision_identity}
 
@@ -179,7 +179,7 @@ async def reading_translate_image_proxy(request: Request) -> dict[str, object]:
 
     values = await _reader_image_wire(request, answer=False)
     result = await reading_translate_image(ReaderImageTranslationBody.model_validate(values), request)
-    route = resolve_route("utility", spec=os.environ.get("READING_VISION_LLM") or None)
+    route = resolve_route("utility", spec=settings.assistant.reading_vision_llm)
     metrics = result.get("metrics")
     cacheable = isinstance(metrics, dict) and metrics.get("provider") == route.vendor and metrics.get("requested_model") == route.model
     return {
@@ -273,7 +273,7 @@ async def _reading_answer_image(
         ),
         image_media_type=body.image_media_type,
         image_base64=body.image_base64,
-        llm_spec=resolve_spec("utility", explicit=os.environ.get("READING_VISION_LLM") or None),
+        llm_spec=resolve_spec("utility", explicit=settings.assistant.reading_vision_llm),
         max_tokens=6000,
         timeout=90.0,
         operation="reading.answer_image",
@@ -328,7 +328,7 @@ async def reading_translate_image(body: ReaderImageTranslationBody, request: Req
         image_base64=body.image_base64,
         llm_spec=resolve_spec(
             "utility",
-            explicit=os.environ.get("READING_VISION_LLM") or None,
+            explicit=settings.assistant.reading_vision_llm,
         ),
         max_tokens=4096,
         timeout=90.0,

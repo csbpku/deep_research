@@ -32,6 +32,7 @@ from ai_engine.server.deps import (
     track_background_task,
 )
 from ai_engine.server.review_orchestrator import _make_draft_factory
+from ai_engine.settings import settings
 
 router = APIRouter()
 
@@ -240,8 +241,8 @@ async def submit_ai_job(
                 request_id=getattr(request.state, "request_id", None),
             )
 
-    user_limit = int(os.environ.get("BUDGET_USER_DAILY", "0"))
-    team_limit = int(os.environ.get("BUDGET_TEAM_DAILY", "0"))
+    user_limit = settings.research.budget_user_daily
+    team_limit = settings.research.budget_team_daily
 
     snapshot = make_job_snapshot(
         topic=body.topic,

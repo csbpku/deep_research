@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { chromium } from '../../../apps/web/node_modules/@playwright/test/index.mjs';
-import { translateImage } from '../reader-core.js';
+import { translateImage } from '../src/lib/reader-core.js';
 import { tempDir, tempPath } from './temp-paths.mjs';
 
 const manifestPath = process.env.READER_IMAGE_CORPUS

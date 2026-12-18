@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { chromium } from '../../web/node_modules/@playwright/test/index.mjs';
 import { tempDir } from './temp-paths.mjs';
-import { estimateTokens } from '../cost-estimate.js';
+import { estimateTokens } from '../src/lib/cost-estimate.js';
 
 const artifact = await mkdtemp(join(tempDir(), 'reader-pipeline-perf-'));
 const paths = process.env.READER_BASELINE_EXTENSION
