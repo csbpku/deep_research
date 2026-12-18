@@ -764,6 +764,44 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     }
   }, [backend, getKnowledgeBackend]);
 
+  const syncPageAnnotationsForNotes = useCallback(
+    (
+      nextNotes: KnowledgeRecord[],
+      targetCtx?: PageContextData | null,
+      options?: { clearIfEmpty?: boolean },
+    ) => {
+      const ctx = targetCtx ?? pageContextRef.current;
+      if (!ctx?.url) return;
+      const pageKey = readerStore.pageKey(ctx.url);
+      const annotations = nextNotes
+        .filter(
+          (item) =>
+            item?.url &&
+            readerStore.pageKey(item.url) === pageKey &&
+            item.anchor?.quote &&
+            Boolean(item.highlight),
+        )
+        .map((item) => ({
+          id: item.id,
+          anchor: {
+            ...item.anchor,
+            ...(item.documentVersion && !item.anchor?.contentHash
+              ? { contentHash: item.documentVersion }
+              : {}),
+          },
+          document: { url: item.url, version: item.documentVersion ?? null },
+          note: item.note,
+          tags: item.tags,
+        }));
+      if (annotations.length > 0) {
+        void sendToPage({ type: 'deep-research:apply-annotations', annotations });
+      } else if (options?.clearIfEmpty) {
+        void sendToPage({ type: 'deep-research:clear-annotations' });
+      }
+    },
+    [sendToPage],
+  );
+
   const hydrateTurnsAndBrief = useCallback(
     async (ctx: PageContextData, options?: { preserveActiveJobId?: string | null }) => {
       if (!ctx?.url) return;
@@ -962,11 +1000,41 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
             }
           }
         }
+        if (pageContextRef.current?.url === ctx.url) {
+          let highlightCandidates: KnowledgeRecord[] = notesRef.current;
+          try {
+            if (typeof readerStore.listInsights === 'function') {
+              const storedInsights = await readerStore.listInsights();
+              if (Array.isArray(storedInsights)) {
+                highlightCandidates = storedInsights.map((row: any) => ({
+                  id: String(row.id),
+                  source: 'local' as const,
+                  title: String(row.title || ''),
+                  url: String(row.url || row.document?.url || ''),
+                  quote: String(row.quote || row.anchor?.quote || ''),
+                  note: String(row.note || ''),
+                  tags: Array.isArray(row.tags) ? row.tags : [],
+                  ...(row.anchor ? { anchor: row.anchor } : {}),
+                  documentVersion: row.document?.version ?? row.documentVersion ?? null,
+                  highlight: Boolean(row.highlight),
+                  status: 'draft' as const,
+                  createdAt: String(row.createdAt || ''),
+                  updatedAt: String(row.updatedAt || ''),
+                }));
+              }
+            }
+          } catch {
+            // Fall back to in-memory notesRef when IndexedDB list is unavailable
+          }
+          if (pageContextRef.current?.url === ctx.url) {
+            syncPageAnnotationsForNotes(highlightCandidates, ctx);
+          }
+        }
       } catch {
         // Ignore job storage failures
       }
     },
-    [backend, sendToPage, showToast],
+    [backend, sendToPage, showToast, syncPageAnnotationsForNotes],
   );
 
   const resumeBackgroundAnswer = useCallback(
@@ -2967,7 +3035,10 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         ]);
         deletedStackRef.current.push(record);
         setDeletedUndoCount(deletedStackRef.current.length);
-        setNotes((prev) => prev.filter((item) => item.id !== record.id));
+        const nextNotes = notesRef.current.filter((item) => item.id !== record.id);
+        notesRef.current = nextNotes;
+        setNotes(nextNotes);
+        syncPageAnnotationsForNotes(nextNotes, undefined, { clearIfEmpty: true });
         const label = (record.title || record.note || record.quote || t('未命名摘录')).slice(0, 40);
         showToast(t('已删除“{0}”。关闭面板前可撤销。', label), 'info');
         return true;
@@ -2976,7 +3047,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         return false;
       }
     },
-    [showToast],
+    [showToast, syncPageAnnotationsForNotes],
   );
 
   const undoDeleteKnowledge = useCallback(async (): Promise<KnowledgeRecord | null> => {
@@ -2994,8 +3065,12 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         tags: snapshot.tags,
         ...(snapshot.anchor ? { anchor: snapshot.anchor } : {}),
         documentVersion: snapshot.documentVersion ?? null,
+        ...(typeof snapshot.highlight === 'boolean' ? { highlight: snapshot.highlight } : {}),
       });
-      setNotes((prev) => [restored, ...prev.filter((item) => item.id !== restored.id)]);
+      const nextNotes = [restored, ...notesRef.current.filter((item) => item.id !== restored.id)];
+      notesRef.current = nextNotes;
+      setNotes(nextNotes);
+      syncPageAnnotationsForNotes(nextNotes, undefined, { clearIfEmpty: true });
       showToast(t('收藏已恢复。'), 'success');
       return restored;
     } catch {
@@ -3004,7 +3079,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       showToast(t('恢复失败，请重试。'), 'error');
       return null;
     }
-  }, [getKnowledgeBackend, showToast]);
+  }, [getKnowledgeBackend, showToast, syncPageAnnotationsForNotes]);
 
   const updateLibraryTags = useCallback(
     async (op: { renameFrom?: string; renameTo?: string; remove?: string }): Promise<number> => {

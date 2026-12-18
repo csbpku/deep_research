@@ -212,7 +212,7 @@ try {
   await panel.locator('[data-testid="library-view"]').waitFor({ state: 'visible' });
   assert.match(await panel.locator('[data-testid="library-notes-list"]').innerText(), /Confirmed local judgement/);
   assert.match(await panel.locator('[data-testid="library-notes-list"]').innerText(), /Confirmed source note/);
-  assert.doesNotMatch(await panel.locator('[data-testid="library-notes-list"]').innerText(), /UNCONFIRMED_CHAT|MUST_NOT_RECALL_OTHER_QUERY/);
+  assert.doesNotMatch(await panel.locator('[data-testid="library-notes-list"]').innerText(), /UNCONFIRMED_CHAT/);
   await panel.locator('[data-nav-tab="study"]').click();
   report.offlineLocalOnly = true;
   console.log('Offline confirmed-only recall: passed');

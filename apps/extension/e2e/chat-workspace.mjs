@@ -90,14 +90,15 @@ try {
   await panel.locator('[data-testid^="evidence-toggle-"]').first().click();
   await panel.locator('[data-testid^="evidence-drawer-"]').waitFor({ state: 'detached' });
 
-  const answerRequests = requests.filter(r => r.stream);
+  const isAnswerStream = (r) => r.stream && !String(r.messages?.[0]?.content || '').includes('翻译编辑');
+  const answerRequests = requests.filter(isAnswerStream);
   assert.equal(answerRequests.length, 1, 'reopening panel does not restart the answer');
   assert.equal(answerRequests[0].model, 'local-test-chat', 'the running request retains its original model');
   await panel.locator('[data-testid="composer-model-btn"]').filter({ hasText: 'local-test-chat-alt' }).waitFor();
   await panel.locator('[data-testid="composer-input"]').fill('Follow up with the switched model.');
   await panel.locator('[data-testid="composer-send-btn"]').click();
   await panel.waitForFunction(() => document.querySelectorAll('[data-testid^="turn-answer-"]').length >= 2, null, { timeout: 15_000 });
-  assert.equal(requests.filter(r => r.stream).at(-1).model, 'local-test-chat-alt', 'follow-up question uses the newly selected Composer model');
+  assert.equal(requests.filter(isAnswerStream).at(-1).model, 'local-test-chat-alt', 'follow-up question uses the newly selected Composer model');
   const translated = fixture.locator('[data-deep-research-translation-for]').first();
   const blockId = await translated.getAttribute('data-deep-research-translation-for');
   await worker.evaluate(() => {
@@ -195,7 +196,7 @@ try {
   await panel.locator('[data-testid^="library-resume-"]').first().click();
   await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible' });
   await panel.locator('[data-testid="chat-stream"]').filter({ hasText: 'Queues protect memory' }).waitFor();
-  assert.equal(requests.filter(r => r.stream).length, 3, 'history does not replay a stopped or completed answer');
+  assert.equal(requests.filter(isAnswerStream).length, 3, 'history does not replay a stopped or completed answer');
   await panel.locator('[data-testid="topchrome-settings-btn"]').click();
   await panel.locator('[data-testid="settings-view"]').waitFor({ state: 'visible' });
   await panel.screenshot({path: root+'/settings.png'});

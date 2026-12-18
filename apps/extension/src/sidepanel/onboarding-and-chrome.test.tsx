@@ -2423,3 +2423,96 @@ test('local translation fallback updates image progress, aborts on cancel, and p
   await readerStore.clearAll();
   (globalThis as any).chrome = prevChrome;
 });
+
+test('deleteKnowledge and undoDeleteKnowledge synchronize page annotations and hydratePageSession re-applies highlighted notes', async () => {
+  await readerStore.clearAll();
+  const prevChrome = (globalThis as any).chrome;
+  const { dom, cleanup } = setupDom();
+  const listeners: any[] = [];
+  const sentToPage: any[] = [];
+  (globalThis as any).chrome = {
+    runtime: {
+      onMessage: {
+        addListener: (fn: any) => listeners.push(fn),
+        removeListener: (fn: any) => {
+          const idx = listeners.indexOf(fn);
+          if (idx >= 0) listeners.splice(idx, 1);
+        },
+      },
+      sendMessage: async (msg: any) => {
+        if (msg?.type === 'deep-research:to-page') sentToPage.push(msg.payload);
+        return { ok: true };
+      },
+    },
+    storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {}, removeListener() {} } },
+  };
+  let ctxRef: any = null;
+  function Probe() {
+    ctxRef = useReader();
+    return null;
+  }
+  const backend = createLocalBackend({ flavor: 'standalone', store: readerStore });
+  const root = createRoot(dom.document.getElementById('root')!);
+  try {
+    const saved = await backend.saveKnowledge({
+      id: 'hl-note-1',
+      url: 'https://annots.test/article',
+      title: 'Note',
+      quote: 'Bounded queues keep browser work responsive.',
+      note: 'Highlight note',
+      highlight: true,
+      documentVersion: 'v1',
+      anchor: { quote: 'Bounded queues keep browser work responsive.', prefix: '', suffix: '', contentHash: 'v1' },
+    });
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={backend}
+          initialState={{
+            activeTab: 'library',
+            onboardingOpen: false,
+            notes: [saved],
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          type: 'deep-research:page-context',
+          tabId: 1,
+          context: { url: 'https://annots.test/article', title: 'Article', body: 'Body', contentHash: 'v1' },
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 25));
+    });
+    const initialApply = sentToPage.find((m) => m.type === 'deep-research:apply-annotations');
+    assert.ok(initialApply, 'hydratePageSession must re-apply highlighted notes for matching page');
+    assert.equal(initialApply.annotations[0].id, 'hl-note-1');
+
+    sentToPage.length = 0;
+    await act(async () => {
+      await ctxRef.deleteKnowledge(saved);
+    });
+    assert.ok(
+      sentToPage.some((m) => m.type === 'deep-research:clear-annotations'),
+      'deleteKnowledge removing last highlighted note on page must clear page highlights',
+    );
+
+    sentToPage.length = 0;
+    await act(async () => {
+      await ctxRef.undoDeleteKnowledge();
+    });
+    const reapplied = sentToPage.find((m) => m.type === 'deep-research:apply-annotations');
+    assert.ok(reapplied, 'undoDeleteKnowledge must re-apply restored highlight on page');
+    assert.equal(reapplied.annotations[0].anchor.quote, 'Bounded queues keep browser work responsive.');
+  } finally {
+    await act(async () => root.unmount());
+    await readerStore.clearAll();
+    if (prevChrome === undefined) delete (globalThis as any).chrome;
+    else (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});

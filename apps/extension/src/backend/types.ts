@@ -105,6 +105,7 @@ export interface KnowledgeRecord {
   tags: string[];
   anchor?: SourceAnchor;
   documentVersion?: string | null;
+  highlight?: boolean;
   stale?: boolean;
   platformResearchId?: string;
   platformOrigin?: string;
