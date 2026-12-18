@@ -24,9 +24,9 @@ describe.skipIf(!testUrl)('radar search visibility and redaction on PostgreSQL',
   afterAll(async () => { await db?.$disconnect(); });
 
   it.each([
-    { distilledTier: 'skim', tags: [], interpretation: 'A safe public explanation' },
+    { distilledTier: 'skim', tags: [], interpretation: '' },
     { distilledTier: 'skim', tags: ['external_reading'], interpretation: 'External reading item' },
-    { distilledTier: 'deep_read', tags: [], interpretation: '' },
+    { distilledTier: 'deep_read', tags: [], interpretation: 'A safe public explanation' },
     { distilledTier: 'deep_read', tags: ['external_reading'], interpretation: '' },
   ])('matches the summary gate without leaking redacted cached content: %j', async (fixture) => {
     const title = `public${randomUUID().replaceAll('-', '')}`;

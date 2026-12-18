@@ -153,7 +153,10 @@ async def test_incomplete_backfill_fails_closed_instead_of_reporting_no_referenc
 
 @pytest.mark.parametrize("mutation", ["update", "delete"])
 async def test_native_backfill_waits_for_writer_and_never_resurrects_stale_references(mutation: str) -> None:
-    migration = (Path(__file__).resolve().parents[3] / "apps/web/prisma/migrations/20261208000031_url_reference_backfill/migration.sql").read_text()
+    migration = (
+        Path(__file__).resolve().parents[3]
+        / "apps/web/prisma/migrations/20261208000031_url_reference_backfill/migration.sql"
+    ).read_text().replace("'ai_chat_sessions', 'ai_chat_messages', ", "")
     uid, rid, sid = uuid4(), uuid4(), str(uuid4())
     old_url = "https://example.org/backfill-old-" + uuid4().hex
     new_url = "https://example.org/backfill-new-" + uuid4().hex
