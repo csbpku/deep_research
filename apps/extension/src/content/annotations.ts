@@ -47,22 +47,36 @@ const annotationHighlights = new Map<string, HighlightEntry>();
 const pendingAnnotationApplies = new Map<string, number>();
 let annotationApplySeq = 0;
 
-function rangeForQuoteInElement(element: Element, quote: string): Range | null {
-  const textNodes: Array<{ node: Text; start: number }> = [];
+const BLOCK_BOUNDARY_SELECTOR =
+  'h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,td,th,dt,dd,figcaption,caption,div,section,article,aside,header,footer';
+
+function rangeForQuoteInElements(elements: Element[], quote: string): Range | null {
+  const textNodes: Array<{ node: Text; start: number; end: number }> = [];
   const showText = typeof NodeFilter !== 'undefined' ? NodeFilter.SHOW_TEXT : 4;
-  const walker = document.createTreeWalker(element, showText);
   let body = '';
-  let node: Node | null;
-  while ((node = walker.nextNode())) {
-    if (
-      node.parentElement?.closest?.(
-        '[data-deep-research-translation],[data-deep-research-annotation-highlight]',
-      )
-    ) {
-      continue;
+  let prevBlock: Element | null = null;
+  for (const element of elements) {
+    const walker = document.createTreeWalker(element, showText);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      if (
+        node.parentElement?.closest?.(
+          '[data-deep-research-translation],[data-deep-research-annotation-highlight]',
+        )
+      ) {
+        continue;
+      }
+      const value = node.nodeValue || '';
+      if (!value) continue;
+      const block = node.parentElement?.closest?.(BLOCK_BOUNDARY_SELECTOR) ?? element;
+      if (prevBlock && prevBlock !== block && body && !/\s$/u.test(body) && !/^\s/u.test(value)) {
+        body += ' ';
+      }
+      prevBlock = block;
+      const startOffset = body.length;
+      body += value;
+      textNodes.push({ node: node as Text, start: startOffset, end: body.length });
     }
-    textNodes.push({ node: node as Text, start: body.length });
-    body += node.nodeValue || '';
   }
   let start = body.indexOf(quote);
   let end = start >= 0 ? start + quote.length : -1;
@@ -79,24 +93,111 @@ function rangeForQuoteInElement(element: Element, quote: string): Range | null {
     end = mappedEnd + 1;
   }
   if (start < 0 || end <= start) return null;
-  const locate = (offset: number) => {
+  const locate = (offset: number, isEnd: boolean) => {
     for (const item of textNodes) {
-      const length = item.node.nodeValue?.length || 0;
-      const itemEnd = item.start + length;
-      if (offset <= itemEnd) {
+      if (isEnd ? offset > item.start && offset <= item.end : offset >= item.start && offset < item.end) {
+        const length = item.node.nodeValue?.length || 0;
         return { node: item.node, offset: Math.max(0, Math.min(length, offset - item.start)) };
       }
     }
     const last = textNodes.at(-1);
     return last ? { node: last.node, offset: last.node.nodeValue?.length || 0 } : null;
   };
-  const startPoint = locate(start);
-  const endPoint = locate(end);
+  const startPoint = locate(start, false);
+  const endPoint = locate(end, true);
   if (!startPoint || !endPoint) return null;
   const range = document.createRange();
   range.setStart(startPoint.node, startPoint.offset);
   range.setEnd(endPoint.node, endPoint.offset);
   return range;
+}
+
+function resolveMultiBlockAnchorRange(
+  nodes: Element[],
+  quote: string,
+  anchor: AnchorPayload | null | undefined,
+): ResolvedAnchor {
+  const leafNodes = nodes.filter((node) => !nodes.some((other) => other !== node && node.contains(other)));
+  const entries: Array<{ node: Element; text: string; start: number; end: number }> = [];
+  let flatText = '';
+  for (const node of leafNodes) {
+    const text = sourceBlockText(node) || clean((node as HTMLElement).innerText || node.textContent || '');
+    if (!text) continue;
+    if (flatText) flatText += ' ';
+    const start = flatText.length;
+    flatText += text;
+    entries.push({ node, text, start, end: flatText.length });
+  }
+  if (!flatText) return { error: t('原文已变化，无法准确定位') };
+
+  const matches: Array<{
+    start: number;
+    end: number;
+    startIdx: number;
+    endIdx: number;
+    prefixSlice: string;
+    suffixSlice: string;
+  }> = [];
+  let searchFrom = 0;
+  while (searchFrom <= flatText.length - quote.length) {
+    const pos = flatText.indexOf(quote, searchFrom);
+    if (pos < 0) break;
+    const matchEnd = pos + quote.length;
+    const startIdx = entries.findIndex((entry) => pos >= entry.start && pos < entry.end);
+    const endIdx = entries.findIndex((entry) => matchEnd > entry.start && matchEnd <= entry.end);
+    if (startIdx >= 0 && endIdx >= startIdx) {
+      matches.push({
+        start: pos,
+        end: matchEnd,
+        startIdx,
+        endIdx,
+        prefixSlice: flatText.slice(Math.max(0, pos - 120), pos),
+        suffixSlice: flatText.slice(matchEnd, matchEnd + 120),
+      });
+    }
+    searchFrom = pos + 1;
+  }
+
+  let narrowed = matches;
+  if (narrowed.length > 1 && anchor?.selectorPath) {
+    try {
+      const selected = document.querySelector(anchor.selectorPath);
+      if (selected) {
+        const bySelector = narrowed.filter((m) =>
+          entries.slice(m.startIdx, m.endIdx + 1).some((entry) => entry.node === selected),
+        );
+        if (bySelector.length > 0) narrowed = bySelector;
+      }
+    } catch {
+      // A selector captured on a previous page version is only a hint.
+    }
+  }
+  if (narrowed.length > 1 && (anchor?.prefix || anchor?.suffix)) {
+    const prefix = clean(anchor.prefix || '');
+    const suffix = clean(anchor.suffix || '');
+    const byContext = narrowed.filter(
+      (m) =>
+        (!prefix || m.prefixSlice.includes(prefix.slice(-40))) &&
+        (!suffix || m.suffixSlice.includes(suffix.slice(0, 40))),
+    );
+    if (byContext.length > 0) narrowed = byContext;
+  }
+
+  if (narrowed.length !== 1) {
+    return {
+      error:
+        narrowed.length === 0
+          ? t('原文已变化，无法准确定位')
+          : t('原文存在多个可能位置，无法安全定位'),
+    };
+  }
+
+  const chosen = narrowed[0];
+  if (!chosen) return { error: t('原文已变化，无法准确定位') };
+  const spanNodes = entries.slice(chosen.startIdx, chosen.endIdx + 1).map((entry) => entry.node);
+  const range = rangeForQuoteInElements(spanNodes, quote);
+  if (!range) return { error: t('原文存在多个可能位置，无法安全定位') };
+  return { target: spanNodes[0] as HTMLElement, range };
 }
 
 export async function resolveAnchorRange(
@@ -142,6 +243,10 @@ export async function resolveAnchorRange(
     return text.includes(quote);
   });
 
+  if (candidates.length === 0) {
+    return resolveMultiBlockAnchorRange(nodes, quote, anchor);
+  }
+
   if (anchor?.selectorPath) {
     try {
       const selected = document.querySelector(anchor.selectorPath);
@@ -168,7 +273,7 @@ export async function resolveAnchorRange(
     };
   }
   const target = candidates[0] as HTMLElement;
-  const range = rangeForQuoteInElement(target, quote);
+  const range = rangeForQuoteInElements([target], quote);
   if (!range) return { error: t('原文存在多个可能位置，无法安全定位') };
   return { target, range };
 }

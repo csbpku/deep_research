@@ -302,15 +302,14 @@ try {
   await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true', null, { timeout: 15_000 });
 
   await panel.bringToFront();
-  if (await panel.locator('[data-testid="onboarding-demo-btn"]').count()) {
-    await panel.locator('[data-testid="onboarding-demo-btn"]').click();
+  if (await panel.locator('[data-testid="onboarding-connector-link"]').count()) {
+    await panel.locator('[data-testid="onboarding-connector-link"]').click();
+  } else {
+    await panel.locator('[data-testid="topchrome-settings-btn"]').click();
   }
-  await panel.locator('[data-testid="topchrome-settings-btn"]').click();
+  await panel.locator('[data-testid="settings-platform-origin"]').waitFor({ state: 'visible', timeout: 10_000 });
   await panel.locator('[data-testid="settings-platform-origin"]').fill(localPlatformUrl);
   const authorizationPage = context.waitForEvent('page');
-  // Only this isolated mock origin is trusted by the fixture. The shipped
-  // UI correctly asks before connecting to a non-default platform.
-  panel.once('dialog', dialog => dialog.accept());
   await panel.locator('[data-testid="settings-connect-btn"]').click();
   await authorizationPage;
   // The test-only manifest pre-authorizes localhost so headless Chrome can

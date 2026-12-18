@@ -44,7 +44,7 @@ import { requestPlatformAnswer } from '../../../platform-answer.js';
 import { editTags, libraryItem } from '../../../reader-library.js';
 import { libraryFileName, libraryMarkdown } from '../../../reader-export.js';
 import { exportNotion, exportObsidian } from '../../../export-formats.js';
-import { SITE_RULES_KEY, normalizeSiteRules, setSiteRule } from '../../../site-rules.js';
+import { SITE_RULES_KEY, normalizeSiteRules, setSiteRule, siteRuleFor } from '../../../site-rules.js';
 import { parseGlossary, serializeGlossary } from '../../../glossary.js';
 import {
   USAGE_KEY,
@@ -619,6 +619,14 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
   useKbRef.current = useKb;
   const reasoningModeRef = useRef<ReasoningMode>(reasoningMode);
   reasoningModeRef.current = reasoningMode;
+  const readingModeRef = useRef<'local' | 'platform'>(readingMode);
+  readingModeRef.current = readingMode;
+  const siteRulesRef = useRef<Record<string, SiteRuleMode>>(siteRules);
+  siteRulesRef.current = siteRules;
+  const translationLayoutRef = useRef<'stacked' | 'replace'>(translationLayout);
+  translationLayoutRef.current = translationLayout;
+  const autoTranslatedUrlRef = useRef<string | null>(null);
+  const setTranslationModeRef = useRef<((mode: TranslationMode) => Promise<void>) | null>(null);
   const reloadLibrarySeqRef = useRef(0);
 
   const scheme: ReaderColorScheme = useMemo(
@@ -673,6 +681,8 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     }
     return providerReady(provider);
   }, [readingMode, capabilities.canConnectPlatform, account.connected, provider]);
+  const modelReadyRef = useRef(modelReady);
+  modelReadyRef.current = modelReady;
 
   const onboardingOpen = useMemo(() => {
     if (onboardingOverride !== undefined) return onboardingOverride;
@@ -891,7 +901,9 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         setTranslationModeState((prev) => (prev === 'off' ? prev : nextLayout));
       }
       if (changes[SITE_RULES_KEY]) {
-        setSiteRulesState(normalizeSiteRules(changes[SITE_RULES_KEY].newValue));
+        const nextRules = normalizeSiteRules(changes[SITE_RULES_KEY].newValue);
+        siteRulesRef.current = nextRules;
+        setSiteRulesState(nextRules);
       }
       if (changes[USAGE_KEY]) {
         setUsageData((prev) =>
@@ -987,7 +999,9 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           setTranslationLayoutState(normalizeTranslationLayout(localStorageData[TRANSLATION_LAYOUT_KEY]));
         }
         if (localStorageData?.[SITE_RULES_KEY]) {
-          setSiteRulesState(normalizeSiteRules(localStorageData[SITE_RULES_KEY]));
+          const nextRules = normalizeSiteRules(localStorageData[SITE_RULES_KEY]);
+          siteRulesRef.current = nextRules;
+          setSiteRulesState(nextRules);
         }
         if (localStorageData?.[USAGE_KEY]) {
           setUsageData((prev) =>
@@ -1013,7 +1027,12 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
               : pinnedId !== null
                 ? { id: pinnedId }
                 : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []))[0];
-          if (!cancelled && Number.isInteger(tab?.id)) {
+          const isIgnoredExtensionTab =
+            pinnedId === null &&
+            typeof tab?.url === 'string' &&
+            /^(chrome-extension|moz-extension):\/\//iu.test(tab.url) &&
+            !/\/demo\.html(?:[?#]|$)/iu.test(tab.url);
+          if (!cancelled && Number.isInteger(tab?.id) && !isIgnoredExtensionTab) {
             activeTabIdRef.current = tab.id;
             if ((pinnedId !== null || boundWindowIdRef.current === null) && Number.isInteger(tab?.windowId)) {
               boundWindowIdRef.current = tab.windowId;
@@ -1110,13 +1129,18 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       const chrome = getChrome();
       const tabId = activeTabIdRef.current;
       if (!chrome?.runtime?.sendMessage || !Number.isInteger(tabId) || !ctx?.url) return;
+      const isPlatform = readingModeRef.current === 'platform' && capabilities.canConnectPlatform;
+      if (isPlatform && !/^https?:\/\//iu.test(ctx.url.trim())) {
+        showToast(t('示例文章仅支持独立模式；平台模式请打开普通网页后阅读。'), 'warning');
+        return;
+      }
 
       const resolvedLang = resolveTranslationLanguage(
         languageOverride ?? targetLanguageRef.current,
         getUiLanguage(),
       );
       const bounded = boundTaskContext({ ...ctx, targetLanguage: resolvedLang }, { preserveAllBlocks: true });
-      const executionMode = readingMode === 'platform' && capabilities.canConnectPlatform ? 'platform' : 'local';
+      const executionMode = isPlatform ? 'platform' : 'local';
 
       const nextProgress: TranslationProgressState = {
         jobId,
@@ -1179,6 +1203,13 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       }
 
       if (message.type === 'deep-research:page-activation-needed') {
+        const isExtUi =
+          typeof message.url === 'string' &&
+          /^(chrome-extension|moz-extension):\/\//iu.test(message.url) &&
+          !/\/demo\.html(?:[?#]|$)/iu.test(message.url);
+        if (Number.isInteger(message.tabId) && !isExtUi && pinnedTabIdRef.current === null) {
+          activeTabIdRef.current = message.tabId;
+        }
         setActivationNeeded({
           tabId: Number.isInteger(message.tabId) ? message.tabId : null,
           windowId: Number.isInteger(message.windowId) ? message.windowId : null,
@@ -1223,6 +1254,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         pageContextRef.current = nextCtx;
         setPageContext(nextCtx);
         if (urlChanged) {
+          autoTranslatedUrlRef.current = null;
           setSessionStale(false);
           answerDetachRef.current?.abort();
           answerDetachRef.current = null;
@@ -1245,6 +1277,14 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
           const queuedAction = pendingPageActionRef.current;
           pendingPageActionRef.current = null;
           void handlePageActionRef.current?.(queuedAction);
+        } else if (
+          siteRuleFor(nextCtx.url, siteRulesRef.current).mode === 'always' &&
+          autoTranslatedUrlRef.current !== nextCtx.url &&
+          modelReadyRef.current &&
+          translationModeRef.current === 'off'
+        ) {
+          autoTranslatedUrlRef.current = nextCtx.url;
+          void setTranslationModeRef.current?.(translationLayoutRef.current);
         }
         return;
       }
@@ -1378,6 +1418,10 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
       if (message.type === 'deep-research:connection-state') {
         void backend.getAccount().then(setAccount).catch(() => {});
+        if (message.connected && pageContextRef.current) {
+          void hydratePageSession(pageContextRef.current);
+          void reloadLibrary();
+        }
         if (!message.connected && message.status) {
           showToast(String(message.status), 'info');
         }
@@ -1441,7 +1485,12 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
     };
 
     chrome.runtime.onMessage.addListener(handleMessage);
+    const isIgnoredTabUrl = (url?: string | null) =>
+      typeof url === 'string' &&
+      /^(chrome-extension|moz-extension):\/\//iu.test(url) &&
+      !/\/demo\.html(?:[?#]|$)/iu.test(url);
     const onTabActivated = (info: { tabId: number; windowId?: number }) => {
+      if (pinnedTabIdRef.current !== null) return;
       if (
         boundWindowIdRef.current !== null &&
         Number.isInteger(info?.windowId) &&
@@ -1449,10 +1498,23 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       ) {
         return;
       }
-      if (Number.isInteger(info?.tabId)) activeTabIdRef.current = info.tabId;
+      if (!Number.isInteger(info?.tabId)) return;
+      if (chrome?.tabs?.get) {
+        void chrome.tabs
+          .get(info.tabId)
+          .then((tab: any) => {
+            if (pinnedTabIdRef.current !== null) return;
+            if (!isIgnoredTabUrl(tab?.url)) activeTabIdRef.current = info.tabId;
+          })
+          .catch(() => {});
+      } else {
+        activeTabIdRef.current = info.tabId;
+      }
     };
-    const onTabUpdated = (tabId: number, _changeInfo: unknown, tab?: { active?: boolean; windowId?: number }) => {
+    const onTabUpdated = (tabId: number, _changeInfo: unknown, tab?: { active?: boolean; windowId?: number; url?: string }) => {
+      if (pinnedTabIdRef.current !== null) return;
       if (!tab?.active) return;
+      if (isIgnoredTabUrl(tab.url)) return;
       if (
         boundWindowIdRef.current !== null &&
         Number.isInteger(tab.windowId) &&
@@ -1553,6 +1615,12 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
       const ctx = pageContextRef.current;
       if (!ctx?.url) return;
+      if (readingModeRef.current === 'platform' && capabilities.canConnectPlatform && !/^https?:\/\//iu.test(ctx.url.trim())) {
+        translationModeRef.current = prevMode;
+        setTranslationModeState(prevMode);
+        showToast(t('示例文章仅支持独立模式；平台模式请打开普通网页后阅读。'), 'warning');
+        return;
+      }
 
       const currentProgress = translationProgressRef.current;
       const alreadyActiveOrDone =
@@ -1571,8 +1639,9 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         await sendToPage({ type: 'deep-research:request-full-document' });
       }
     },
-    [dispatchTranslationStart, sendToPage],
+    [capabilities.canConnectPlatform, dispatchTranslationStart, sendToPage, showToast],
   );
+  setTranslationModeRef.current = setTranslationMode;
 
   const setTargetLanguage = useCallback(
     async (language: string) => {
@@ -1597,6 +1666,10 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
 
       const ctx = pageContextRef.current;
       if (!ctx?.url) return;
+      if (readingModeRef.current === 'platform' && capabilities.canConnectPlatform && !/^https?:\/\//iu.test(ctx.url.trim())) {
+        showToast(t('示例文章仅支持独立模式；平台模式请打开普通网页后阅读。'), 'warning');
+        return;
+      }
 
       const newJobId = safeRandomId('translation');
       activeJobIdRef.current = newJobId;
@@ -1607,7 +1680,7 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
         await sendToPage({ type: 'deep-research:request-full-document' });
       }
     },
-    [dispatchTranslationStart, sendToPage],
+    [capabilities.canConnectPlatform, dispatchTranslationStart, sendToPage, showToast],
   );
 
   const pauseTranslation = useCallback(async () => {
@@ -1661,6 +1734,10 @@ export function ReaderProvider({ children, backend: backendProp, initialState }:
       const ctx = pageContextRef.current;
       if (!ctx?.url) {
         showToast(t('请先打开一篇网页后再提问。'), 'warning');
+        return;
+      }
+      if (readingModeRef.current === 'platform' && capabilities.canConnectPlatform && !/^https?:\/\//iu.test(ctx.url.trim())) {
+        showToast(t('示例文章仅支持独立模式；平台模式请打开普通网页后阅读。'), 'warning');
         return;
       }
       const activeSel = selectionContextRef.current;

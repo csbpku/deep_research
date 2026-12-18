@@ -111,7 +111,7 @@ try {
     await panel.locator('[data-testid="onb-custom-url"]').fill(baseUrl);
     await panel.locator('[data-testid="onb-custom-model"]').fill(model);
     await panel.locator('[data-testid="onb-api-key"]').fill(apiKey);
-    await panel.locator('[data-testid="onb-save-key-btn"]').click();
+    await panel.locator('[data-testid="onb-start-btn"]').click();
   }
   await panel.locator('.r-toast').filter({ hasText: '模型配置已保存' }).waitFor({ state: 'visible', timeout: 180_000 });
   if (await panel.locator('[data-testid="settings-back-btn"]').count()) {

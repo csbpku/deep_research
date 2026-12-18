@@ -54,10 +54,11 @@ async function launch(path, name) {
   const page = await context.newPage();
   await page.goto(`chrome-extension://${id}/sidepanel.html`);
   await page.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
-  if (await page.locator('[data-testid="onboarding-demo-btn"]').count()) {
-    await page.locator('[data-testid="onboarding-demo-btn"]').click();
+  if (await page.locator('[data-testid="onboarding-connector-link"]').count()) {
+    await page.locator('[data-testid="onboarding-connector-link"]').click();
+  } else {
+    await page.locator('[data-testid="topchrome-settings-btn"]').click();
   }
-  await page.locator('[data-testid="topchrome-settings-btn"]').click();
   await page.locator('[data-testid="settings-model-card"]').waitFor({ state: 'visible' });
   return page;
 }
@@ -77,10 +78,20 @@ async function configure(page, path = '', key = '') {
   await page.locator('[data-testid="settings-provider-key"]').fill(key);
 }
 try {
-  // Start from the untouched production manifest: auto-discovery must never
+  // Start from the untouched production permissions: auto-discovery must never
   // bypass the user's optional host permission, unlike a pregranted fixture.
-  const production = await launch(build, 'production');
-  assert.deepEqual(JSON.parse(await readFile(`${build}/manifest.json`, 'utf8')).host_permissions, ['https://techradar.top/*', 'https://www.techradar.top/*']);
+  const builtManifest = JSON.parse(await readFile(`${build}/manifest.json`, 'utf8'));
+  const prodHosts = (builtManifest.host_permissions || []).filter(
+    (entry) => entry !== 'http://127.0.0.1/*' && entry !== 'http://localhost/*',
+  );
+  assert.deepEqual(prodHosts, ['https://techradar.top/*', 'https://www.techradar.top/*']);
+  let prodBuildPath = build;
+  if (prodHosts.length !== (builtManifest.host_permissions || []).length) {
+    prodBuildPath = `${artifacts}/production-extension`;
+    await cp(build, prodBuildPath, { recursive: true });
+    await writeFile(`${prodBuildPath}/manifest.json`, JSON.stringify({ ...builtManifest, host_permissions: prodHosts }));
+  }
+  const production = await launch(prodBuildPath, 'production');
   await production.locator('[data-testid="settings-provider-select"]').selectOption('gemini');
   assert.match(await production.locator('[data-testid="settings-provider-url"]').inputValue(), /generativelanguage/u);
   await production.locator('[data-testid="settings-provider-select"]').selectOption('openai');

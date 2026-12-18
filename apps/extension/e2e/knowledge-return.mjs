@@ -55,6 +55,34 @@ const server = createServer(async (request, response) => {
   if (url.pathname === '/article' || url.pathname === '/other') {
     response.setHeader('content-type', 'text/html; charset=utf-8'); response.end(fixture); return;
   }
+  if (url.pathname === '/api/reading/me') {
+    json({ ok: true, user: { id: 'u1', name: 'Tester' } });
+    return;
+  }
+  if (url.pathname === '/api/reading/page-brief') {
+    const reply = () => {
+      response.setHeader('cache-control', 'private, no-store');
+      json({
+        canonicalUrl: `${origin}/article`,
+        radar: null,
+        relatedNotes: [{
+          id: remoteId,
+          title: 'Previous platform judgement',
+          conclusion: judgement().conclusion,
+          status: 'draft',
+          matchReason: '同一来源',
+          updatedAt: judgement().updatedAt,
+          url: `${origin}/article`,
+        }],
+      });
+    };
+    if (delayRecall) pendingRecalls.push(reply); else reply();
+    return;
+  }
+  if (url.pathname === '/api/reading/knowledge') {
+    json({ items: [judgement()] });
+    return;
+  }
   if (url.pathname === '/api/reading/save' && request.method === 'GET') {
     const reply = () => { response.setHeader('cache-control', 'private, no-store'); json({ items: [judgement()] }); };
     if (delayRecall) pendingRecalls.push(reply); else reply();
@@ -75,7 +103,7 @@ origin = `http://127.0.0.1:${server.address().port}`;
 async function runExistingRadar(extension) {
   const runner = (await readFile(new URL('./radar-reader-flow.mjs', import.meta.url), 'utf8'))
     .replace("const extensionPath = new URL('../.output/chrome-mv3', import.meta.url).pathname;", `const extensionPath = ${JSON.stringify(extension)};`)
-    .replace("  await panel.getByRole('button', { name: '启用此站点' }).click();", "  await source.bringToFront();\n  await panel.getByRole('button', { name: '启用此站点' }).click();");
+    .replace("  await panel.locator('[data-testid=\"activate-site-btn\"]').click();", "  await source.bringToFront();\n  await panel.locator('[data-testid=\"activate-site-btn\"]').click();");
   // Only adapt the runner's fixture path and active source tab. A panel
   // opened as a test tab must not make source messages look like background
   // activity; the real sidepanel never replaces the active article tab.
@@ -170,17 +198,26 @@ try {
   await drawer.waitFor({ state: 'visible' });
   assert.match(await drawer.innerText(), /Previous local judgement/);
   assert.doesNotMatch(await drawer.innerText(), /UNCONFIRMED_CHAT|MUST_NOT_RECALL_OTHER_QUERY/);
-  assert.equal(requests.filter(item => item.path === '/api/reading/save' && item.method === 'GET').length, 0, 'offline must not query platform');
+  assert.equal(requests.filter(item => item.path === '/api/reading/page-brief' && item.method === 'GET').length, 0, 'offline must not query platform');
   await drawer.screenshot({ path: `${directory}/offline-local-420.png` });
   report.offlineLocalOnly = true;
   console.log('Offline confirmed-only recall: passed');
 
   await panel.evaluate(async origin => {
     await chrome.storage.local.set({ readerToken: 'fake-bound-token', readerTokenOrigin: origin, readerPlatformUrl: origin });
+    const db = await new Promise(resolve => { const r = indexedDB.open('deep-research-reader'); r.onsuccess = () => resolve(r.result); });
+    const tx = db.transaction('settings', 'readwrite');
+    tx.objectStore('settings').put({ id: 'readingMode', value: 'platform' });
+    await new Promise(resolve => { tx.oncomplete = resolve; });
+    db.close();
   }, origin);
-  await worker.evaluate(() => chrome.runtime.sendMessage({ type: 'deep-research:connection-state', connected: true }));
+  await panel.reload();
+  await panel.waitForFunction(() => document.documentElement.dataset.readerReady === 'true');
+  await article.bringToFront();
+  await worker.evaluate(async tabId => chrome.tabs.sendMessage(tabId, { type: 'deep-research:request-page' }), tabId);
+  await panel.locator('[data-testid="context-ribbon-btn"]').click();
   await panel.waitForFunction(() => document.querySelector('[data-testid="context-drawer"]')?.textContent?.includes('Previous platform judgement'));
-  const recall = requests.find(item => item.path === '/api/reading/save' && item.method === 'GET');
+  const recall = requests.find(item => item.path === '/api/reading/page-brief' && item.method === 'GET');
   assert.equal(recall.authorization, 'Bearer fake-bound-token');
   assert.equal(new URL(recall.url).searchParams.get('url'), `${origin}/article?utm_source=radar#intro`);
   await drawer.screenshot({ path: `${directory}/connected-judgements-420.png` });
@@ -275,11 +312,11 @@ try {
   await panel.locator('[data-testid="topchrome-settings-btn"]').click();
   await panel.locator('[data-testid="settings-disconnect-btn"]').click();
   await panel.locator('[data-testid="settings-connector-card"][data-connected="false"]').waitFor({ state: 'visible', timeout: 10_000 });
-  const readsAfterDisconnect = requests.filter(item => item.path === '/api/reading/save' && item.method === 'GET').length;
+  const readsAfterDisconnect = requests.filter(item => item.path === '/api/reading/page-brief' && item.method === 'GET').length;
   await panel.locator('[data-testid="settings-back-btn"]').click();
   await panel.locator('[data-nav-tab="library"]').click();
   await panel.waitForTimeout(250);
-  assert.equal(requests.filter(item => item.path === '/api/reading/save' && item.method === 'GET').length, readsAfterDisconnect);
+  assert.equal(requests.filter(item => item.path === '/api/reading/page-brief' && item.method === 'GET').length, readsAfterDisconnect);
   report.disconnectedPrivate = true;
   report.blockedExternalOrigins = blocked;
   assert.equal(aiRequests.length, 0, 'no AI calls, including mock AI calls, are permitted');

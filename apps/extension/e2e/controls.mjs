@@ -181,7 +181,7 @@ try {
   await panel.locator('[data-testid="onb-custom-url"]').fill(`http://127.0.0.1:${providerPort}/v1`);
   await panel.locator('[data-testid="onb-custom-model"]').fill('controls-reader');
   await panel.locator('[data-testid="onb-api-key"]').fill('local-test-key');
-  await panel.locator('[data-testid="onb-save-key-btn"]').click();
+  await panel.locator('[data-testid="onb-start-btn"]').click();
   await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible', timeout: 10_000 });
 
   // Verify settings export safety note

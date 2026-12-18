@@ -26,6 +26,9 @@ const server = createServer(async (req, res) => {
     } else {
       res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ suggestion }));
     }
+  } else if (req.url === '/api/reading/me') {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ ok: true, user: { id: 'u1', name: 'Tester' } }));
   } else { res.setHeader('content-type', 'application/json'); res.end('{}'); }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -66,7 +69,7 @@ try {
   }, tabId);
   await panel.locator('[data-testid="study-view"]').waitFor({ state: 'visible' });
   await worker.evaluate(({ tabId, src }) => chrome.tabs.sendMessage(tabId, { type: 'deep-research:select-image', src }), { tabId, src: `${origin}/diagram.svg` });
-  await panel.waitForFunction(() => document.querySelector('[data-testid="composer-scope-pill"]')?.textContent?.includes('图示'), null, { timeout: 10_000 });
+  await panel.waitForFunction(() => /图示|Figure|Image/u.test(document.querySelector('[data-testid="composer-scope-pill"]')?.textContent || ''), null, { timeout: 10_000 });
   await panel.locator('[data-testid="composer-input"]').fill('Explain this diagram.');
   await panel.locator('[data-testid="composer-send-btn"]').click();
   await panel.locator('[data-testid="composer-stop-btn"]').waitFor({ state: 'visible' });

@@ -681,3 +681,276 @@ test('readerContext cached as deep-research:selection is not treated as pageCont
     cleanup();
   }
 });
+
+test('platform mode blocks translation and ask on chrome-extension demo page', async () => {
+  const { dom, cleanup } = setupDom();
+  const sentMessages: any[] = [];
+  const prevChrome = (globalThis as any).chrome;
+
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async (msg: any) => {
+        sentMessages.push(msg);
+        return { ok: true };
+      },
+      onMessage: { addListener() {}, removeListener() {} },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    tabs: {
+      query: async () => [{ id: 10, windowId: 1, url: 'chrome-extension://ext-id/demo.html', active: true }],
+      onActivated: { addListener() {}, removeListener() {} },
+      onUpdated: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={makeMemoryBackend('full')}
+          initialState={{
+            flavor: 'full',
+            readingMode: 'platform',
+            account: { connected: true, origin: 'https://platform.test' },
+            onboardingOpen: false,
+            pageContext: {
+              url: 'chrome-extension://ext-id/demo.html',
+              title: 'Demo Article',
+              blocks: [{ id: 'b1', text: 'Demo text', kind: 'p' }],
+            },
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+    });
+
+    await act(async () => {
+      await latestCtx!.setTranslationMode('stacked');
+    });
+    assert.equal(latestCtx!.translationMode, 'off');
+    assert.equal(
+      sentMessages.filter(
+        (m) =>
+          m?.type === 'deep-research:translation-start' ||
+          (m?.type === 'deep-research:to-page' && m?.payload?.type === 'deep-research:request-full-document'),
+      ).length,
+      0,
+    );
+    assert.ok(latestCtx!.toast);
+
+    await act(async () => {
+      await latestCtx!.sendQuestion('Summarize demo');
+    });
+    assert.equal(sentMessages.filter((m) => m?.type === 'deep-research:answer-start').length, 0);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('activeTabIdRef ignores chrome-extension sidepanel tabs and onActivated on extension tabs so webpage tab events are accepted', async () => {
+  const { dom, cleanup } = setupDom();
+  const listeners: Array<(msg: any) => void> = [];
+  const onActivatedListeners: Array<(info: { tabId: number; windowId?: number }) => void> = [];
+  const prevChrome = (globalThis as any).chrome;
+
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async () => ({ ok: true }),
+      onMessage: {
+        addListener(fn: (msg: any) => void) {
+          listeners.push(fn);
+        },
+        removeListener() {},
+      },
+    },
+    storage: {
+      local: { get: async () => ({}), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    tabs: {
+      query: async () => [{ id: 99, windowId: 1, url: 'chrome-extension://ext-id/sidepanel.html', active: true }],
+      get: async (tabId: number) =>
+        tabId === 99
+          ? { id: 99, windowId: 1, url: 'chrome-extension://ext-id/sidepanel.html', active: true }
+          : { id: tabId, windowId: 1, url: 'https://example.com/radar', active: true },
+      onActivated: {
+        addListener(fn: any) {
+          onActivatedListeners.push(fn);
+        },
+        removeListener() {},
+      },
+      onUpdated: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={makeMemoryBackend('full')}
+          initialState={{ flavor: 'full', onboardingOpen: false }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+
+    await act(async () => {
+      for (const fn of onActivatedListeners) fn({ tabId: 99, windowId: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    await act(async () => {
+      for (const fn of listeners) {
+        fn({
+          type: 'deep-research:page-activation-needed',
+          tabId: 12,
+          url: 'https://example.com/radar',
+        });
+      }
+    });
+
+    assert.equal(latestCtx!.activationNeeded?.tabId, 12);
+
+    await act(async () => {
+      for (const fn of listeners) {
+        fn({
+          type: 'deep-research:page-context',
+          tabId: 12,
+          context: {
+            url: 'https://example.com/radar',
+            title: 'Radar Article',
+            blocks: [{ id: 'b1', text: 'Radar paragraph', kind: 'p' }],
+          },
+        });
+      }
+    });
+
+    assert.equal((latestCtx!.pageContext as any)?.title, 'Radar Article');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('siteRules always automatically starts full-document translation on page-context once per URL', async () => {
+  const { dom, cleanup } = setupDom();
+  const listeners: Array<(msg: any) => void> = [];
+  const sentMessages: any[] = [];
+  const prevChrome = (globalThis as any).chrome;
+
+  (globalThis as any).chrome = {
+    runtime: {
+      sendMessage: async (msg: any) => {
+        sentMessages.push(msg);
+        return { ok: true };
+      },
+      onMessage: {
+        addListener(fn: (msg: any) => void) {
+          listeners.push(fn);
+        },
+        removeListener() {},
+      },
+    },
+    storage: {
+      local: {
+        get: async () => ({
+          readerSiteRules: { '127.0.0.1': 'always' },
+        }),
+        set: async () => {},
+      },
+      session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener() {}, removeListener() {} },
+    },
+    tabs: {
+      query: async () => [{ id: 12, windowId: 1, url: 'http://127.0.0.1:8900/fixture.html', active: true }],
+      onActivated: { addListener() {}, removeListener() {} },
+      onUpdated: { addListener() {}, removeListener() {} },
+    },
+  };
+
+  let latestCtx: ReturnType<typeof useReader> | null = null;
+  function Probe() {
+    latestCtx = useReader();
+    return null;
+  }
+
+  const container = dom.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    await act(async () => {
+      root.render(
+        <ReaderProvider
+          backend={makeMemoryBackend('standalone')}
+          initialState={{
+            flavor: 'standalone',
+            onboardingOpen: false,
+            provider: { providerKind: 'custom', baseUrl: 'http://127.0.0.1:8799/v1', model: 'gpt-4o-mini', apiKey: '' },
+            siteRules: { '127.0.0.1': 'always' },
+          }}
+        >
+          <Probe />
+        </ReaderProvider>,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+
+    await act(async () => {
+      for (const fn of listeners) {
+        fn({
+          type: 'deep-research:page-context',
+          tabId: 12,
+          context: {
+            url: 'http://127.0.0.1:8900/fixture.html',
+            title: 'Site Rule Article',
+            full: true,
+            blocks: [{ id: 'b1', text: 'First paragraph', kind: 'p' }],
+          },
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    assert.equal(latestCtx!.translationMode, 'stacked');
+    assert.ok(sentMessages.some((m) => m?.type === 'deep-research:translation-start'));
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});

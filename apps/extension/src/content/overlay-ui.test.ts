@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { parseHTML } from 'linkedom';
 
 import { clampPopoverPosition, createOverlayUI } from './overlay-ui.ts';
-import { resolveAnchorRange, locateEvidenceInPage } from './annotations.ts';
+import { applyAnnotationHighlight, clearAnnotations, resolveAnchorRange, locateEvidenceInPage } from './annotations.ts';
 import { contentHash } from './extractor.ts';
 import { initContentScript } from './index.ts';
 import {
@@ -542,6 +542,85 @@ test('content/index.ts skips highlight and reports error status when quick-saved
   } finally {
     (dom.window as any).__deepResearchReaderCleanup?.();
     (globalThis as any).chrome = prevChrome;
+    cleanup();
+  }
+});
+
+test('resolveAnchorRange and applyAnnotationHighlight support cross-paragraph quotes and still reject ambiguous matches', async () => {
+  const { dom, cleanup } = setupDom(
+    '<!doctype html><html><body><article><p id="first">Alpha sentence with unique ending.</p><p id="second">Beta sentence starts here and continues.</p><p id="third">Unrelated tail.</p></article></body></html>',
+  );
+  const p1 = dom.document.querySelector('#first')!;
+  const p2 = dom.document.querySelector('#second')!;
+  const createCrossRange = () => {
+    const r: any = {
+      startContainer: null,
+      startOffset: 0,
+      endContainer: null,
+      endOffset: 0,
+      setStart(node: Node, offset: number) {
+        r.startContainer = node;
+        r.startOffset = offset;
+      },
+      setEnd(node: Node, offset: number) {
+        r.endContainer = node;
+        r.endOffset = offset;
+      },
+      getClientRects: () => [
+        { left: 10, top: 20, width: 120, height: 18 },
+        { left: 10, top: 44, width: 140, height: 18 },
+      ],
+    };
+    return r;
+  };
+  (dom.document as any).createRange = createCrossRange;
+
+  try {
+    const root = dom.document.querySelector('article')!;
+    const currentBody =
+      'Alpha sentence with unique ending.\n\nBeta sentence starts here and continues.\n\nUnrelated tail.';
+    const currentHash = await contentHash(currentBody);
+    const quote = 'unique ending.\n\nBeta sentence starts';
+    const anchor = { quote, contentHash: currentHash };
+
+    const resolved = await resolveAnchorRange(anchor, root, currentHash);
+    assert.equal(resolved.error, undefined);
+    assert.ok(resolved.range);
+    assert.equal((resolved.range as any).startContainer, p1.firstChild);
+    assert.equal(
+      (p1.firstChild!.nodeValue || '').slice((resolved.range as any).startOffset),
+      'unique ending.',
+    );
+    assert.equal((resolved.range as any).endContainer, p2.firstChild);
+    assert.equal(
+      (p2.firstChild!.nodeValue || '').slice(0, (resolved.range as any).endOffset),
+      'Beta sentence starts',
+    );
+
+    const highlighted = await applyAnnotationHighlight(
+      { id: 'cross-1', anchor },
+      { root, currentHash },
+    );
+    assert.equal(highlighted, true);
+    assert.equal(
+      dom.document.querySelectorAll('[data-deep-research-annotation-highlight="cross-1"] span').length,
+      2,
+    );
+    clearAnnotations();
+
+    // Ambiguous duplicate cross-paragraph pair without prefix/suffix must reject safely
+    const dupDom = parseHTML(
+      '<!doctype html><html><body><article><p id="a1">Prefix one. Foo end</p><p id="a2">Bar start suffix one.</p><p id="b1">Prefix two. Foo end</p><p id="b2">Bar start suffix two.</p></article></body></html>',
+    );
+    (globalThis as any).document = dupDom.document;
+    (globalThis as any).window = dupDom.window;
+    (dupDom.document as any).createRange = createCrossRange;
+    const dupRoot = dupDom.document.querySelector('article')!;
+    const dupResolved = await resolveAnchorRange({ quote: 'Foo end\n\nBar start' }, dupRoot);
+    assert.ok(dupResolved.error);
+    assert.equal(dupResolved.range, undefined);
+  } finally {
+    clearAnnotations();
     cleanup();
   }
 });

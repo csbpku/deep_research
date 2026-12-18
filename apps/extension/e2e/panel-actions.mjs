@@ -17,7 +17,7 @@ export async function configureCustomProvider(panel, { url, model, key = '' }) {
   await panel.locator('[data-testid="onb-custom-url"]').fill(url);
   await panel.locator('[data-testid="onb-custom-model"]').fill(model);
   await panel.locator('[data-testid="onb-api-key"]').fill(key);
-  await panel.locator('[data-testid="onb-save-key-btn"]').click();
+  await panel.locator('[data-testid="onb-start-btn"]').click();
 }
 
 /**

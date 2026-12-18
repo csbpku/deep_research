@@ -37,6 +37,11 @@ const server = createServer(async (req, res) => {
     const reading = { answer: `Answer ${n}. A queue feeds two workers [1].${payload.webContext?.includes('[W1]') ? ' Release notes provide external context [W1].' : ''}`, evidence: [{ quote: 'A queue feeds two workers.', claim: 'Queue flow' }], warnings: [] };
     res.end(`event: done\ndata: ${JSON.stringify({ reading })}\n\n`); return;
   }
+  if (req.url === '/api/reading/me') {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ ok: true, user: { id: 'u1', name: 'Tester' } }));
+    return;
+  }
   res.setHeader('content-type', 'application/json'); res.end('{}');
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -73,6 +78,7 @@ try {
     const request = indexedDB.open('deep-research-reader');
     await new Promise((resolve, reject) => { request.onerror = () => reject(request.error); request.onsuccess = () => {
       const db = request.result; const tx = db.transaction('settings', 'readwrite');
+      tx.objectStore('settings').put({ id: 'onboardingDismissed', value: true });
       tx.objectStore('settings').put({ id: 'readingMode', value: 'platform' });
       tx.objectStore('settings').put({ id: 'platformUrl', value: origin });
       tx.oncomplete = () => { db.close(); resolve(); };

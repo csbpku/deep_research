@@ -26,39 +26,42 @@ function StudyWorkspace() {
 
 export function App() {
   const { scheme, onboardingOpen, activeTab, toast, dismissToast } = useReader();
+  const toastNode = toast ? (
+    <div
+      className="r-toast"
+      data-tone={toast.tone}
+      role="status"
+      aria-live="polite"
+    >
+      <span className="r-toast-text">{toast.message}</span>
+      <button
+        type="button"
+        className="r-icon-btn"
+        style={{ width: 24, height: 24, borderColor: 'transparent', flexShrink: 0 }}
+        aria-label={t('收起提示')}
+        onClick={dismissToast}
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+  ) : null;
 
   return (
     <main className="r-shell" data-reader-scheme={scheme}>
       {onboardingOpen ? (
-        <OnboardingView />
+        <>
+          {toastNode}
+          <OnboardingView />
+        </>
       ) : (
         <div className="r-workspace-body" data-testid="workspace-shell">
           <TopChrome />
+          {toastNode}
           {activeTab === 'study' && <StudyWorkspace />}
           {activeTab === 'library' && <LibraryView />}
           {activeTab === 'settings' && <SettingsView />}
-        </div>
-      )}
-
-      {toast && (
-        <div
-          className="r-toast"
-          data-tone={toast.tone}
-          role="status"
-          aria-live="polite"
-        >
-          <span>{toast.message}</span>
-          <button
-            type="button"
-            className="r-icon-btn"
-            style={{ width: 24, height: 24, borderColor: 'transparent' }}
-            aria-label={t('收起提示')}
-            onClick={dismissToast}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-              <path d="M18 6L6 18M6 6l12 12" />
-            </svg>
-          </button>
         </div>
       )}
     </main>
