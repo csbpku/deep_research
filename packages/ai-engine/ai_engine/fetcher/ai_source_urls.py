@@ -381,7 +381,7 @@ async def _fetch_via_arxiv_radar(
     auto-search.
     """
     try:
-        from ai_engine.radar.arxiv_fetcher import fetch_arxiv_candidates
+        from ai_engine.radar.fetchers.arxiv_fetcher import fetch_arxiv_candidates
         _arxiv_fetcher_fn = fetch_arxiv_candidates  # rebind for monkeypatch in tests
     except ImportError:
         _arxiv_fetcher_fn = None

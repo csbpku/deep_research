@@ -7,7 +7,7 @@ import pytest
 
 from ai_engine.adapters.base import AdapterError
 from ai_engine.job_runner.db_store import DbJobStore
-from ai_engine.radar.score_validity import RADAR_PUBLIC_SCORE_SQL
+from ai_engine.radar.scoring.score_validity import RADAR_PUBLIC_SCORE_SQL
 
 REQUESTER_ID = "11111111-1111-4111-8111-111111111111"
 RESEARCH_ID = "22222222-2222-4222-8222-222222222222"

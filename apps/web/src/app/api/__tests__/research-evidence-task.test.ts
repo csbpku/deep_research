@@ -29,7 +29,7 @@ vi.mock('../../../lib/ai-bff/fetch-ai-engine.js', () => ({ fetchAiEngine: mocks.
 vi.mock('../../../lib/env.js', () => ({ getWebEnv: mocks.getWebEnv }));
 
 import { POST as evidenceTaskPost } from '../researches/[id]/evidence-tasks/route';
-import { hashResearchRevision } from '../../../lib/research-revision';
+import { hashResearchRevision } from '../../../lib/research/revision';
 
 function baseResearch() {
   const fields = {

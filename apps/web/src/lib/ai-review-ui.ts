@@ -233,4 +233,4 @@ export function countClaimDisplayStatuses(claims: ClaimEvidencePresentationInput
     return counts;
   }, { supported: 0, unverified: 0, contradicted: 0 });
 }
-import { claimIsResearchProcessObservation } from './research-review-decisions';
+import { claimIsResearchProcessObservation } from './research/review-decisions';

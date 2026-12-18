@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ai_engine.radar.topic_eligibility import TOPIC_ELIGIBILITY_SQL
+from ai_engine.radar.topics.topic_eligibility import TOPIC_ELIGIBILITY_SQL
 
 
 def assert_topic_eligibility_cases(conn: Any) -> int:

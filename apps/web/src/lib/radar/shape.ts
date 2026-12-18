@@ -11,7 +11,7 @@ import {
   DistilledScoreSchema,
   type DistilledScore,
 } from '@deep-research/shared/schemas';
-import { cleanResearchLabel } from '@/lib/research-markdown-cleanup';
+import { cleanResearchLabel } from '@/lib/research/markdown-cleanup';
 import { redactsRadarCachedContent } from './visibility';
 
 export type RadarFeedbackCount = {

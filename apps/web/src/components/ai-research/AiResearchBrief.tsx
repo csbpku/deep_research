@@ -30,7 +30,7 @@ import TextField from '@mui/material/TextField';
 import MenuItem from '@mui/material/MenuItem';
 import Typography from '@mui/material/Typography';
 import { friendlyMessage } from '@/lib/errors/friendly';
-import { inferDecisionDimensions } from '@/lib/research-plan-semantics';
+import { inferDecisionDimensions } from '@/lib/research/plan-semantics';
 import type { ResearchScope, ResearchTimeRange } from '@deep-research/shared/schemas';
 
 type Objective = 'explore' | 'learn' | 'investigate' | 'decide';

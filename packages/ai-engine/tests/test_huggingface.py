@@ -3,11 +3,11 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from ai_engine.radar.huggingface import (
+from ai_engine.radar.fetchers.huggingface import (
     huggingface_endpoint,
     rewrite_huggingface_url,
 )
-from ai_engine.radar.huggingface_fetcher import fetch_huggingface_models
+from ai_engine.radar.fetchers.huggingface_fetcher import fetch_huggingface_models
 
 
 def test_huggingface_urls_use_configured_mirror(

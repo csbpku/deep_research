@@ -1,7 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { hashResearchRevision } from '../../../lib/research-revision';
-import { researchListWhere } from '../../../lib/research-list-where';
+import { hashResearchRevision } from '../../../lib/research/revision';
+import { researchListWhere } from '../../../lib/research/list-where';
 import { getReviewQueueCounts } from '../../../lib/review-queue-count';
 
 const testUrl = process.env.TEST_DATABASE_URL;

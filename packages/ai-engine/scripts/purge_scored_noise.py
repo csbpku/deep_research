@@ -13,8 +13,8 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from ai_engine.job_runner.db_store import DbJobStore
-from ai_engine.radar import governance as g, repair as r
-from ai_engine.radar.noise_policy import NOISE_POLICY, confirmed_noise
+from ai_engine.radar.governance import governance as g, repair as r
+from ai_engine.radar.scoring.noise_policy import NOISE_POLICY, confirmed_noise
 
 
 async def preview(pool: Any, actor: str, directory: Path) -> dict[str, Any]:

@@ -43,7 +43,7 @@ from ai_engine.radar.sync_runner import (
     run_radar_sync,
 )
 from ai_engine.contracts.states import AI_JOB_STATUS
-from ai_engine.radar.distilled_scorer import compute_score
+from ai_engine.radar.scoring.distilled_scorer import compute_score
 
 
 @pytest.mark.parametrize(
@@ -806,7 +806,7 @@ async def test_sync_duplicate_canonical_url_rerun_does_not_insert() -> None:
 
 
 async def test_sync_tracks_default_score_as_fallback_and_keeps_pending_row() -> None:
-    from ai_engine.radar.distilled_scorer import default_score
+    from ai_engine.radar.scoring.distilled_scorer import default_score
 
     pool = _Pool([_source()])
 
@@ -1987,7 +1987,7 @@ def test_build_score_reason_prefixes_shell_label() -> None:
 
 
 def test_build_score_reason_combines_limited_and_shell_prefix() -> None:
-    from ai_engine.radar.distilled_scorer import compute_score
+    from ai_engine.radar.scoring.distilled_scorer import compute_score
     distilled = compute_score(
         {
             "信息增量": 1, "分析深度": 1, "可行动性": 1,
@@ -2350,7 +2350,7 @@ async def test_scorer_quota_exhaustion_keeps_row_and_defers_later_candidates() -
     from dataclasses import replace
 
     from ai_engine.ingestion.pipeline import _generate_brief
-    from ai_engine.radar.distilled_scorer import default_score
+    from ai_engine.radar.scoring.distilled_scorer import default_score
 
     pool = _Pool([_source()])
 

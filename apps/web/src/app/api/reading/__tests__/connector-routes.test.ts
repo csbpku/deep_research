@@ -13,10 +13,10 @@ const mocks = vi.hoisted(() => ({
   isAllowedReadingExtensionOrigin: vi.fn(),
 }));
 
-vi.mock('@/lib/reading-auth', () => ({
+vi.mock('@/lib/reading/auth', () => ({
   requireReadingUser: mocks.requireReadingUser,
 }));
-vi.mock('@/lib/reading-extension-origin', () => ({
+vi.mock('@/lib/reading/extension-origin', () => ({
   isAllowedReadingExtensionOrigin: mocks.isAllowedReadingExtensionOrigin,
 }));
 vi.mock('@/lib/radar/submissions/worker-bridge', () => ({

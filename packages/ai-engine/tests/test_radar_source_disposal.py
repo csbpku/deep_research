@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ai_engine.radar import repair as r
-from ai_engine.radar.source_disposal import (
+from ai_engine.radar.governance import repair as r
+from ai_engine.radar.governance.source_disposal import (
     SOURCE_DISPOSAL_ACTION,
     SOURCE_DISPOSAL_POLICY,
     source_disposal_eligible,

@@ -6,8 +6,8 @@ import json
 import pytest
 
 from ai_engine.fetcher.safe_fetch import SafeFetchError
-from ai_engine.radar import repair as r
-from ai_engine.radar.distilled_scorer import DIM_NAMES, build_user_prompt
+from ai_engine.radar.governance import repair as r
+from ai_engine.radar.scoring.distilled_scorer import DIM_NAMES, build_user_prompt
 
 
 def row():

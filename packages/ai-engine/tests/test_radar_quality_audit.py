@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from ai_engine.radar import quality_audit as q
+from ai_engine.radar.governance import quality_audit as q
 
 NOW = datetime(2026, 10, 15, 5, tzinfo=timezone.utc)
 

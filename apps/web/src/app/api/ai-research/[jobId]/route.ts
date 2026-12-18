@@ -1,4 +1,4 @@
-import { materializeReviewCheckpoints, reviewCheckpointSelect } from '@/lib/research-review-checkpoints';
+import { materializeReviewCheckpoints, reviewCheckpointSelect } from '@/lib/research/review-checkpoints';
 // Full result read, plus a private ETag-enabled ?view=progress projection.
 
 import { NextResponse } from 'next/server';
@@ -19,19 +19,19 @@ import {
   extractResearchTitle,
   isEvidenceOnlyResearchOutput,
   renderSlidesArtifactContent,
-} from '../../../../lib/research-report';
+} from '../../../../lib/research/report';
 import type { ResearchArtifact } from '@deep-research/shared';
 import { ResearchBriefSchema } from '@deep-research/shared/schemas';
-import { resolveCurrentReviewState } from '../../../../lib/research-review-state';
+import { resolveCurrentReviewState } from '../../../../lib/research/review-state';
 import {
   asReviewClaims,
   claimHasCapturedSourceMatch,
   getReviewPublicationGate,
   reviewClaimNextAction,
   reviewCoverageStatus,
-} from '../../../../lib/research-review-decisions';
-import { evaluateResearchSufficiency } from '../../../../lib/research-sufficiency';
-import { isSyntheticResearchSource } from '../../../../lib/research-evidence-profile';
+} from '../../../../lib/research/review-decisions';
+import { evaluateResearchSufficiency } from '../../../../lib/research/sufficiency';
+import { isSyntheticResearchSource } from '../../../../lib/research/evidence-profile';
 
 const IdParam = z.object({ jobId: z.string().uuid() });
 const TERMINAL_JOB_STATUSES = new Set(['succeeded', 'partial', 'failed', 'cancelled']);

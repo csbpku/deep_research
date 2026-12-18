@@ -28,22 +28,22 @@ from datetime import date
 from typing import Any, cast
 from urllib.parse import urlsplit
 
-from ai_engine.radar.diagnostic_policy import (
+from ai_engine.radar.governance.diagnostic_policy import (
     close_scored_pending, deleted_publication, deterministic_retry_blocked, retire_duplicate_pending,
     record_noise_disposition, skipped_noise_publication,
     close_excerpt_pending, excerpt_publication_decided, lock_excerpt_publication,
     publication_identity,
 )
-from ai_engine.radar.noise_policy import confirmed_noise
-from ai_engine.radar.admin_alerts import emit_admin_alert
-from ai_engine.radar.brief_kind import TYPED_BRIEF_TAG, radar_brief_kind
-from ai_engine.radar.brief_quality import is_unavailable_brief
+from ai_engine.radar.scoring.noise_policy import confirmed_noise
+from ai_engine.radar.governance.admin_alerts import emit_admin_alert
+from ai_engine.radar.scoring.brief_kind import TYPED_BRIEF_TAG, radar_brief_kind
+from ai_engine.radar.scoring.brief_quality import is_unavailable_brief
 from ai_engine.adapters.base import AdapterStatus, CostMetrics, ResearchEngineAdapter, build_adapter
 from ai_engine.contracts.errors import ERROR_CODES
 from ai_engine.contracts.states import AI_JOB_STATUS
 from ai_engine.llm.client import is_quota_exhausted_error
 from ai_engine.llm.work_budget import WorkBudgetExceeded, budgeted, current_work_budget
-from ai_engine.radar.shared_evidence import prepare_shared_evidence
+from ai_engine.radar.scoring.shared_evidence import prepare_shared_evidence
 from ai_engine.fetcher.safe_fetch import (
     FetchedDocument,
     SafeFetchError,
@@ -55,7 +55,7 @@ from ai_engine.ingestion.pipeline import _generate_brief, canonicalize_url
 from ai_engine.markdown_pipeline import normalize_markdown
 from ai_engine.text_chunking import count_text_tokens
 from ai_engine.radar.models import RadarCandidate, RadarSource
-from ai_engine.radar.candidate_filter import filter_candidate
+from ai_engine.radar.scoring.candidate_filter import filter_candidate
 from ai_engine.radar.pipeline import normalize_candidate, score_candidate
 from ai_engine.radar.source_manager import SourceFetcher, fetch_source, load_enabled_sources
 from ai_engine.fetcher.html_markdown import _infer_title, html_to_markdown
@@ -971,7 +971,7 @@ async def _prefetch_browser_candidates(pool: Any, source: RadarSource, candidate
 async def _noise_has_references(pool: Any, canonical_url: str) -> bool:
     # Research/chat URLs and manually pinned repositories can predate a radar
     # row. Preserve those discoveries even if their initial score is noise.
-    from ai_engine.radar.governance import protected_ids
+    from ai_engine.radar.governance.governance import protected_ids
 
     async with pool.connection() as conn:
         return bool(await protected_ids(conn, [{'id': str(uuid.uuid5(uuid.NAMESPACE_URL, canonical_url)),
@@ -1258,7 +1258,7 @@ def _build_score_reason(
     """Return the reason for the score that the UI actually displays."""
     reason = ""
     if distilled is not None and not distilled.is_default:
-        from ai_engine.radar.distilled_scorer import build_distilled_score_reason
+        from ai_engine.radar.scoring.distilled_scorer import build_distilled_score_reason
 
         reason = build_distilled_score_reason(distilled)
     else:
@@ -2270,7 +2270,7 @@ async def _run_source(
                         persisted_candidate_url,
                         github_repo_candidate=github_repo_candidate,
                     )
-                    from ai_engine.radar.distilled_scorer import score_and_brief_with_llm, score_with_llm
+                    from ai_engine.radar.scoring.distilled_scorer import score_and_brief_with_llm, score_with_llm
                     fusion_content = _clean_content(raw_content)
                     fusion_candidate = (
                         os.environ.get("RADAR_FUSED_SCORE_BRIEF", "0").lower() in {"1", "true"}
@@ -2521,7 +2521,7 @@ async def _run_source(
                                 )
                                 item["context_is_source_snapshot"] = True
                         else:
-                            from ai_engine.radar.distilled_scorer import default_score
+                            from ai_engine.radar.scoring.distilled_scorer import default_score
                             distilled_result = default_score(profile)
                         if getattr(distilled_result, "quota_exhausted", False):
                             quota_tripped_here = True

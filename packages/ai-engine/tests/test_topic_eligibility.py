@@ -7,8 +7,8 @@ import psycopg
 import pytest
 
 from .topic_eligibility_cases import assert_topic_eligibility_cases
-from ai_engine.radar.score_validity import RADAR_PUBLIC_SCORE_SQL
-from ai_engine.radar.topic_eligibility import TOPIC_ELIGIBILITY_SQL
+from ai_engine.radar.scoring.score_validity import RADAR_PUBLIC_SCORE_SQL
+from ai_engine.radar.topics.topic_eligibility import TOPIC_ELIGIBILITY_SQL
 
 
 def test_web_topic_gate_matches_pipeline() -> None:

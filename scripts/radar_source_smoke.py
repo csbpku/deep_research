@@ -59,7 +59,7 @@ load_dotenv(os.path.join(_REPO_ROOT, "packages", "ai-engine", ".env"))
 
 import psycopg  # noqa: E402
 
-from ai_engine.radar.candidate_filter import FilterResult, filter_candidate  # noqa: E402
+from ai_engine.radar.scoring.candidate_filter import FilterResult, filter_candidate  # noqa: E402
 from ai_engine.radar.models import RadarCandidate, RadarSource  # noqa: E402
 from ai_engine.radar.pipeline import normalize_candidate, score_candidate  # noqa: E402
 from ai_engine.radar.source_manager import _HANDLERS, fetch_source  # noqa: E402
@@ -308,7 +308,7 @@ async def _score_distilled(
     Returns a dict with dimensions + tier, or None if the call fell back
     to the no-LLM default (so the caller can count that separately).
     """
-    from ai_engine.radar import distilled_scorer as _ds
+    from ai_engine.radar.scoring import distilled_scorer as _ds
 
     # Mirror production sync_runner: try safe_fetch for the candidate URL
     # so the LLM sees the real article body / README, not the short

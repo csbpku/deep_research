@@ -15,7 +15,7 @@ import { AppDialog } from '@/components/material/AppDialog';
 import { downloadTextFile } from '@/lib/download-text-file';
 import { buildResearchBundle, researchBundleFilename } from '@/lib/export-research-bundle';
 import { buildResearchMarkdown } from '@/lib/export-research-markdown';
-import { fetchResearchExportDetails, type ResearchExportTarget } from '@/lib/research-export-client';
+import { fetchResearchExportDetails, type ResearchExportTarget } from '@/lib/research/export-client';
 
 export interface ExportQuery {
   scope: 'published' | 'draft' | 'mine';

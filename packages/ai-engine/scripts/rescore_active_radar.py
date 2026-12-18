@@ -23,8 +23,8 @@ from ai_engine.job_runner.db_store import DbJobStore
 from ai_engine.llm.client import is_quota_error
 from ai_engine.llm.config import resolve_primary_and_fallback
 from ai_engine.radar.candidate_postprocessor import score_missing_candidates
-from ai_engine.radar.distilled_scorer import DISTILLED_VERSION, DistilledScore, score_with_llm
-from ai_engine.radar.scoring_input import transient_scoring_input
+from ai_engine.radar.scoring.distilled_scorer import DISTILLED_VERSION, DistilledScore, score_with_llm
+from ai_engine.radar.scoring.scoring_input import transient_scoring_input
 
 
 SCOPE = "unscored_only"
@@ -40,7 +40,7 @@ def checkpoint_scope(*, transient_external: bool, include_archived: bool) -> str
 
 
 def enable_stage_logging() -> None:
-    logger = logging.getLogger("ai_engine.radar.distilled_scorer")
+    logger = logging.getLogger("ai_engine.radar.scoring.distilled_scorer")
     logger.addHandler(logging.StreamHandler(sys.stdout))
     logger.setLevel(logging.INFO)
     logger.propagate = False

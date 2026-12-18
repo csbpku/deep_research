@@ -11,7 +11,7 @@ import { KnowledgeCardComposer } from '@/components/KnowledgeCardComposer';
 import type { AiResearchChatMessage, AiResearchConversationDetail, FollowUpIntent } from '@/lib/ai-research-chat';
 import { friendlyMessage } from '@/lib/errors/friendly';
 import { toApiHttpError } from '@/lib/errors/api-error';
-import { formatResearchActionItems, parseResearchActionItems } from '@/lib/research-action-items';
+import { formatResearchActionItems, parseResearchActionItems } from '@/lib/research/action-items';
 import { domainAppearance } from '@/components/domain/appearance';
 import Alert from '@mui/material/Alert';
 import Avatar from '@mui/material/Avatar';

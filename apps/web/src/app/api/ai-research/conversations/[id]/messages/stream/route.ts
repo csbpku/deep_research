@@ -15,7 +15,7 @@ import {
   chatEngineUrl,
   loadResearchReportForJob,
   streamChatEngine,
-} from '../../../../../../../lib/research-chat-bff';
+} from '../../../../../../../lib/research/chat-bff';
 import { appendResearchMessages } from '../../../../../../../lib/ai-research-message-store';
 
 const IdParam = z.object({ id: z.string().uuid() });

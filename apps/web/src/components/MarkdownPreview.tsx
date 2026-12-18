@@ -6,7 +6,7 @@ import Box from '@mui/material/Box';
 import type { SxProps, Theme } from '@mui/material/styles';
 
 import MarkdownContent from './MarkdownContent';
-import { compactResearchCitations, type ResearchCitationSource } from '@/lib/research-citations';
+import { compactResearchCitations, type ResearchCitationSource } from '@/lib/research/citations';
 
 interface TextSelection {
   quote: string;

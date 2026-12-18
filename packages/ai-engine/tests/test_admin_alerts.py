@@ -12,8 +12,8 @@ import httpx
 import pytest
 
 import ai_engine.radar.sync_endpoint as endpoint
-from ai_engine.radar import admin_alerts
-from ai_engine.radar.admin_alerts import reset_admin_alerts_for_tests, send_admin_alert
+from ai_engine.radar.governance import admin_alerts
+from ai_engine.radar.governance.admin_alerts import reset_admin_alerts_for_tests, send_admin_alert
 
 FEISHU_URL = "https://open.feishu.cn/open-apis/bot/v2/hook/secret-token-value"
 GENERIC_URL = "https://alerts.example.com/hook/abc"

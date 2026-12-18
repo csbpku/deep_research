@@ -3,7 +3,7 @@
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { AlertTriangle, CheckCircle2, CircleHelp } from 'lucide-react';
-import type { ComparisonCell, ComparisonMatrix } from '@/lib/research-comparison-matrix';
+import type { ComparisonCell, ComparisonMatrix } from '@/lib/research/comparison-matrix';
 
 const TONE = {
   evidence: { label: '有证据', color: 'var(--dr-color-success)', icon: CheckCircle2 },

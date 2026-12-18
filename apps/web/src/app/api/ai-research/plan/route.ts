@@ -22,7 +22,7 @@ import {
 } from '@deep-research/shared/schemas';
 import type { ResearchObjective } from '@deep-research/shared/states';
 import { recordProductEvent } from '@/lib/product-events';
-import { inferComparisonOptions, inferDecisionDimensions } from '@/lib/research-plan-semantics';
+import { inferComparisonOptions, inferDecisionDimensions } from '@/lib/research/plan-semantics';
 import { extractPersonalContextKeywords, findPersonalContext } from '@/lib/personal-context-relevance';
 
 const PlanInput = z.object({

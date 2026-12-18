@@ -7,8 +7,8 @@ from uuid import uuid4
 
 import pytest
 
-from ai_engine.radar import governance as g
-from ai_engine.radar.distilled_scorer import DISTILLED_VERSION
+from ai_engine.radar.governance import governance as g
+from ai_engine.radar.scoring.distilled_scorer import DISTILLED_VERSION
 
 
 def score_row() -> dict:
@@ -76,7 +76,7 @@ def test_serial_does_not_mutate_score() -> None:
 @pytest.mark.parametrize('quota', [True, False])
 async def test_recovery_call_budget_and_repeat_resume(tmp_path, monkeypatch, quota: bool) -> None:
     from ai_engine.llm import client
-    from ai_engine.radar import distilled_scorer, scoring_input
+    from ai_engine.radar.scoring import distilled_scorer, scoring_input
 
     actor, sid, batch = str(uuid4()), str(uuid4()), str(uuid4())
     row = {**score_row(), 'id': sid, 'title': 'owner/repo', 'canonicalUrl': 'https://github.com/owner/repo',

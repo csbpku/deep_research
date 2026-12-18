@@ -7,8 +7,8 @@ from uuid import uuid4
 
 import pytest
 
-from ai_engine.radar import unification as u
-from ai_engine.radar.distilled_scorer import DIM_NAMES, DISTILLED_VERSION, compute_score
+from ai_engine.radar.governance import unification as u
+from ai_engine.radar.scoring.distilled_scorer import DIM_NAMES, DISTILLED_VERSION, compute_score
 
 
 def row(version='5.0', tier='collection'):

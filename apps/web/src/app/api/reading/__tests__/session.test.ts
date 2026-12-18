@@ -11,7 +11,7 @@ vi.mock('../../../../lib/api-handler', () => ({
   apiHandler: (handler: unknown) => handler,
   parseBody: async (req: Request, schema: { parse: (value: unknown) => unknown }) => schema.parse(await req.json()),
 }));
-vi.mock('../../../../lib/reading-auth', () => ({ requireReadingUser: mocks.requireReadingUser }));
+vi.mock('../../../../lib/reading/auth', () => ({ requireReadingUser: mocks.requireReadingUser }));
 vi.mock('../../../../lib/db', () => ({
   prisma: { $executeRaw: mocks.execute, readingSession: { upsert: mocks.upsert, findMany: mocks.findMany } },
 }));

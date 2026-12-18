@@ -32,8 +32,8 @@ vi.mock('@/lib/db', () => ({
     aiResearchConversationMessage: { create: mocks.messageCreate, findFirst: mocks.messageFindFirst },
   },
 }));
-vi.mock('@/lib/research-chat-bff', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/research-chat-bff')>()),
+vi.mock('@/lib/research/chat-bff', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/research/chat-bff')>()),
   chatEngineUrl: (path: string) => `http://ai-engine.test${path}`,
   streamChatEngine: mocks.streamChatEngine,
   loadResearchReportForJob: mocks.loadResearchReportForJob,

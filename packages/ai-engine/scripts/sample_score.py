@@ -10,7 +10,7 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from ai_engine.radar.distilled_scorer import score_with_llm
+from ai_engine.radar.scoring.distilled_scorer import score_with_llm
 from ai_engine.scoring.scoring_profiles import get_profile
 
 

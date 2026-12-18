@@ -8,7 +8,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from ai_engine.radar.score_validity import RADAR_PUBLIC_SCORE_SQL, has_public_radar_score
+from ai_engine.radar.scoring.score_validity import RADAR_PUBLIC_SCORE_SQL, has_public_radar_score
 
 ROOT = Path(__file__).resolve().parents[3]
 CASES = json.loads((ROOT / 'packages/shared/fixtures/radar-public-scores.json').read_text())

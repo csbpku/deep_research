@@ -15,7 +15,7 @@ from psycopg_pool import AsyncConnectionPool
 from ai_engine.adapters.direct import DirectResearchAdapter
 from ai_engine.llm import client
 from ai_engine.llm.client import TextGenerationResult
-from ai_engine.radar.distilled_scorer import score_with_llm
+from ai_engine.radar.scoring.distilled_scorer import score_with_llm
 from ai_engine.radar.models import RadarCandidate
 from ai_engine.radar.sync_runner import run_radar_pipeline
 

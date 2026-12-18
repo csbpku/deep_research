@@ -9,7 +9,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { SEARCH_STALENESS_BOOST, STALENESS_THRESHOLDS } from './staleness-policy';
-import { cleanResearchLabel } from '@/lib/research-markdown-cleanup';
+import { cleanResearchLabel } from '@/lib/research/markdown-cleanup';
 
 /**
  * 搜索参数。

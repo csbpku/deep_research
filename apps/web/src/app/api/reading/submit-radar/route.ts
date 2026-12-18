@@ -10,7 +10,7 @@ import { toApiErrorResponse } from '@/lib/errors';
 import { withRequestId } from '@/lib/log';
 import { detectUrlKind, isLikelySafeUrl } from '@/lib/radar/submissions/detect';
 import { enqueueRadarSubmission } from '@/lib/radar/submissions/worker-bridge';
-import { requireReadingUser } from '@/lib/reading-auth';
+import { requireReadingUser } from '@/lib/reading/auth';
 
 export const dynamic = 'force-dynamic';
 

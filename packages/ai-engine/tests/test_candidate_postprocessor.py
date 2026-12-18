@@ -5,7 +5,7 @@ from dataclasses import replace
 from typing import Any
 
 from ai_engine.radar.candidate_postprocessor import score_missing_candidates
-from ai_engine.radar.distilled_scorer import default_score
+from ai_engine.radar.scoring.distilled_scorer import default_score
 from ai_engine.scoring.scoring_profiles import get_profile
 
 

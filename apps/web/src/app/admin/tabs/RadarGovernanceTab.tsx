@@ -25,7 +25,7 @@ import { Pagination } from '@/components/domain/Pagination';
 import { RadarSourcePresets } from '@/components/admin/RadarSourcePresets';
 import { AppButton } from '@/components/material/AppButton';
 import { AppDialog } from '@/components/material/AppDialog';
-import { cleanResearchText } from '@/lib/research-markdown-cleanup';
+import { cleanResearchText } from '@/lib/research/markdown-cleanup';
 import {
   Badge,
   Button,

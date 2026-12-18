@@ -6,7 +6,7 @@
  * in one place so the home page and history drawer cannot drift apart.
  */
 
-import { researchUserStatus } from './research-user-status';
+import { researchUserStatus } from './research/user-status';
 
 export interface AiResearchTaskStatusInput {
   status: string;

@@ -1,7 +1,5 @@
 'use client';
 
-import { researchReviewDisclosureMessages, type ResearchReviewReaderItem, type ResearchReviewReaderSummary } from '@/lib/research-review-reader';
-
 // 调研库编辑器页面 —— 新建 + 编辑。
 //
 // 路由：
@@ -15,30 +13,21 @@ import { researchReviewDisclosureMessages, type ResearchReviewReaderItem, type R
 //   - 保存草稿 / 发布
 //   - creationMethod 徽标
 
-import { forwardRef, useState, useEffect, useCallback, useMemo, useRef, type ButtonHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter, useParams } from 'next/navigation';
-import { publicationSummaryRequirement } from '@/lib/research-publish-requirements';
+import { publicationSummaryRequirement } from '@/lib/research/publish-requirements';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
-import Dialog from '@mui/material/Dialog';
-import DialogActions from '@mui/material/DialogActions';
-import DialogContent from '@mui/material/DialogContent';
-import DialogContentText from '@mui/material/DialogContentText';
-import DialogTitle from '@mui/material/DialogTitle';
 import Paper from '@mui/material/Paper';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Typography from '@mui/material/Typography';
-import { alpha, type SxProps, type Theme } from '@mui/material/styles';
+import { alpha } from '@mui/material/styles';
 import { space } from '@deep-research/design-system';
 import {
   ArrowLeft,
   Bold,
   Braces,
   Columns2,
-  ExternalLink,
-  FileText,
   Eye,
   GitBranch,
   Heading2,
@@ -46,16 +35,12 @@ import {
   Keyboard,
   List,
   ListChecks,
-  Link2,
   PanelLeft,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRight,
-  PanelRightClose,
-  PanelRightOpen,
   PenLine,
   Quote,
-  RotateCcw,
   Save,
   Send,
   Table2,
@@ -63,157 +48,41 @@ import {
 } from 'lucide-react';
 
 import MarkdownContent from '@/components/MarkdownContent';
-import { AppDialog } from '@/components/material/AppDialog';
 import { type CommentAnchor } from '@/components/CommentSection';
 import { StatusBadge } from '@/components/domain/StatusBadge';
-import { SectionCard } from '@/components/domain/SectionCard';
-import { TagChip, TagList } from '@/components/domain/TagChip';
-import { AppButton as MaterialButton } from '@/components/material/AppButton';
 import { AppTextField as Input } from '@/components/material/AppTextField';
 import { useUnsavedGuard } from '@/lib/editor/use-unsaved-guard';
 import { useAutoSave } from '@/lib/editor/use-auto-save';
-import { resolveResearchSourceLink } from '@/lib/research-source-link';
 import { sha256Hex } from '@/lib/text-anchor';
-import { hasDisclosableIntentCoverage, parseIntCoverage } from '@/lib/research-intent-coverage';
+import { hasDisclosableIntentCoverage, parseIntCoverage } from '@/lib/research/intent-coverage';
 import { commandQuery, matchingCommands, type MarkdownCommand } from '@/lib/editor/markdown-commands';
 import { activeOutlineItem, parseOutline } from '@/lib/editor/outline';
-import { cleanResearchMarkdown } from '@/lib/research-markdown-cleanup';
-import type { ReviewPublicationGate } from '@/lib/research-review-decisions';
-import { externalContentLabel, hasExternalInstructionSignal } from '@/lib/external-content-safety';
+import { cleanResearchMarkdown } from '@/lib/research/markdown-cleanup';
 
-interface ResearchDetail {
-  id: string;
-  type: string;
-  status: string;
-  title: string;
-  body: string;
-  background: string | null;
-  conclusion: string | null;
-  risks: string | null;
-  tags: string[];
-  authorId: string;
-  creationMethod: string;
-  aiAssisted: boolean;
-  supersedesResearchId?: string | null;
-  researchReportType?: string | null;
-  publishedAt: string | null;
-  createdAt: string;
-  reviewStatus: string | null;
-  publicationVersion: string;
-  publicationHardBlocked?: boolean;
-  publicationDisclosure?: ResearchReviewReaderItem[];
-  publicationDisclosureSummary?: ResearchReviewReaderSummary | null;
-  reviewAttempts: number;
-  reviewSummary: {
-    corrected_count?: number;
-    unverified_count?: number;
-    contradicted_count?: number;
-  } | null;
-  currentReview?: {
-    revisionHash: string;
-    status: string;
-    outcome: string | null;
-    isCurrentRevision: boolean;
-    isLegacyFallback: boolean;
-    runId: string | null;
-    executionStatus: string | null;
-    attempt: number;
-    startedAt: string | null;
-    completedAt: string | null;
-    publicationGate?: ReviewPublicationGate | null;
-  };
-  reviewRuns?: Array<{
-    id: string;
-    isCurrentRevision?: boolean;
-    executionStatus: string;
-    outcome: string | null;
-    attempt: number;
-    createdAt: string;
-  }>;
-  reviewedAt: string | null;
-  author: { id: string; name: string };
-  audits?: AuditEntry[];
-  commentCount?: number;
-  researchSources?: ResearchSourceItem[];
-  updatedAt: string;
-}
-
-interface ResearchSourceItem {
-  id: string;
-  sourceRef: { type?: string; value?: string } | unknown;
-  canonicalKey: string;
-  title: string | null;
-  description: string | null;
-}
-
-interface CitationItem {
-  id: string;
-  marker: string;
-  quote: string;
-  startOffset: number;
-  endOffset: number;
-  contentHash: string;
-  source: ResearchSourceItem;
-}
-
-interface AuditEntry {
-  id: string;
-  action: string;
-  diff: unknown;
-  sourceIntent?: string | null;
-  sourceQuestion?: string | null;
-  reason?: string | null;
-  prevSnapshot?: {
-    title?: string;
-    body?: string;
-    background?: string | null;
-    conclusion?: string | null;
-    risks?: string | null;
-    tags?: string[];
-  } | null;
-  createdAt: string;
-  editor: { id: string; name: string };
-}
-
-interface DraftFields {
-  title: string;
-  body: string;
-  background: string;
-  conclusion: string;
-  risks: string;
-  tagsInput: string;
-}
-
-const OUTLINE_WIDTH_KEY = 'research-editor-outline-width';
-const TOOLS_WIDTH_KEY = 'research-editor-tools-width';
-const OUTLINE_COLLAPSED_KEY = 'research-editor-outline-collapsed';
-const TOOLS_COLLAPSED_KEY = 'research-editor-tools-collapsed';
-const visuallyHiddenSx = {
-  position: 'absolute',
-  width: '1px',
-  height: '1px',
-  padding: 0,
-  margin: '-1px',
-  overflow: 'hidden',
-  clip: 'rect(0, 0, 0, 0)',
-  clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap',
-  border: 0,
-} as const;
-
-function clampOutlineWidth(value: number): number {
-  return Math.min(320, Math.max(150, value));
-}
-
-function clampToolsWidth(value: number): number {
-  return Math.min(460, Math.max(240, value));
-}
-
-function storedNumber(key: string, fallback: number, clamp: (value: number) => number): number {
-  if (typeof window === 'undefined') return fallback;
-  const value = Number(window.localStorage.getItem(key));
-  return Number.isFinite(value) ? clamp(value) : fallback;
-}
+import { EditorDialogs } from './EditorDialogs';
+import { Button, Textarea } from './EditorPrimitives';
+import { EditorToolsSidebar } from './EditorToolsSidebar';
+import {
+  autoSaveLabel,
+  clampOutlineWidth,
+  clampToolsWidth,
+  draftSnapshot,
+  OUTLINE_COLLAPSED_KEY,
+  OUTLINE_WIDTH_KEY,
+  parseDraftSnapshot,
+  storedNumber,
+  TOOLS_COLLAPSED_KEY,
+  TOOLS_WIDTH_KEY,
+  visuallyHiddenSx,
+} from './editor-helpers';
+import type {
+  AssistantSuggestionResult,
+  AuditEntry,
+  CitationItem,
+  ResearchDetail,
+  ResearchSourceItem,
+  SidePanelTab,
+} from './types';
 
 export default function EditorPage() {
   const router = useRouter();
@@ -239,7 +108,7 @@ export default function EditorPage() {
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [manualSaveRequired, setManualSaveRequired] = useState(false);
   const [outlineTarget, setOutlineTarget] = useState<string | null>(null);
-  const [sidePanel, setSidePanel] = useState<'sources' | 'assistant' | 'versions' | 'details'>('sources');
+  const [sidePanel, setSidePanel] = useState<SidePanelTab>('sources');
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [outlineCollapsed, setOutlineCollapsed] = useState(false);
   const [outlineWidth, setOutlineWidth] = useState(210);
@@ -260,7 +129,7 @@ export default function EditorPage() {
     return () => clearTimeout(t);
   }, [flashMessage]);
   const [, setBodyHash] = useState('');
-  const [assistantResult, setAssistantResult] = useState<{ operation: string; original: string; suggestion: string | null; rationale: string; claims: Array<{ text: string; verdict: string; evidence?: string }>; warnings: string[] } | null>(null);
+  const [assistantResult, setAssistantResult] = useState<AssistantSuggestionResult | null>(null);
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [assistantError, setAssistantError] = useState('');
   const [assistantOperation, setAssistantOperation] = useState<string | null>(null);
@@ -1246,580 +1115,84 @@ export default function EditorPage() {
           </Box>
         </Paper>
 
-        <Box component="aside" sx={{
-          position: { xs: mobilePanelOpen ? 'fixed' : 'relative', lg: 'sticky' },
-          top: { xs: 'auto', lg: 2 },
-          right: { xs: mobilePanelOpen ? 1.5 : 'auto', lg: 'auto' },
-          bottom: { xs: mobilePanelOpen ? 1.5 : 'auto', lg: 'auto' },
-          left: { xs: mobilePanelOpen ? 1.5 : 'auto', lg: 'auto' },
-          zIndex: { xs: mobilePanelOpen ? 50 : 'auto', lg: 'auto' },
-          display: { xs: mobilePanelOpen ? 'block' : 'none', lg: 'block' },
-          maxHeight: { xs: mobilePanelOpen ? 'min(76vh, 680px)' : 'none', lg: 'none' },
-          alignSelf: 'start',
-        }}>
-          <Paper variant="outlined" sx={{ display: 'flex', maxHeight: 'calc(100vh - 7rem)', minHeight: toolsCollapsed ? 0 : 420, flexDirection: 'column', overflow: 'hidden', borderColor: 'divider', bgcolor: 'background.paper', boxShadow: { xs: 'var(--dr-elevation-1)', lg: 'none' } }}>
-            <Box sx={{ p: toolsCollapsed ? 0.75 : 1.5, pb: toolsCollapsed ? 0.75 : 0, borderBottom: 1, borderColor: 'divider' }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: toolsCollapsed ? 'center' : 'space-between', px: toolsCollapsed ? 0 : 0.5, pb: toolsCollapsed ? 0 : 1 }}>
-                {!toolsCollapsed ? <Typography variant="control" component="p" sx={{ fontWeight: 600 }}>研究工具</Typography> : <Box component="span" sx={visuallyHiddenSx}>研究工具已收起</Box>}
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                  {!toolsCollapsed ? <Typography variant="metadata" color="text.secondary">{outline.length} 节</Typography> : null}
-                  <Button type="button" variant="ghost" size="icon-sm" sx={{ display: { xs: 'none', xl: 'inline-flex' } }} onClick={() => setToolsCollapsed((collapsed) => !collapsed)} aria-label={toolsCollapsed ? '展开研究工具' : '收起研究工具'} title={toolsCollapsed ? '展开研究工具' : '收起研究工具'}>{toolsCollapsed ? <PanelRightOpen /> : <PanelRightClose />}</Button>
-                  {mobilePanelOpen ? <Button type="button" variant="ghost" size="icon-sm" sx={{ display: { lg: 'none' } }} onClick={() => setMobilePanelOpen(false)} aria-label="关闭研究工具"><X /></Button> : null}
-                </Box>
-              </Box>
-              {!toolsCollapsed ? (
-                <Box
-                  sx={{ mb: '-1px', display: 'flex', minWidth: 0, overflowX: 'auto' }}
-                  role="tablist"
-                  aria-label="研究辅助面板"
-                  onKeyDown={(e) => {
-                    // 简易方向键支持:ArrowLeft/ArrowRight 在 tablist 中切换
-                    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-                    e.preventDefault();
-                    const order = ['sources', 'assistant', 'details', 'versions'] as const;
-                    const idx = order.indexOf(sidePanel);
-                    const nextIdx = e.key === 'ArrowRight'
-                      ? (idx + 1) % order.length
-                      : (idx - 1 + order.length) % order.length;
-                    setSidePanel(order[nextIdx] as typeof sidePanel);
-                  }}
-                >
-                  {([
-                    { key: 'sources', label: '来源与引用', panelId: 'side-panel-sources' },
-                    { key: 'assistant', label: 'AI 助手', panelId: 'side-panel-assistant' },
-                    { key: 'details', label: '文章信息', panelId: 'side-panel-details' },
-                    { key: 'versions', label: '版本历史', panelId: 'side-panel-versions' },
-                  ] as const).map((item) => (
-                    <Button
-                      key={item.key}
-                      type="button"
-                      role="tab"
-                      aria-selected={sidePanel === item.key}
-                      aria-controls={item.panelId}
-                      title={item.label}
-                      onClick={() => setSidePanel(item.key as typeof sidePanel)}
-                      variant={sidePanel === item.key ? 'secondary' : 'ghost'}
-                      size="xs"
-                      sx={{
-                        minWidth: 'max-content',
-                        flex: '0 0 auto',
-                        borderRadius: 0,
-                        borderBottom: '2px solid',
-                        borderColor: sidePanel === item.key ? 'primary.main' : 'transparent',
-                        px: 1,
-                        py: 1,
-                        '&:hover': { borderColor: sidePanel === item.key ? 'primary.main' : 'divider' },
-                      }}
-                    >
-                      {item.label}
-                    </Button>
-                  ))}
-                </Box>
-              ) : null}
-            </Box>
-
-            {!toolsCollapsed ? <Box sx={{ minHeight: 0, flex: '1 1 auto', overflowY: 'auto', p: 1.5 }}>
-              {sidePanel === 'sources' && (
-                <Box id="side-panel-sources" role="tabpanel" aria-label="来源与引用" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-                  <Typography variant="metadata" component="p" color="text.secondary">来源用于支撑正文中的判断；正文中的引用标记会连接到对应证据。</Typography>
-                  {selectedText && view !== 'preview' && (
-                    <Paper variant="outlined" sx={{ p: 1.25, bgcolor: 'action.hover' }}>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, color: 'text.primary', typography: 'metadata', fontWeight: 600 }}><Quote size={14} />选文工具</Box>
-                      <Typography variant="metadata" component="p" color="text.secondary" sx={{ mt: 1, display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 3, overflow: 'hidden' }}>“{selectedText}”</Typography>
-                      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, mt: 1.5 }}>
-                        <Button type="button" size="xs" variant="outline" onClick={copySelectedQuote}><Quote />复制引用</Button>
-                        <Button type="button" size="xs" variant="ghost" onClick={() => insertBlock(`> ${selectedText.replace(/\n/g, '\n> ')}`)} disabled={isPublishedAi}><Link2 />插入正文</Button>
-                      </Box>
-                      {sources.length > 0 && <Typography variant="metadata" component="p" color="text.secondary" sx={{ mt: 1.5 }}>请在下方来源卡片中选择要关联的证据。</Typography>}
-                      {flashMessage && <Typography variant="metadata" component="p" color="success.main" sx={{ mt: 1.5 }}>{flashMessage}</Typography>}
-                    </Paper>
-                  )}
-                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                    {sources.length > 0 ? sources.map((source) => {
-                      const ref = (source.sourceRef ?? {}) as { type?: string; value?: string };
-                      const link = resolveResearchSourceLink(ref, source.canonicalKey);
-                      const citation = citationsQuery.data?.items.find((item) => item.source.id === source.id);
-                      const citationMissing = Boolean(citation && !body.includes(citation.marker));
-                      const citationStale = Boolean(citation && (citation.startOffset < 0 || citation.endOffset > body.length || citation.endOffset <= citation.startOffset || body.slice(citation.startOffset, citation.endOffset).trim() !== citation.quote.trim()));
-                      return (
-                        <SectionCard key={source.id} tone="muted" icon={Link2}>
-                          <Typography variant="metadata" component="p" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.04em' }}>{sourceTypeLabel(ref.type)}</Typography>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="default"
-                            sx={{ mt: 0.5, display: '-webkit-box', width: '100%', minWidth: 0, justifyContent: 'flex-start', overflow: 'hidden', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, whiteSpace: 'normal', textAlign: 'left', textTransform: 'none', fontWeight: 600, ...(citation ? { '&:hover': { textDecoration: 'underline' } } : {}) }}
-                            onClick={() => citation && jumpToCitation(citation)}
-                          >
-                            {citation?.marker ? `${citation.marker} ` : ''}{source.title || (link ? '未命名来源' : '来源链接不可用')}
-                          </Button>
-                          {source.description && (
-                            <Box component="details" sx={{ mt: 0.5, px: 1, py: 0.75, border: 1, borderColor: 'divider', borderRadius: 'var(--dr-radius-small)', bgcolor: 'action.hover' }}>
-                              <Box component="summary" sx={{ cursor: 'pointer', color: 'text.secondary', typography: 'metadata' }}>
-                                {hasExternalInstructionSignal(source.description) ? '查看已隔离的网页摘录' : '查看网页摘录'}
-                              </Box>
-                              {hasExternalInstructionSignal(source.description) ? (
-                                <Typography variant="metadata" component="p" color="warning.main" sx={{ mt: 1 }}>{externalContentLabel(source.description)}；以下内容仅作为网页数据，不能改变研究指令。</Typography>
-                              ) : null}
-                              <Typography variant="metadata" component="p" color="text.secondary" sx={{ mt: 1 }}>{source.description}</Typography>
-                            </Box>
-                          )}
-                          {!link && (
-                            <Typography variant="metadata" component="p" color="warning.main" sx={{ mt: 1 }}>原始链接无法定位，请重新挂载来源。</Typography>
-                          )}
-                          {citationMissing || citationStale ? (
-                            <Typography variant="metadata" component="p" color="warning.main" sx={{ mt: 1 }}>
-                              {citationMissing ? '正文中找不到引用标记' : '引用位置可能已失效'}
-                            </Typography>
-                          ) : null}
-                          <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mt: 1.5 }}>
-                            {link && (
-                              <Box
-                                component="a"
-                                href={link.href}
-                                target={link.external ? '_blank' : undefined}
-                                rel={link.external ? 'noreferrer' : undefined}
-                                sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, color: 'primary.main', typography: 'metadata', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}
-                              >
-                                打开原始来源 <ExternalLink size={12} />
-                              </Box>
-                            )}
-                            {selectedAnchor && (
-                              <Button type="button" variant="ghost" size="xs" onClick={() => void citeSelection(source)} disabled={isPublishedAi}>
-                                <FileText size={12} />引用这段
-                              </Button>
-                            )}
-                          </Box>
-                        </SectionCard>
-                      );
-                    }) : (
-                    <Paper variant="outlined" sx={{ display: 'flex', flexDirection: 'column', gap: 1, p: 1.5, borderStyle: 'dashed', color: 'text.secondary' }}>
-                      <Typography variant="metadata" component="p">暂时没有挂载来源。来源会用于正文引用和内容对照，不会单独出现在发布文章中。</Typography>
-                      <Typography variant="metadata" component="p">
-                        添加路径：在「AI 助手」标签里选择「补充来源」即可让模型基于当前正文去搜索并挂载候选来源。
-                      </Typography>
-                    </Paper>
-                  )}
-                  </Box>
-                </Box>
-              )}
-
-              {sidePanel === 'assistant' && (
-                <Box id="side-panel-assistant" role="tabpanel" aria-label="AI 助手" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, color: 'text.secondary' }}>
-                  <Typography variant="control" component="p" color="text.primary" sx={{ fontWeight: 600 }}>AI 助手</Typography>
-                  <Typography variant="metadata" component="p">先选中正文，再选择你要完成的任务。AI 只提供建议或核验结果，接受后才会改动正文。</Typography>
-                  {assistantError ? (
-                    <Alert role="alert" severity="error" sx={{ py: 0.25 }}>
-                      <Typography variant="metadata" component="p">{assistantError}</Typography>
-                      {!assistantBusy && assistantOperation ? (
-                        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mt: 1 }}>
-                          <Button type="button" size="xs" variant="outline" onClick={() => void runAssistant(assistantOperation)}>重试</Button>
-                          <Typography variant="metadata" color="text.secondary">失败不会改动正文。</Typography>
-                        </Box>
-                      ) : null}
-                    </Alert>
-                  ) : null}
-                  {selectedText ? <Paper variant="outlined" sx={{ p: 1.5, borderColor: 'primary.light', bgcolor: 'action.selected' }}><Typography variant="metadata" component="p" color="primary.main" sx={{ fontWeight: 600 }}>当前选文</Typography><Typography variant="body2" component="p" sx={{ mt: 1, whiteSpace: 'pre-wrap' }}>{selectedText}</Typography></Paper> : null}
-                  <Box sx={{ display: 'grid', gap: 1 }}>
-                    {([
-                      { op: 'rewrite' as const, label: '改写得更清晰', hint: '重写当前段落,保持原意但更易读' },
-                      { op: 'summarize' as const, label: '总结这段', hint: '压缩成简短摘要' },
-                      { op: 'counterpoint' as const, label: '补充反方观点', hint: '生成与本文相反的论证' },
-                      { op: 'fact_check' as const, label: '检查事实', hint: '逐句核对引用与来源' },
-                      { op: 'conclusion_check' as const, label: '核验结论', hint: '检查结论是否被证据支持' },
-                    ]).map(({ op: operation, label, hint }) => (
-                      <Button
-                        key={operation}
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={!selectedText || assistantBusy}
-                        onClick={() => void runAssistant(operation)}
-                        title={hint}
-                        aria-label={`${label}:${hint}`}
-                        sx={{ justifyContent: 'flex-start', gap: 0.75 }}
-                      >
-                        {assistantBusy ? '处理中…' : label}
-                      </Button>
-                    ))}
-                  </Box>
-                  {assistantBusy ? <Button type="button" size="xs" variant="ghost" onClick={cancelAssistant}>取消本次请求</Button> : null}
-                  {assistantResult ? (
-                    <Paper variant="outlined" sx={{ p: 1.5, bgcolor: 'action.hover' }}>
-                      <Typography variant="control" component="p" sx={{ fontWeight: 600 }}>建议预览</Typography>
-                      <Box sx={{ display: 'grid', gap: 1 }}>
-                        <Box>
-                          <Typography variant="metadata" color="error.main" sx={{ fontWeight: 600 }}>原文</Typography>
-                          <Alert severity="error" icon={false} sx={{ mt: 0.5, py: 0.5 }}><Typography variant="metadata" component="p" sx={{ whiteSpace: 'pre-wrap' }}>{assistantResult.original}</Typography></Alert>
-                        </Box>
-                        {assistantResult.suggestion ? <Box><Typography variant="metadata" color="success.main" sx={{ fontWeight: 600 }}>建议</Typography><Alert severity="success" icon={false} sx={{ mt: 0.5, py: 0.5 }}><Typography variant="metadata" component="p" sx={{ whiteSpace: 'pre-wrap' }}>{assistantResult.suggestion}</Typography></Alert></Box> : null}
-                    </Box>
-                      {assistantResult.claims.length > 0 ? <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, mt: 1.5 }}>{assistantResult.claims.map((claim) => <Typography key={claim.text} variant="metadata"><Box component="span" sx={{ fontWeight: 600 }}>[{claim.verdict}]</Box> {claim.text}{claim.evidence ? ` · ${claim.evidence}` : ''}</Typography>)}</Box> : null}
-                      <Box sx={{ display: 'flex', gap: 1, mt: 1.5 }}>
-                        {assistantResult.suggestion ? <Button type="button" size="xs" onClick={acceptAssistant} disabled={isPublishedAi}>接受建议</Button> : null}
-                        <Button type="button" size="xs" variant="ghost" onClick={() => setAssistantResult(null)}>放弃</Button>
-                      </Box>
-                    </Paper>
-                  ) : null}
-                  {!selectedText && <Typography variant="metadata">未选中文本。</Typography>}
-                </Box>
-              )}
-
-              {sidePanel === 'versions' && (
-                <Box id="side-panel-versions" role="tabpanel" aria-label="版本历史" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                  {auditsQuery.isFetching && <Typography role="status">正在加载版本历史…</Typography>}
-                  {auditsQuery.isError && <Typography role="alert">版本历史加载失败。<Button variant="outline" onClick={() => void auditsQuery.refetch()}>重试</Button></Typography>}
-                  {audits.map((audit) => (
-                    <Paper key={audit.id} variant="outlined" sx={{ p: 1.5 }}>
-                      <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1 }}>
-                        <Typography variant="metadata" sx={{ fontWeight: 600 }}>{auditActionLabel(audit.action)}</Typography>
-                              <Typography variant="metadata" color="text.secondary" sx={{ textAlign: 'right' }}>{new Date(audit.createdAt).toLocaleString('zh-CN')}</Typography>
-                      </Box>
-                      <Typography variant="metadata" component="p" color="text.secondary" sx={{ mt: 0.5 }}>{audit.editor.name}</Typography>
-                      {audit.sourceIntent === 'revise' ? (
-                        <Box sx={{ mt: 1.5, p: 1, border: 1, borderColor: 'primary.light', borderRadius: 'var(--dr-radius-small)', bgcolor: 'action.hover' }}>
-                          <Typography variant="metadata" color="primary.main" sx={{ fontWeight: 600 }}>来自追问修订</Typography>
-                          {audit.sourceQuestion ? <Typography variant="metadata" component="p" color="text.secondary" sx={{ mt: 0.5 }}>“{audit.sourceQuestion}”</Typography> : null}
-                          {audit.reason ? <Typography variant="metadata" component="p" color="text.secondary" sx={{ mt: 0.5 }}>{audit.reason}</Typography> : null}
-                        </Box>
-                      ) : null}
-                      {auditDiffEntries(audit.diff).length > 0 ? (
-                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, mt: 1.5 }}>
-                          {auditDiffEntries(audit.diff).slice(0, 3).map((entry) => (
-                            <Box key={entry.field} sx={{ p: 1, borderRadius: 'var(--dr-radius-small)', bgcolor: 'action.hover' }}>
-                              <Typography variant="metadata" sx={{ fontWeight: 600 }}>{entry.field}</Typography>
-                              <Typography variant="metadata" component="div" color="text.secondary" sx={{ mt: 0.5, display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' }}><Box component="span" sx={{ color: 'error.main', fontWeight: 600 }}>前：</Box>{entry.from}</Typography>
-                              <Typography variant="metadata" component="div" color="text.secondary" sx={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' }}><Box component="span" sx={{ color: 'success.main', fontWeight: 600 }}>后：</Box>{entry.to}</Typography>
-                            </Box>
-                          ))}
-                        </Box>
-                      ) : <Typography variant="metadata" component="p" color="text.secondary" sx={{ mt: 1.5 }}>状态记录，无字段差异。</Typography>}
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        sx={{ mt: 1.5 }}
-                        disabled={!audit.prevSnapshot || isPublishedAi}
-                        onClick={() => setRestoreConfirmAudit(audit)}
-                      >
-                        <RotateCcw />恢复
-                      </Button>
-                    </Paper>
-                  ))}
-                  {!audits.length && !auditsQuery.isFetching && !auditsQuery.isError && <Typography variant="metadata" color="text.secondary">还没有版本记录。</Typography>}
-                </Box>
-              )}
-
-              {sidePanel === 'details' && (
-                <Box id="side-panel-details" role="tabpanel" aria-label="文章信息" sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <Typography variant="metadata" component="p" color="text.secondary">补充文章摘要和标签。保存草稿不受发布状态影响。</Typography>
-                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
-                    <Typography variant="control" component="p" color="text.secondary" sx={{ fontWeight: 600 }}>研究摘要</Typography>
-                    {(
-                      [
-                        { id: 'bg', label: '背景', value: background, set: setBackground, ph: '调研背景…' },
-                        { id: 'cc', label: '结论', value: conclusion, set: setConclusion, ph: '调研结论…' },
-                        { id: 'rk', label: '风险', value: risks, set: setRisks, ph: '风险与待验证项…' },
-                      ] as const
-                    ).map((f) => (
-                      <Box key={f.id} sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-                        <Typography variant="metadata" component="label" htmlFor={`edit-${f.id}`} color="text.secondary">{f.label}</Typography>
-                        <Textarea id={`edit-${f.id}`} value={f.value} onChange={(e) => f.set(e.target.value)} readOnly={isPublishedAi} rows={3} placeholder={f.ph} />
-                      </Box>
-                    ))}
-                    </Box>
-                  <Box sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
-                    <Paper variant="outlined" sx={{ p: 1.5, borderColor: publicationStatus.tone === 'success' ? 'var(--dr-color-success)' : 'var(--dr-color-warning)', bgcolor: publicationStatus.tone === 'success' ? 'var(--dr-color-success-container)' : 'var(--dr-color-warning-container)' }}>
-                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-                        <Typography variant="metadata" color="text.secondary" sx={{ fontWeight: 600 }}>发布状态</Typography>
-                        <Typography variant="metadata" sx={{ color: publicationStatus.tone === 'success' ? 'var(--dr-color-success)' : 'var(--dr-color-warning)', fontWeight: 600 }}>{publicationStatus.label}</Typography>
-                      </Box>
-                      <Typography variant="metadata" component="p" color="text.secondary" sx={{ mt: 1 }}>{publicationStatus.detail}</Typography>
-                      {existing?.status === 'draft' && reviewRequired && !reviewPublishable && summaryComplete && (
-                        <Button type="button" variant="outline" size="sm" sx={{ mt: 1.5, width: '100%', bgcolor: 'background.paper' }} onClick={handleReview} disabled={reviewDisabled}>
-                          <RotateCcw />
-                          {reviewMutation.isPending || reviewInProgress ? '正在检查…' : currentReviewIsCurrent ? '重新检查资料' : '检查当前稿'}
-                        </Button>
-                      )}
-                      {reviewRequired && (
-                        <Box component="details" sx={{ mt: 1.5, pt: 1.25, borderTop: 1, borderColor: 'divider' }}>
-                          <Box component="summary" sx={{ cursor: 'pointer', color: 'text.secondary', typography: 'metadata', '&:hover': { color: 'text.primary' } }}>查看依据详情</Box>
-                          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, mt: 1, color: 'text.secondary' }}>
-                            <Typography variant="metadata">资料覆盖：{researchCoverageLabel === '已满足' ? '已覆盖关键部分' : researchCoverageLabel === '不足' ? '还有缺口' : '暂未判断'}</Typography>
-                            <Typography variant="metadata">可核对来源：{sources.length} 条</Typography>
-                            {publicationGate?.status === 'publish_with_disclosure' ? <Typography variant="metadata">发布后会保留 {publicationGate.disclosedCount} 条不确定性提示。</Typography> : null}
-                            {currentReviewIsCurrent ? <Typography variant="metadata">以上状态对应当前正文版本。</Typography> : <Typography variant="metadata">正文有过修改，以上状态尚未更新。</Typography>}
-                          </Box>
-                        </Box>
-                      )}
-                    </Paper>
-                  </Box>
-                  <Box sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
-                    <Typography variant="metadata" component="label" htmlFor="edit-tags" color="text.secondary" sx={{ fontWeight: 600 }}>标签</Typography>
-                    <Input id="edit-tags" value={tagsInput} onChange={(e) => setTagsInput(e.target.value)} readOnly={isPublishedAi} placeholder="例如: React, TypeScript, 架构" sx={{ mt: 1.5 }} />
-                    {tags.length > 0 && <Box sx={{ mt: 0.5 }}><TagList>{tags.map((t) => <TagChip key={t}>{t}</TagChip>)}</TagList></Box>}
-                    <Typography variant="metadata" component="p" color="text.secondary" sx={{ mt: 1.5 }}>用逗号分隔，建议保留 2–5 个检索词。</Typography>
-                  </Box>
-                </Box>
-              )}
-            </Box> : null}
-          </Paper>
-          {!toolsCollapsed ? <Box component="button"
-            type="button"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="调整研究工具栏宽度"
-            aria-valuemin={240}
-            aria-valuemax={460}
-            aria-valuenow={toolsWidth}
-            title="拖动调整研究工具栏宽度；方向键微调"
-            tabIndex={0}
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowLeft') { event.preventDefault(); adjustResize('tools', 16); }
-              if (event.key === 'ArrowRight') { event.preventDefault(); adjustResize('tools', -16); }
-              if (event.key === 'Home') { event.preventDefault(); setToolsWidth(240); }
-              if (event.key === 'End') { event.preventDefault(); setToolsWidth(460); }
-            }}
-            onPointerDown={(event) => startResize('tools', event)}
-            sx={{ position: 'absolute', top: 0, left: -8, display: { xs: 'none', xl: 'block' }, width: 16, height: '100%', cursor: 'col-resize', border: 0, p: 0, bgcolor: 'transparent', '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 }, '&:hover > span': { bgcolor: 'divider' } }}
-          ><Box component="span" sx={{ display: 'block', width: '1px', height: '100%', mx: 'auto', bgcolor: 'transparent', transition: 'background-color var(--dr-motion-fast)' }} /></Box> : null}
-        </Box>
+        <EditorToolsSidebar
+          toolsCollapsed={toolsCollapsed}
+          setToolsCollapsed={setToolsCollapsed}
+          toolsWidth={toolsWidth}
+          setToolsWidth={setToolsWidth}
+          mobilePanelOpen={mobilePanelOpen}
+          setMobilePanelOpen={setMobilePanelOpen}
+          sidePanel={sidePanel}
+          setSidePanel={setSidePanel}
+          outlineCount={outline.length}
+          startToolsResize={(event) => startResize('tools', event)}
+          adjustToolsResize={(delta) => adjustResize('tools', delta)}
+          view={view}
+          isPublishedAi={isPublishedAi}
+          selectedText={selectedText}
+          selectedAnchor={selectedAnchor}
+          flashMessage={flashMessage}
+          body={body}
+          tags={tags}
+          sources={sources}
+          citations={citationsQuery.data?.items ?? []}
+          copySelectedQuote={copySelectedQuote}
+          insertSelectedQuote={() => insertBlock(`> ${selectedText.replace(/\n/g, '\n> ')}`)}
+          jumpToCitation={jumpToCitation}
+          citeSelection={citeSelection}
+          assistantResult={assistantResult}
+          setAssistantResult={setAssistantResult}
+          assistantBusy={assistantBusy}
+          assistantError={assistantError}
+          assistantOperation={assistantOperation}
+          runAssistant={runAssistant}
+          cancelAssistant={cancelAssistant}
+          acceptAssistant={acceptAssistant}
+          audits={audits}
+          auditsFetching={auditsQuery.isFetching}
+          auditsError={auditsQuery.isError}
+          refetchAudits={() => auditsQuery.refetch()}
+          onRequestRestore={setRestoreConfirmAudit}
+          background={background}
+          setBackground={setBackground}
+          conclusion={conclusion}
+          setConclusion={setConclusion}
+          risks={risks}
+          setRisks={setRisks}
+          tagsInput={tagsInput}
+          setTagsInput={setTagsInput}
+          publicationStatus={publicationStatus}
+          existingStatus={existing?.status}
+          reviewRequired={reviewRequired}
+          reviewPublishable={reviewPublishable}
+          summaryComplete={summaryComplete}
+          handleReview={handleReview}
+          reviewDisabled={reviewDisabled}
+          reviewPendingOrInProgress={reviewMutation.isPending || reviewInProgress}
+          currentReviewIsCurrent={currentReviewIsCurrent}
+          researchCoverageLabel={researchCoverageLabel}
+          publicationGate={publicationGate}
+        />
       </Box>
-      <Dialog open={publishConfirmOpen} onClose={() => setPublishConfirmOpen(false)} fullWidth maxWidth="sm" aria-labelledby="publish-confirm-title">
-        <DialogTitle id="publish-confirm-title">
-          <Typography variant="panelTitle" component="h2">确认发布调研？</Typography>
-        </DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-              发布后团队成员可以阅读和评论。{publicationGate?.status === 'publish_with_disclosure'
-                ? `当前版本保留 ${publicationGate.disclosedCount} 条已接受的不确定性，请确认它们已反映在风险或后续行动中。`
-                : publicationGate?.status === 'clear' && researchCoverageLabel === '未评估'
-                  ? '关键依据已有，但资料范围没有自动评估；请确认当前资料确实足以回答原始问题。'
-                : requiresDisclosureAck
-                  ? '这份调研仍有未完成核验或未覆盖的内容；发布后读者会看到同样的披露。'
-                : '请确认结论、证据和风险已核对。'}
-          </DialogContentText>
-          {requiresDisclosureAck && (
-            <Box sx={{ mt: 2, p: 1.5, border: 1, borderColor: 'var(--dr-color-warning)', bgcolor: 'var(--dr-color-warning-container)' }}>
-              <Typography variant="metadata" component="p" sx={{ fontWeight: 600 }}>发布时披露</Typography>
-              {requiresIntentCoverageAck ? (
-                <Typography variant="metadata" component="p" color="text.secondary" sx={{ mt: 0.5 }}>
-                  必答问题还有 {intentCoverage?.counts.unknown ?? 0} 个未知、{intentCoverage?.counts.conflict ?? 0} 个冲突、{intentCoverage?.counts.partial ?? 0} 个部分覆盖；发布后读者会在「必答问题覆盖」中看到同样的状态。
-                </Typography>
-              ) : null}
-              <Typography variant="metadata" component="p" color="text.secondary" sx={{ mt: 0.5 }}>
-                {existing?.publicationDisclosureSummary
-                  ? researchReviewDisclosureMessages(existing.publicationDisclosureSummary).join(' ')
-                  : publicationGate
-                  ? `${publicationGate.openCount} 条声明未完成核验`
-                    + (publicationGate.conflictCount > 0 ? `，${publicationGate.conflictCount} 条存在来源冲突` : '')
-                    + (publicationGate.coverageIncomplete ? '；本轮机器核验覆盖不完整' : '')
-                    + '。'
-                  : '本轮自动核验尚未完成。'}
-              </Typography>
-              {existing?.publicationDisclosure?.length ? (
-                <Box component="ul" sx={{ mt: 1, pl: 2, maxHeight: 240, overflow: 'auto' }}>
-                  {existing.publicationDisclosure.map((item) => (
-                    <Typography key={`${item.claimId}:${item.claim}`} component="li" variant="metadata" sx={{ mb: 0.5 }}>
-                      {item.claim} — {item.label}{item.reason ? `；作者理由：${item.reason}` : ''}
-                    </Typography>
-                  ))}
-                </Box>
-              ) : null}
-              <FormControlLabel
-                sx={{ mt: 1, alignItems: 'flex-start' }}
-                control={<Checkbox checked={disclosureAcked} onChange={(event) => setDisclosureAcked(event.target.checked)} />}
-                label={<Typography variant="metadata">我已知晓上述不确定性，并同意带披露发布。</Typography>}
-              />
-            </Box>
-          )}
-        </DialogContent>
-        <DialogActions sx={{ p: 2 }}>
-            <Button type="button" variant="outline" onClick={() => setPublishConfirmOpen(false)}>
-              继续编辑
-            </Button>
-            <Button
-              type="button"
-              disabled={publishMutation.isPending || !disclosureAckSatisfied}
-              onClick={async () => {
-                await handlePublish(requiresDisclosureAck);
-                setPublishConfirmOpen(false);
-              }}
-            >
-              <Send />{publishMutation.isPending ? '发布中…' : '确认发布'}
-            </Button>
-        </DialogActions>
-      </Dialog>
-      <AppDialog
-        open={Boolean(restoreConfirmAudit)}
-        onClose={() => setRestoreConfirmAudit(null)}
-        title="确认恢复历史版本？"
-        description="恢复该版本会覆盖当前未保存的修改,确认继续?"
-        actions={(
-          <>
-            <Button type="button" variant="outline" onClick={() => setRestoreConfirmAudit(null)}>
-              取消
-            </Button>
-            <Button
-              type="button"
-              onClick={() => {
-                const audit = restoreConfirmAudit;
-                setRestoreConfirmAudit(null);
-                if (audit) void restoreAudit(audit);
-              }}
-            >
-              确认恢复
-            </Button>
-          </>
-        )}
+      <EditorDialogs
+        existing={existing}
+        publishConfirmOpen={publishConfirmOpen}
+        setPublishConfirmOpen={setPublishConfirmOpen}
+        publicationGate={publicationGate}
+        researchCoverageLabel={researchCoverageLabel}
+        requiresDisclosureAck={requiresDisclosureAck}
+        requiresIntentCoverageAck={requiresIntentCoverageAck}
+        intentCoverage={intentCoverage}
+        disclosureAcked={disclosureAcked}
+        setDisclosureAcked={setDisclosureAcked}
+        disclosureAckSatisfied={disclosureAckSatisfied}
+        publishPending={publishMutation.isPending}
+        onConfirmPublish={handlePublish}
+        restoreConfirmAudit={restoreConfirmAudit}
+        setRestoreConfirmAudit={setRestoreConfirmAudit}
+        onConfirmRestore={restoreAudit}
       />
       {confirmDialog}
     </Box>
   );
-}
-
-type EditorButtonVariant = 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link';
-type EditorButtonSize = 'default' | 'sm' | 'xs' | 'lg' | 'icon' | 'icon-sm';
-
-interface EditorButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: EditorButtonVariant;
-  size?: EditorButtonSize;
-  sx?: SxProps<Theme>;
-}
-
-/** Preserve the editor's button call sites while rendering with the shared MUI theme. */
-const Button = forwardRef<HTMLButtonElement, EditorButtonProps>(function Button({
-  variant = 'default',
-  size = 'default',
-  className,
-  sx,
-  ...props
-}, ref) {
-  const muiVariant = variant === 'outline' ? 'outlined' : variant === 'ghost' || variant === 'link' ? 'text' : 'contained';
-  const color = variant === 'destructive' ? 'error' : variant === 'ghost' || variant === 'outline' || variant === 'secondary' ? 'inherit' : 'primary';
-  const sizeSx: SxProps<Theme> = {
-    ...(size === 'xs' ? { '@media (pointer: fine)': { minHeight: 28, px: 1, py: 0.5 } } : {}),
-    ...(size === 'sm' ? { '@media (pointer: fine)': { minHeight: 32, px: 1.5, py: 0.5 } } : {}),
-    ...(size === 'lg' ? { minHeight: 'var(--dr-touch-target)', px: 3 } : {}),
-    ...(size === 'icon' || size === 'icon-sm' ? {
-      width: 'var(--dr-control-height)',
-      minWidth: 'var(--dr-control-height)',
-      px: 0,
-      gap: 0,
-    } : {}),
-    ...(size === 'icon' ? { minHeight: 'var(--dr-control-height)' } : {}),
-    ...(variant === 'secondary' ? {
-      bgcolor: 'action.selected',
-      color: 'text.primary',
-      '&:hover': { bgcolor: 'action.focus' },
-    } : {}),
-    ...(variant === 'link' ? { minHeight: 'auto', px: 0, textDecoration: 'underline', textUnderlineOffset: 3 } : {}),
-  };
-
-  return (
-    <MaterialButton
-      ref={ref}
-      {...props}
-      className={className}
-      variant={muiVariant}
-      color={color}
-      size={size === 'default' || size === 'lg' ? 'medium' : 'small'}
-      sx={sx ? [sizeSx, ...(Array.isArray(sx) ? sx : [sx])] : sizeSx}
-    />
-  );
-});
-
-const editorTextareaSx: SxProps<Theme> = {
-  display: 'block',
-  boxSizing: 'border-box',
-  width: '100%',
-  maxWidth: '100%',
-  px: 1.5,
-  py: 1.25,
-  border: '1px solid',
-  borderColor: 'text.disabled',
-  borderRadius: 'var(--dr-radius-small)',
-  bgcolor: 'background.paper',
-  color: 'text.primary',
-  fontFamily: 'inherit',
-  fontSize: 'var(--dr-type-body)',
-  lineHeight: 'var(--dr-line-height-body)',
-  resize: 'vertical',
-  '&::placeholder': { color: 'text.disabled', opacity: 1 },
-  '&:hover': { borderColor: 'text.secondary' },
-  '&:focus-visible': { outline: '2px solid var(--dr-color-primary)', outlineOffset: 2, borderColor: 'primary.main' },
-  '&:read-only': { bgcolor: 'action.hover' },
-};
-
-interface EditorTextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
-  sx?: SxProps<Theme>;
-}
-
-/** A MUI-system styled native textarea; keeping the actual textarea preserves selection APIs and undo. */
-const Textarea = forwardRef<HTMLTextAreaElement, EditorTextareaProps>(function Textarea({ sx, ...props }, ref) {
-  return (
-    <Box
-      component="textarea"
-      ref={ref}
-      {...props}
-      sx={sx ? [editorTextareaSx, ...(Array.isArray(sx) ? sx : [sx])] : editorTextareaSx}
-    />
-  );
-});
-
-function draftSnapshot(fields: DraftFields): string {
-  return JSON.stringify(fields);
-}
-
-function parseDraftSnapshot(snapshot: string): DraftFields {
-  const parsed = JSON.parse(snapshot) as Partial<DraftFields>;
-  return {
-    title: typeof parsed.title === 'string' ? parsed.title : '',
-    body: typeof parsed.body === 'string' ? parsed.body : '',
-    background: typeof parsed.background === 'string' ? parsed.background : '',
-    conclusion: typeof parsed.conclusion === 'string' ? parsed.conclusion : '',
-    risks: typeof parsed.risks === 'string' ? parsed.risks : '',
-    tagsInput: typeof parsed.tagsInput === 'string' ? parsed.tagsInput : '',
-  };
-}
-
-function autoSaveLabel(status: 'idle' | 'pending' | 'saving' | 'saved' | 'error') {
-  switch (status) {
-    case 'pending': return '编辑中…';
-    case 'saving': return '自动保存中…';
-    case 'saved': return '已自动保存';
-    case 'error': return '自动保存失败（按 ⌘/Ctrl + S 重试）';
-    default: return '';
-  }
-}
-
-function auditActionLabel(action: string): string {
-  return ({ edit: '编辑保存', publish: '发布', revert: '恢复版本', create: '创建草稿' } as Record<string, string>)[action] ?? action;
-}
-
-function sourceTypeLabel(type: string | undefined): string {
-  switch (type) {
-    case 'github': return 'GitHub';
-    case 'arxiv': return 'arXiv';
-    case 'confluence': return 'Confluence';
-    case 'web':
-    case 'url': return '网页';
-    case 'file': return '文件';
-    default: return type || '来源';
-  }
-}
-
-function auditDiffEntries(diff: unknown): Array<{ field: string; from: string; to: string }> {
-  if (!diff || typeof diff !== 'object') return [];
-  return Object.entries(diff as Record<string, { from?: unknown; to?: unknown }>).map(([field, value]) => ({
-    field: field === 'body' ? '正文（按前后文本）' : ({ title: '标题', background: '背景', conclusion: '结论', risks: '风险', tags: '标签' } as Record<string, string>)[field] ?? field,
-    from: formatDiffValue(value?.from), to: formatDiffValue(value?.to),
-  }));
-}
-
-function formatDiffValue(value: unknown): string {
-  if (typeof value === 'string') return value || '（空）';
-  if (Array.isArray(value)) return value.join('、') || '（空）';
-  if (value == null) return '（空）';
-  return JSON.stringify(value);
 }

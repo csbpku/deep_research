@@ -62,7 +62,7 @@ def canonicalize_url(value: str) -> str:
     return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, query, ""))
 
 
-# Mirrors ai_engine.radar.brief_kind.TYPED_BRIEF_QUESTIONS. Importing the radar
+# Mirrors ai_engine.radar.scoring.brief_kind.TYPED_BRIEF_QUESTIONS. Importing the radar
 # package from here would be circular (radar.sync_runner imports this module).
 _TYPED_BRIEF_KINDS = frozenset({"paper", "engineering", "project", "change"})
 

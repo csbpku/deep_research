@@ -18,8 +18,8 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 
-from ai_engine.radar import governance as g
-from ai_engine.radar.governance import REFERENCE_TABLES
+from ai_engine.radar.governance import governance as g
+from ai_engine.radar.governance.governance import REFERENCE_TABLES
 
 async def legacy_protected_ids(conn: Any, rows: list[dict[str, Any]]) -> dict[str, list[str]]:
     lookup: dict[str, set[str]] = defaultdict(set)

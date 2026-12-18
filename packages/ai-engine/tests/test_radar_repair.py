@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from ai_engine.radar import repair as r
+from ai_engine.radar.governance import repair as r
 from ai_engine.llm.config import LlmRoute
-from ai_engine.radar.distilled_scorer import DISTILLED_VERSION
+from ai_engine.radar.scoring.distilled_scorer import DISTILLED_VERSION
 
 
 def scored(tier: str = 'noise') -> dict[str, Any]:
@@ -519,7 +519,7 @@ def test_article_container_is_not_proof_of_completeness() -> None:
 
 
 def test_publication_identity_preserves_new_article_and_utc_equivalence() -> None:
-    from ai_engine.radar.diagnostic_policy import publication_identity as identity
+    from ai_engine.radar.governance.diagnostic_policy import publication_identity as identity
     assert identity(' Article ', '2026-10-15T08:00:00+08:00') == identity('article', '2026-10-15T00:00:00Z')
     assert identity('article', None) != identity('new article', None)
     assert identity('article', '2026-10-15T00:00:00Z') != identity('article', '2026-10-16T00:00:00Z')

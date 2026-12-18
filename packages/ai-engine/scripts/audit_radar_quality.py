@@ -13,10 +13,10 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
-from ai_engine.radar import governance as g
-from ai_engine.radar import quality_audit as q
-from ai_engine.radar.repair import SCOPE_SQL
-from ai_engine.radar.topic_eligibility import TOPIC_ELIGIBILITY_SQL
+from ai_engine.radar.governance import governance as g
+from ai_engine.radar.governance import quality_audit as q
+from ai_engine.radar.governance.repair import SCOPE_SQL
+from ai_engine.radar.topics.topic_eligibility import TOPIC_ELIGIBILITY_SQL
 
 ROWS_SQL = ('SELECT s.*,rr."sourceId",rs.name AS "sourceName",rs."sourceType",'
             'EXISTS(SELECT 1 FROM share_submissions sh WHERE sh."publishedSummaryId"=s.id '

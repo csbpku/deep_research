@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ requireReadingUser: vi.fn(), fetchAiEngine: vi.fn() }));
 vi.mock('../../../../lib/api-handler', () => ({ apiHandler: (handler: unknown) => handler, parseBody: async (req: Request, schema: { parse: (x: unknown) => unknown }) => schema.parse(await req.json()) }));
-vi.mock('../../../../lib/reading-auth', () => ({ requireReadingUser: mocks.requireReadingUser }));
+vi.mock('../../../../lib/reading/auth', () => ({ requireReadingUser: mocks.requireReadingUser }));
 vi.mock('../../../../lib/ai-bff/fetch-ai-engine', () => ({ fetchAiEngine: mocks.fetchAiEngine }));
 vi.mock('../../../../lib/env', () => ({ getWebEnv: () => ({ AI_ENGINE_URL: 'http://ai.test' }) }));
 import { POST } from '../search/route';

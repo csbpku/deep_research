@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ai_engine.radar import repair
-from ai_engine.radar.brief_quality import is_unavailable_brief
+from ai_engine.radar.governance import repair
+from ai_engine.radar.scoring.brief_quality import is_unavailable_brief
 from ai_engine.radar.sync_runner import _generate_brief_with_retry, _safe_error_code
 
 
@@ -42,7 +42,7 @@ def test_real_summaries_and_honest_limits_are_preserved(text):
 
 
 def scored_row():
-    from ai_engine.radar.distilled_scorer import DIM_NAMES
+    from ai_engine.radar.scoring.distilled_scorer import DIM_NAMES
     return {'title': 'Verified source', 'canonicalUrl': 'https://example.org/article', 'sourceType': 'rss',
             'distilledScore': {'isDefault': False, 'tier': 'skim', 'dimensions': dict.fromkeys(DIM_NAMES, 2)},
             'distilledTier': 'skim', 'body': 'Existing useful content with concrete facts. ' * 8,

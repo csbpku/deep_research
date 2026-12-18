@@ -13,26 +13,26 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../../../../lib/db';
 import { apiHandler } from '../../../../../lib/api-handler';
 import { requireUser } from '../../../../../lib/auth/session';
-import { hashResearchRevision } from '../../../../../lib/research-revision';
+import { hashResearchRevision } from '../../../../../lib/research/revision';
 import { toApiErrorResponse } from '../../../../../lib/errors';
 import { log, withRequestId } from '../../../../../lib/log';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 import { RESEARCH_STATUS } from '@deep-research/shared/states';
 import { knowledgeCardIndexText, queuePersonalKnowledgeIndex } from '../../../../../lib/personal-knowledge-index';
-import { resolveCurrentReviewState } from '../../../../../lib/research-review-state';
+import { resolveCurrentReviewState } from '../../../../../lib/research/review-state';
 import {
   getReviewPublishDisposition,
-} from '../../../../../lib/research-review-decisions';
-import { evaluateResearchSufficiency } from '../../../../../lib/research-sufficiency';
-import { resolveResearchReviewInventory } from '../../../../../lib/research-review-inventory';
-import { researchPublicationVersion } from '../../../../../lib/research-publication-version';
-import { projectResearchReviewForReader } from '../../../../../lib/research-review-reader';
+} from '../../../../../lib/research/review-decisions';
+import { evaluateResearchSufficiency } from '../../../../../lib/research/sufficiency';
+import { resolveResearchReviewInventory } from '../../../../../lib/research/review-inventory';
+import { researchPublicationVersion } from '../../../../../lib/research/publication-version';
+import { projectResearchReviewForReader } from '../../../../../lib/research/review-reader';
 import { ResearchBriefSchema } from '@deep-research/shared/schemas';
-import { hasDisclosableIntentCoverage, parseIntCoverage } from '../../../../../lib/research-intent-coverage';
-import { checkComparisonMatrix, findRecommendationLanguage } from '../../../../../lib/research-comparison-matrix';
-import { checkLearningPath } from '../../../../../lib/research-learning-path';
-import { publicationSummaryRequirement } from '../../../../../lib/research-publish-requirements';
-import { validateKnowledgeJudgement } from '../../../../../lib/research-knowledge-judgement';
+import { hasDisclosableIntentCoverage, parseIntCoverage } from '../../../../../lib/research/intent-coverage';
+import { checkComparisonMatrix, findRecommendationLanguage } from '../../../../../lib/research/comparison-matrix';
+import { checkLearningPath } from '../../../../../lib/research/learning-path';
+import { publicationSummaryRequirement } from '../../../../../lib/research/publish-requirements';
+import { validateKnowledgeJudgement } from '../../../../../lib/research/knowledge-judgement';
 
 const IdParam = z.object({ id: z.string().uuid() });
 const PublishBody = z.object({

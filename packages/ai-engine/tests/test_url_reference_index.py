@@ -13,7 +13,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from ai_engine.radar import governance as g
+from ai_engine.radar.governance import governance as g
 from tools.verify_url_references import legacy_protected_ids
 
 DSN = os.environ.get("REFERENCE_TEST_DATABASE_URL", "")

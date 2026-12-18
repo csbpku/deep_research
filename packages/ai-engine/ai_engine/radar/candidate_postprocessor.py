@@ -9,8 +9,8 @@ import os
 from datetime import datetime
 from typing import Any, Awaitable, Callable
 
-from ai_engine.radar.diagnostic_policy import close_scored_pending
-from ai_engine.radar.distilled_scorer import (
+from ai_engine.radar.governance.diagnostic_policy import close_scored_pending
+from ai_engine.radar.scoring.distilled_scorer import (
     DistilledScore,
     build_distilled_score_reason,
     score_with_llm,

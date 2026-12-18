@@ -15,15 +15,15 @@ import { getWebEnv } from '../../../../../lib/env';
 import { fetchAiEngine } from '../../../../../lib/ai-bff/fetch-ai-engine';
 import { toApiErrorResponse } from '../../../../../lib/errors';
 import { withRequestId } from '../../../../../lib/log';
-import { hashResearchRevision } from '../../../../../lib/research-revision';
+import { hashResearchRevision } from '../../../../../lib/research/revision';
 import {
   asReviewClaims,
   claimEvidenceStatus,
   claimIsFactual,
   reviewClaimId,
   reviewCoverageStatus,
-} from '../../../../../lib/research-review-decisions';
-import { resolveCurrentReviewState } from '../../../../../lib/research-review-state';
+} from '../../../../../lib/research/review-decisions';
+import { resolveCurrentReviewState } from '../../../../../lib/research/review-state';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 
 const IdParam = z.object({ id: z.string().uuid() });

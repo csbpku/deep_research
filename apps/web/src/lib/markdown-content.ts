@@ -1,4 +1,4 @@
-import { cleanResearchText } from './research-markdown-cleanup';
+import { cleanResearchText } from './research/markdown-cleanup';
 
 const LATEX_TEXT_COMMAND = /\\(?:textbf|textit|emph|texttt|textrm|textsf|textsc|textnormal|underline)\{([^{}\n]*)\}/gu;
 const EXTRACTED_FOOTNOTE_SPAN = /(?:^|[\n ])[*_~`†‡⁎✝0-9\s]{0,24}footnotetext\s*:\s*.*?(?=\s+(?:#{1,6}\s|!\[|[*_~`†‡⁎✝0-9\s]{0,24}footnotetext\s*:)|$)/gimsu;

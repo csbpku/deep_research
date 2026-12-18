@@ -13,7 +13,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Typography from '@mui/material/Typography';
 import { space } from '@deep-research/design-system';
 import { AppButton } from '@/components/material/AppButton';
-import { researchTabHref } from '@/lib/research-tabs';
+import { researchTabHref } from '@/lib/research/tabs';
 
 export type ShellUser = { email: string; name: string; image: string | null; role: 'member' | 'admin' } | null;
 

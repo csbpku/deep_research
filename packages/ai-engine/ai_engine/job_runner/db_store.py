@@ -487,7 +487,7 @@ class DbJobStore(JobStore):
 
                 if kind == "summary":
                     # Radar package initialization also imports the job store.
-                    from ai_engine.radar.score_validity import RADAR_PUBLIC_SCORE_SQL
+                    from ai_engine.radar.scoring.score_validity import RADAR_PUBLIC_SCORE_SQL
 
                     row = await conn.execute(
                         f"""

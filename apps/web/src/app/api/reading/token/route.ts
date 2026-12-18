@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { apiHandler } from '../../../../lib/api-handler';
 import { requireUser } from '../../../../lib/auth/session';
-import { isAllowedReadingRedirect, issueReadingAuthorizationCode, issueReadingToken } from '../../../../lib/reading-auth';
+import { isAllowedReadingRedirect, issueReadingAuthorizationCode, issueReadingToken } from '../../../../lib/reading/auth';
 import { withRequestId } from '../../../../lib/log';
 
 export const dynamic = 'force-dynamic';

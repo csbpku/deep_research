@@ -14,8 +14,8 @@
 //
 // 布局：max-w-measure（760px）—— 中文长文的舒适量度。
 
-import { researchReviewDisclosureMessages, type ResearchReviewReaderItem, type ResearchReviewReaderSummary, type ResearchReviewVerification } from '@/lib/research-review-reader';
-import type { IntentCoverage, IntentCoverageStatus } from '@/lib/research-intent-coverage';
+import { researchReviewDisclosureMessages, type ResearchReviewReaderItem, type ResearchReviewReaderSummary, type ResearchReviewVerification } from '@/lib/research/review-reader';
+import type { IntentCoverage, IntentCoverageStatus } from '@/lib/research/intent-coverage';
 import { useEffect, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -34,10 +34,10 @@ import { ResearchStatusActionButton } from '@/components/research/ResearchStatus
 import { ExportResearchMarkdownButton } from '@/components/research/ExportResearchMarkdownButton';
 import { ComparisonMatrixView } from '@/components/research/ComparisonMatrixView';
 import { LearningSelfCheck } from '@/components/research/LearningSelfCheck';
-import { parseSelfCheck, stripSelfCheckSection } from '@/lib/research-self-check';
-import { shouldRenderResearchSummary } from '@/lib/research-artifact-shape';
+import { parseSelfCheck, stripSelfCheckSection } from '@/lib/research/self-check';
+import { shouldRenderResearchSummary } from '@/lib/research/artifact-shape';
 import { KnowledgeJudgementForm, EMPTY_JUDGEMENT, type KnowledgeJudgementDraft } from '@/components/research/KnowledgeJudgementForm';
-import { JUDGEMENT_CONFIDENCE_LABELS, isJudgementDue } from '@/lib/research-knowledge-judgement';
+import { JUDGEMENT_CONFIDENCE_LABELS, isJudgementDue } from '@/lib/research/knowledge-judgement';
 import { ReviewClaimsPanel, type ReviewClaimRun } from '@/components/ai-research/ReviewClaimsPanel';
 import { MetaItem, MetaRow } from '@/components/domain/MetaRow';
 import { SectionCard } from '@/components/domain/SectionCard';
@@ -54,9 +54,9 @@ import {
   cleanResearchLabel,
   cleanResearchMarkdown,
   cleanResearchText,
-} from '@/lib/research-markdown-cleanup';
-import { resolveResearchSourceLink } from '@/lib/research-source-link';
-import { parseComparisonMatrix } from '@/lib/research-comparison-matrix';
+} from '@/lib/research/markdown-cleanup';
+import { resolveResearchSourceLink } from '@/lib/research/source-link';
+import { parseComparisonMatrix } from '@/lib/research/comparison-matrix';
 import styles from '../research-detail.module.css';
 
 function splitMarkdownSection(body: string, heading: string): { before: string; after: string } | null {

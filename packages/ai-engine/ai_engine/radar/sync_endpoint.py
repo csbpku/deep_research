@@ -22,8 +22,8 @@ from pydantic import BaseModel, Field
 
 from ai_engine.adapters.base import ResearchEngineAdapter
 from ai_engine.radar.sync_runner import retry_radar_run, run_radar_pipeline
-from ai_engine.radar.distilled_scorer import ScoringMonitor, score_with_llm
-from ai_engine.radar.admin_alerts import emit_admin_alert
+from ai_engine.radar.scoring.distilled_scorer import ScoringMonitor, score_with_llm
+from ai_engine.radar.governance.admin_alerts import emit_admin_alert
 
 router = APIRouter(prefix="/api/radar", tags=["radar"])
 
@@ -265,7 +265,7 @@ async def _run_background(
         # Refresh only topics that already exist. New-topic proposal generation
         # is intentionally a separate Admin-triggered chain.
         try:
-            from ai_engine.radar.topic_aggregation_worker import run_topic_aggregation
+            from ai_engine.radar.topics.topic_aggregation_worker import run_topic_aggregation
 
             topic_result = (
                 await run_topic_aggregation(pool)

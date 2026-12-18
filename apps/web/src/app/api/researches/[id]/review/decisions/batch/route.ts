@@ -11,16 +11,16 @@ import { apiHandler, parseBody } from '../../../../../../../lib/api-handler';
 import { requireUser } from '../../../../../../../lib/auth/session';
 import { toApiErrorResponse } from '../../../../../../../lib/errors';
 import { withRequestId } from '../../../../../../../lib/log';
-import { hashResearchRevision } from '../../../../../../../lib/research-revision';
+import { hashResearchRevision } from '../../../../../../../lib/research/revision';
 import {
   asReviewClaims,
   claimEvidenceStatus,
   claimIsFactual,
   reviewClaimId,
-} from '../../../../../../../lib/research-review-decisions';
-import { resolveResearchReviewInventory } from '../../../../../../../lib/research-review-inventory';
-import { resolveCurrentReviewState } from '../../../../../../../lib/research-review-state';
-import { evaluateResearchSufficiency } from '../../../../../../../lib/research-sufficiency';
+} from '../../../../../../../lib/research/review-decisions';
+import { resolveResearchReviewInventory } from '../../../../../../../lib/research/review-inventory';
+import { resolveCurrentReviewState } from '../../../../../../../lib/research/review-state';
+import { evaluateResearchSufficiency } from '../../../../../../../lib/research/sufficiency';
 import { ResearchBriefSchema } from '@deep-research/shared/schemas';
 import { ERROR_CODES } from '@deep-research/shared/errors';
 

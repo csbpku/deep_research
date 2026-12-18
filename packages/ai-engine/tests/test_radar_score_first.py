@@ -7,7 +7,7 @@ import pytest
 
 from ai_engine.adapters.fake import FakeAdapter
 from ai_engine.adapters.base import AdapterStatus, CostMetrics
-from ai_engine.radar.distilled_scorer import compute_score
+from ai_engine.radar.scoring.distilled_scorer import compute_score
 from ai_engine.radar.sync_runner import run_radar_sync
 from tests.test_radar_sync import _Pool, _candidate, _safe_fetch, _source
 
@@ -112,7 +112,7 @@ async def test_score_first_reuses_bounded_shared_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import ai_engine.radar.sync_runner as runner
-    from ai_engine.radar.shared_evidence import SharedEvidence
+    from ai_engine.radar.scoring.shared_evidence import SharedEvidence
 
     captured: dict[str, Any] = {}
     monkeypatch.setenv("RADAR_READING_MODE", "browser")
@@ -163,7 +163,7 @@ async def test_fusion_flag_keeps_explicit_experiment_reachable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import ai_engine.radar.sync_runner as runner
-    import ai_engine.radar.distilled_scorer as distilled
+    import ai_engine.radar.scoring.distilled_scorer as distilled
 
     seen: list[str] = []
 

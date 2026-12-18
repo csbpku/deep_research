@@ -390,7 +390,7 @@ async def submission_worker_loop(app_instance: FastAPI) -> None:
 
 async def topic_synthesis_loop(app_instance: FastAPI) -> None:
     """Run hash-gated topic AI synthesis every 5 minutes by default."""
-    from ai_engine.radar.topic_synthesis_v2 import run_topic_synthesis_v2
+    from ai_engine.radar.topics.topic_synthesis_v2 import run_topic_synthesis_v2
 
     log = structlog.get_logger("ai_engine.radar.topic_synth")
     interval = settings.workers.topic_synthesis_interval_seconds
@@ -410,7 +410,7 @@ async def topic_synthesis_loop(app_instance: FastAPI) -> None:
 
 async def topic_issue_loop(app_instance: FastAPI) -> None:
     """Periodically cluster eligible candidates into TopicIssue."""
-    from ai_engine.radar.topic_issue_worker import run_topic_issue_worker
+    from ai_engine.radar.topics.topic_issue_worker import run_topic_issue_worker
 
     log = structlog.get_logger("ai_engine.radar.topic_issue")
     interval = settings.workers.topic_issue_interval_seconds
@@ -431,7 +431,7 @@ async def topic_issue_loop(app_instance: FastAPI) -> None:
 
 async def topic_proposal_loop(app_instance: FastAPI) -> None:
     """Daily topic proposal generation for Admin review only."""
-    from ai_engine.radar.topic_proposal_worker import run_topic_proposal_generation
+    from ai_engine.radar.topics.topic_proposal_worker import run_topic_proposal_generation
 
     log = structlog.get_logger("ai_engine.radar.topic_proposals")
     schedule = settings.workers.topic_proposal_cron_time

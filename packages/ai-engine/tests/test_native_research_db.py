@@ -114,7 +114,7 @@ async def test_old_lease_cannot_append_or_replace_checkpoint(fixture: Any) -> No
 
 
 async def test_topic_retry_budget_survives_refresh_and_keeps_last_success(fixture: Any) -> None:
-    from ai_engine.radar.topic_synthesis_v2 import _claim_topics, _mark_failed
+    from ai_engine.radar.topics.topic_synthesis_v2 import _claim_topics, _mark_failed
     store, _ = fixture
     topic_id = str(uuid4())
     async with store.pool.connection() as conn:
@@ -172,7 +172,7 @@ async def test_phase_allowance_bootstrap_is_idempotent_and_reservation_is_atomic
 
 
 async def test_delta_only_free_text_url_remains_protected_and_composite_delete_syncs(fixture: Any) -> None:
-    from ai_engine.radar.governance import protected_ids
+    from ai_engine.radar.governance.governance import protected_ids
     store, work = fixture
     url = 'https://example.org/delta-only/' + uuid4().hex
     candidate = {'id': str(uuid4()), 'canonicalUrl': url}

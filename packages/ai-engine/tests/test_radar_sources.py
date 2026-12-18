@@ -10,27 +10,27 @@ import httpx
 import pytest
 
 from ai_engine.fetcher.safe_fetch import FetchedDocument, SafeFetchError
-from ai_engine.radar.arxiv_fetcher import fetch_arxiv_candidates
-from ai_engine.radar.community_fetcher import (
+from ai_engine.radar.fetchers.arxiv_fetcher import fetch_arxiv_candidates
+from ai_engine.radar.fetchers.community_fetcher import (
     _parse_reddit_rss,
     fetch_devto_candidates,
     fetch_hackernews_candidates,
 )
-from ai_engine.radar.github import fetch_github
-from ai_engine.radar.hn_algolia_fetcher import fetch_hn_algolia
-from ai_engine.radar.huggingface_papers_fetcher import fetch_huggingface_papers
+from ai_engine.radar.fetchers.github import fetch_github
+from ai_engine.radar.fetchers.hn_algolia_fetcher import fetch_hn_algolia
+from ai_engine.radar.fetchers.huggingface_papers_fetcher import fetch_huggingface_papers
 from ai_engine.radar.models import RadarCandidate, RadarSource
-from ai_engine.radar.openreview_fetcher import fetch_openreview
+from ai_engine.radar.fetchers.openreview_fetcher import fetch_openreview
 from ai_engine.radar.pipeline import normalize_candidate, score_candidate
-from ai_engine.radar.rss_fetcher import fetch_rss_candidates
-from ai_engine.radar.rss_fetcher import (
+from ai_engine.radar.fetchers.rss_fetcher import fetch_rss_candidates
+from ai_engine.radar.fetchers.rss_fetcher import (
     _clean_hn_rss_description,
     _is_hn_rss_shell,
 )
 from ai_engine.ingestion.sources import _parse_via_feedparser, _parse_via_regex
 from ai_engine.radar.source_manager import fetch_source
-from ai_engine.radar.vendor_changelog_fetcher import fetch_vendor_changelog
-from ai_engine.radar.wewe_refresh import is_wewe_config, refresh_wewe_articles
+from ai_engine.radar.fetchers.vendor_changelog_fetcher import fetch_vendor_changelog
+from ai_engine.radar.fetchers.wewe_refresh import is_wewe_config, refresh_wewe_articles
 
 
 def _recent_rss_date() -> str:
@@ -523,7 +523,7 @@ async def test_rss_fetcher_propagates_safe_fetch_rejection() -> None:
 
 async def test_rss_source_private_dns_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     """Calling path protection: configured RSS always reaches safe_fetch SSRF checks."""
-    from ai_engine.radar import rss_fetcher
+    from ai_engine.radar.fetchers import rss_fetcher
 
     monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: [
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 0))
@@ -534,7 +534,7 @@ async def test_rss_source_private_dns_is_rejected(monkeypatch: pytest.MonkeyPatc
 
 
 async def test_rss_source_loopback_dns_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
-    from ai_engine.radar import rss_fetcher
+    from ai_engine.radar.fetchers import rss_fetcher
 
     monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: [
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))
@@ -589,7 +589,7 @@ async def test_github_rejects_invalid_repo_config() -> None:
 
 
 async def test_arxiv_fetcher_maps_existing_ingestion(monkeypatch: pytest.MonkeyPatch) -> None:
-    from ai_engine.radar import arxiv_fetcher
+    from ai_engine.radar.fetchers import arxiv_fetcher
 
     async def fake_arxiv(**kwargs: Any) -> list[dict[str, Any]]:
         assert kwargs["categories"] == ["cs.AI"]
@@ -1138,7 +1138,7 @@ async def test_vendor_changelog_anchor_extractor_handles_anthropic_html() -> Non
       </div>
     </h2>
     """
-    from ai_engine.radar.vendor_changelog_fetcher import _extract_anchors
+    from ai_engine.radar.fetchers.vendor_changelog_fetcher import _extract_anchors
 
     pairs = await _extract_anchors(html, "https://docs.anthropic.com/en/release-notes/")
     titles_by_slug = {slug: title for slug, title in pairs}
@@ -1235,7 +1235,7 @@ async def test_vendor_changelog_card_parser_uses_release_note_links() -> None:
       <div><a href="/docs/en/release-notes/system-prompts/claude-fable-5">Claude Fable 5</a></div>
     </div>
     """
-    from ai_engine.radar.vendor_changelog_fetcher import _extract_card_entries
+    from ai_engine.radar.fetchers.vendor_changelog_fetcher import _extract_card_entries
 
     entries = _extract_card_entries(
         html,

@@ -118,18 +118,18 @@ async def record(args: argparse.Namespace) -> None:
     try:
         with bind_llm_runtime(runtime), bind_budget_user(PHASE_USER):
             if args.kind == 'radar':
-                from ai_engine.radar.distilled_scorer import score_and_brief_with_llm, score_with_llm
+                from ai_engine.radar.scoring.distilled_scorer import score_and_brief_with_llm, score_with_llm
                 from ai_engine.scoring.scoring_profiles import profile_for_source_url
                 profile, _ = profile_for_source_url(spec.get('source_type', 'rss'), spec.get('url'))
                 common = {'profile': profile, 'source_type': spec.get('source_type', 'rss'),
                           'url': spec.get('url')}
                 if args.variant == 'native':
-                    from ai_engine.radar.brief_kind import radar_brief_kind
+                    from ai_engine.radar.scoring.brief_kind import radar_brief_kind
                     common['brief_kind'] = radar_brief_kind(spec.get('source_type', 'rss'), spec['url'])
                     fused_result = await score_and_brief_with_llm(spec['title'], spec['content'], **common)
                 else:
-                    from ai_engine.radar.brief_kind import radar_brief_kind
-                    from ai_engine.radar.shared_evidence import prepare_shared_evidence
+                    from ai_engine.radar.scoring.brief_kind import radar_brief_kind
+                    from ai_engine.radar.scoring.shared_evidence import prepare_shared_evidence
                     from ai_engine.adapters.brief import generate_summary_brief
                     shared = await prepare_shared_evidence(spec['title'], spec['content'], is_excerpt=False)
                     brief_result = await generate_summary_brief(
