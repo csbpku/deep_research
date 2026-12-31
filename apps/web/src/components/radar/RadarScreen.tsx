@@ -1,9 +1,9 @@
 'use client';
 
-// /radar —— 技术雷达列表（Searchable via PostgreSQL ILIKE + Array Substring）。
+// /radar —— 技术雷达列表。
 //
 // 功能：
-//  - 搜索：标题 / 解读 / 标签（后端 ILIKE + unnest）；前端按 Form submit 触发
+//  - 搜索：标题 / 解读 / 标签；前端按 Form submit 触发
 //  - 过滤器：sourceType（GitHub / arXiv / RSS）、quality（精读 / 速读）
 //  - 分页（Pagination domain component）
 //  - 标题在列表内打开文章概览；独立详情页仍支持直达和新标签页阅读
@@ -50,6 +50,10 @@ import { useCurrentUser } from '@/lib/auth/client';
 import { SOURCE_TYPE_FILTER_OPTIONS } from '@/lib/radar/source-labels';
 import { radarSourceAppearance } from '@/lib/radar/source-appearance';
 import { HIGHLIGHT_LIMIT, HIGHLIGHT_POOL_SIZE, selectRadarHighlights } from '@/lib/radar/highlights';
+import {
+  DATE_OPTIONS, DEFAULT_QUALITY, PAGE_SIZE_OPTIONS, canUseRadarPrefetch, radarListParams, readRadarFilters,
+  type DateRange, type PageSize, type QualityValue, type RadarFilters,
+} from '@/lib/radar/list-filters';
 import styles from './radar-screen.module.css';
 
 const RadarPreviewPanel = dynamic(
@@ -118,28 +122,9 @@ const SOURCE_TYPE_OPTIONS = [
 const QUALITY_OPTIONS = [
   { value: 'deep_read', label: '精读' },
   { value: 'skim', label: '速读' },
-];
+] as const;
 
-const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
-type QualityValue = (typeof QUALITY_OPTIONS)[number]['value'];
-type PageSize = (typeof PAGE_SIZE_OPTIONS)[number];
-type RadarView = 'source' | 'ranked' | 'highlights';
-
-function parseRadarView(value: string | null): RadarView {
-  return value === 'source' || value === 'highlights' ? value : 'ranked';
-}
-
-interface RadarUrlState {
-  q: string;
-  sourceTypes: string[];
-  quality: QualityValue[];
-  dateRange: DateRange;
-  page: number;
-  perPage: PageSize;
-  view: RadarView;
-  selectedId: string | null;
-  judged: boolean;
-}
+type RadarUrlState = RadarFilters & { selectedId: string | null };
 
 function radarUrlParams(state: RadarUrlState): URLSearchParams {
   const params = new URLSearchParams();
@@ -153,29 +138,6 @@ function radarUrlParams(state: RadarUrlState): URLSearchParams {
   if (state.judged) params.set('judged', '1');
   if (state.selectedId) params.set('open', state.selectedId);
   return params;
-}
-// Default to everything a reader can act on. Restricting the first screen to
-// deep_read made an empty list the normal case; skim is readable material too.
-const DEFAULT_QUALITY: QualityValue[] = ['deep_read', 'skim'];
-
-const DATE_OPTIONS = [
-  { value: 'all', label: '全部时间' },
-  { value: 'today', label: '今天' },
-  { value: '7d', label: '近 7 天' },
-  { value: '30d', label: '近 30 天' },
-] as const;
-
-type DateRange = (typeof DATE_OPTIONS)[number]['value'];
-
-function dateFromForRange(range: DateRange): string | null {
-  if (range === 'all') return null;
-  const date = new Date();
-  if (range === 'today') {
-    date.setHours(0, 0, 0, 0);
-  } else {
-    date.setDate(date.getDate() - Number.parseInt(range, 10));
-  }
-  return date.toISOString();
 }
 
 const RADAR_GROUPS = [
@@ -318,96 +280,44 @@ function RadarSelect({ value, onChange, label, options }: {
   );
 }
 
-export default function RadarScreen({ initialData }: { initialData?: RadarListResponse }) {
+interface InitialRadarList {
+  request: string;
+  viewerId: string | null;
+  data: RadarListResponse;
+}
+
+export default function RadarScreen({ initialData }: { initialData?: InitialRadarList }) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
   const me = useCurrentUser();
-  const initialQuery = searchParams.get('q') ?? '';
-  const [q, setQ] = useState(initialQuery);
-  const [searchInput, setSearchInput] = useState(initialQuery);
-  const [sourceTypes, setSourceTypes] = useState<string[]>(() => {
-    const value = searchParams.get('source') ?? '';
-    return value ? value.split(',').filter(Boolean) : [];
-  });
-  const [quality, setQuality] = useState<QualityValue[]>(() => {
-    const values = (searchParams.get('quality') ?? '').split(',').map((value) => value === 'collection' ? 'deep_read' : value).filter(
-      (value): value is QualityValue => QUALITY_OPTIONS.some((option) => option.value === value),
-    );
-    return values.length > 0 ? values : DEFAULT_QUALITY;
-  });
-  const [dateRange, setDateRange] = useState<DateRange>(() => {
-    const value = searchParams.get('date');
-    return DATE_OPTIONS.some((option) => option.value === value) ? value as DateRange : 'all';
-  });
-  const [page, setPage] = useState(() => Math.max(1, Number(searchParams.get('page')) || 1));
-  const [perPage, setPerPage] = useState<PageSize>(() => {
-    const value = searchParams.get('per_page');
-    if (value === 'all') return 100;
-    return [20, 50, 100].includes(Number(value)) ? Number(value) as PageSize : 20;
-  });
-  const [view, setView] = useState<RadarView>(
-    () => parseRadarView(searchParams.get('view')),
-  );
-  const [judged, setJudged] = useState(() => searchParams.get('judged') === '1');
+  const viewerId = me.data?.id ?? null;
+  const [filters, setFilters] = useState(() => readRadarFilters(searchParams));
+  const { q, sourceTypes, quality, dateRange, page, perPage, view, judged } = filters;
+  const [searchInput, setSearchInput] = useState(q);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
-  // URL is the committed state for a radar view. This keeps a filtered list
-  // shareable and makes a refresh reproduce the same result set.
   useEffect(() => {
-    const nextQuality = (searchParams.get('quality') ?? '').split(',').map((value) => value === 'collection' ? 'deep_read' : value).filter(
-      (value): value is QualityValue => QUALITY_OPTIONS.some((option) => option.value === value),
-    );
-    const nextDate = searchParams.get('date');
-    const nextPerPage = searchParams.get('per_page');
-    setQ(searchParams.get('q') ?? '');
-    setSearchInput(searchParams.get('q') ?? '');
-    setSourceTypes((searchParams.get('source') ?? '').split(',').filter(Boolean));
-    setQuality(nextQuality.length > 0 ? nextQuality : DEFAULT_QUALITY);
-    setDateRange(DATE_OPTIONS.some((option) => option.value === nextDate) ? nextDate as DateRange : 'all');
-    setPage(Math.max(1, Number(searchParams.get('page')) || 1));
-    setPerPage(nextPerPage === 'all'
-      ? 100
-      : [20, 50, 100].includes(Number(nextPerPage)) ? Number(nextPerPage) as PageSize : 20);
-    setView(parseRadarView(searchParams.get('view')));
-    setJudged(searchParams.get('judged') === '1');
+    const next = readRadarFilters(searchParams);
+    setFilters(next);
+    setSearchInput(next.q);
   }, [searchParams]);
 
+  // Optimistic changes can precede router.replace(). Never seed a different
+  // request or viewer with the previous server response while it is in flight.
   const query = useQuery<RadarListResponse>({
-    queryKey: ['radar', view, q, sourceTypes.join(','), quality.join(','), dateRange, page, perPage, judged],
-    queryFn: async () => {
-      const params = new URLSearchParams();
-      if (q) params.set('q', q);
-      sourceTypes.forEach((value) => params.append('sourceType', value));
-      quality.forEach((value) => params.append('quality', value));
-      const dateFrom = dateFromForRange(dateRange);
-      if (dateFrom) params.set('dateFrom', dateFrom);
-      params.set('page', view === 'highlights' ? '1' : String(page));
-      params.set('per_page', view === 'highlights' ? String(HIGHLIGHT_POOL_SIZE) : String(perPage));
-      if (judged) params.set('judged', '1');
-      return fetchRadar(params);
-    },
-    initialData,
+    queryKey: ['radar', filters, viewerId],
+    queryFn: () => fetchRadar(radarListParams(filters)),
+    initialData: initialData && canUseRadarPrefetch(filters, viewerId, initialData) ? initialData.data : undefined,
     initialDataUpdatedAt: 0,
     enabled: view !== 'source',
   });
 
   const groupedQueries = useQueries({
-    queries: RADAR_GROUPS.map((group) => ({
-      queryKey: ['radar-group', group.id, q, quality.join(','), dateRange],
-      queryFn: () => {
-        const params = new URLSearchParams({
-          sourceType: group.sourceType,
-          page: '1',
-          per_page: '5',
-        });
-        quality.forEach((value) => params.append('quality', value));
-        const dateFrom = dateFromForRange(dateRange);
-        if (dateFrom) params.set('dateFrom', dateFrom);
-        if (q) params.set('q', q);
-        return fetchRadarGroup(params);
-      },
-      enabled: view === 'source',
+    queries: RADAR_GROUPS.map(group => ({
+      queryKey: ['radar-group', group.id, q, quality, dateRange, judged, viewerId],
+      queryFn: () => fetchRadarGroup(radarListParams(filters, group.sourceType)),
+      enabled: view === 'source' && (!sourceTypes.length || sourceTypes.includes(group.sourceType)),
     })),
   });
 
@@ -472,49 +382,30 @@ export default function RadarScreen({ initialData }: { initialData?: RadarListRe
       : `${sourceTypes.length} 个来源`;
   const qualitySummary = quality.length === QUALITY_OPTIONS.length ? '全部等级' : qualityLabel;
   const mobileFilterSummary = `${dateLabel} · ${sourceSummary} · ${qualitySummary}`;
-  const currentUrlState: RadarUrlState = { q, sourceTypes, quality, dateRange, page, perPage, view, selectedId, judged };
+  const currentUrlState: RadarUrlState = { ...filters, selectedId };
   const replaceUrlState = useCallback((patch: Partial<RadarUrlState>) => {
     const next = { ...currentUrlState, ...patch };
     const listStateChanged = Object.keys(patch).some((key) => key !== 'selectedId');
     if (listStateChanged && !Object.prototype.hasOwnProperty.call(patch, 'selectedId')) {
       next.selectedId = null;
     }
-    router.replace(`${pathname}?${radarUrlParams(next).toString()}`, { scroll: false });
+    const params = radarUrlParams(next);
+    if (listStateChanged) setFilters(readRadarFilters(params));
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
   }, [currentUrlState, pathname, router]);
+  const changeDate = (dateRange: string) => replaceUrlState({ dateRange: dateRange as DateRange, page: 1 });
+  const changePageSize = (value: string) => replaceUrlState({ perPage: Number(value) as PageSize, page: 1 });
+  const changeSources = (sourceTypes: string[]) => replaceUrlState({ sourceTypes, page: 1 });
+  const changeQuality = (values: string[]) => replaceUrlState({
+    quality: values.length ? values as QualityValue[] : DEFAULT_QUALITY,
+    page: 1,
+  });
   const resetFilters = () => {
-    const next: RadarUrlState = {
-      ...currentUrlState,
-      q: '',
-      sourceTypes: [],
-      quality: DEFAULT_QUALITY,
-      dateRange: 'all',
-      page: 1,
-      perPage: 20,
-      selectedId: null,
-      judged: false,
-    };
     setSearchInput('');
-    setQ('');
-    setSourceTypes([]);
-    setQuality(DEFAULT_QUALITY);
-    setDateRange('all');
-    setPage(1);
-    setPerPage(20);
-    setJudged(false);
-    router.replace(`${pathname}?${radarUrlParams(next).toString()}`, { scroll: false });
+    replaceUrlState({ ...readRadarFilters(new URLSearchParams()), view });
   };
   const toggleJudged = () => {
-    const next = !judged;
-    setJudged(next);
-    setPage(1);
-    // “我判断过的”是排序列表的一个视图；切进来时回到推荐排序，
-    // 避免按来源浏览或精选继续展示未过滤的分组数据。
-    if (next) {
-      setView('ranked');
-      replaceUrlState({ judged: true, page: 1, view: 'ranked' });
-    } else {
-      replaceUrlState({ judged: false, page: 1 });
-    }
+    replaceUrlState({ judged: !judged, page: 1, view: 'ranked' });
   };
   const listState = radarUrlParams({ ...currentUrlState, selectedId: null });
   const detailHref = (summaryId: string) => (
@@ -523,8 +414,6 @@ export default function RadarScreen({ initialData }: { initialData?: RadarListRe
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const nextQuery = searchInput.trim();
-    setQ(nextQuery);
-    setPage(1);
     replaceUrlState({ q: nextQuery, page: 1, selectedId: null });
   };
   const openPreview = (summaryId: string) => replaceUrlState({ selectedId: summaryId });
@@ -613,7 +502,7 @@ export default function RadarScreen({ initialData }: { initialData?: RadarListRe
                 title="从当前筛选结果中选择有限内容，优先兼顾不同类型和来源"
                 aria-label="本次精选"
                 aria-pressed={view === 'highlights'}
-                onClick={() => { setView('highlights'); setJudged(false); setPage(1); replaceUrlState({ view: 'highlights', page: 1, judged: false }); }}
+                onClick={() => replaceUrlState({ view: 'highlights', page: 1, judged: false })}
               >
                 <Sparkles className={styles.icon} />
                 本次精选
@@ -625,7 +514,7 @@ export default function RadarScreen({ initialData }: { initialData?: RadarListRe
                 title="按分层评分从高到低排序；阅读等级表示当前可直接阅读的内容深度"
                 aria-label="推荐排序"
                 aria-pressed={view === 'ranked'}
-                onClick={() => { setView('ranked'); setPage(1); replaceUrlState({ view: 'ranked', page: 1 }); }}
+                onClick={() => replaceUrlState({ view: 'ranked', page: 1 })}
               >
                 <ListOrdered className={styles.icon} />
                 推荐排序
@@ -637,7 +526,7 @@ export default function RadarScreen({ initialData }: { initialData?: RadarListRe
                 title="按来源浏览内容"
                 aria-label="按来源浏览"
                 aria-pressed={view === 'source'}
-                onClick={() => { setView('source'); setJudged(false); setPage(1); replaceUrlState({ view: 'source', page: 1, judged: false }); }}
+                onClick={() => replaceUrlState({ view: 'source', page: 1, judged: false })}
               >
                 <Layers3 className={styles.icon} />
                 按来源浏览
@@ -680,17 +569,12 @@ export default function RadarScreen({ initialData }: { initialData?: RadarListRe
           ariaLabel="阅读等级筛选"
           options={QUALITY_OPTIONS}
           selected={quality}
-          onChange={(next) => {
-            const nextQuality = next.length > 0 ? next as QualityValue[] : DEFAULT_QUALITY;
-            setQuality(nextQuality);
-            setPage(1);
-            replaceUrlState({ quality: nextQuality, page: 1 });
-          }}
+          onChange={changeQuality}
         />
 
         <label className={styles.field}>
           <span>入库时间</span>
-          <RadarSelect value={dateRange} onChange={(v) => { const nextDateRange = v as DateRange; setDateRange(nextDateRange); setPage(1); replaceUrlState({ dateRange: nextDateRange, page: 1 }); }} label="入库时间筛选" options={DATE_OPTIONS} />
+          <RadarSelect value={dateRange} onChange={changeDate} label="入库时间筛选" options={DATE_OPTIONS} />
         </label>
 
         <RadarMultiSelect
@@ -699,17 +583,13 @@ export default function RadarScreen({ initialData }: { initialData?: RadarListRe
           options={SOURCE_TYPE_OPTIONS}
           selected={sourceTypes}
           allValue={ALL}
-          onChange={(next) => {
-            setSourceTypes(next);
-            setPage(1);
-            replaceUrlState({ sourceTypes: next, page: 1 });
-          }}
+          onChange={changeSources}
         />
 
         {view === 'ranked' ? (
           <label className={styles.field}>
             <span>每页</span>
-            <RadarSelect value={String(perPage)} onChange={(v) => { const nextPerPage = Number(v) as PageSize; setPerPage(nextPerPage); setPage(1); replaceUrlState({ perPage: nextPerPage, page: 1 }); }} label="每页展示条数" options={PAGE_SIZE_OPTIONS.map(size => ({ value: String(size), label: `${size} 条` }))} />
+            <RadarSelect value={String(perPage)} onChange={changePageSize} label="每页展示条数" options={PAGE_SIZE_OPTIONS.map(size => ({ value: String(size), label: `${size} 条` }))} />
           </label>
         ) : null}
 
@@ -763,16 +643,11 @@ export default function RadarScreen({ initialData }: { initialData?: RadarListRe
                   ariaLabel="阅读等级筛选"
                   options={QUALITY_OPTIONS}
                   selected={quality}
-                  onChange={(next) => {
-                    const nextQuality = next.length > 0 ? next as QualityValue[] : DEFAULT_QUALITY;
-                    setQuality(nextQuality);
-                    setPage(1);
-                    replaceUrlState({ quality: nextQuality, page: 1 });
-                  }}
+                  onChange={changeQuality}
                 />
                 <label className={styles.mobileField}>
                   <span>入库时间</span>
-                  <RadarSelect value={dateRange} onChange={(v) => { const nextDateRange = v as DateRange; setDateRange(nextDateRange); setPage(1); replaceUrlState({ dateRange: nextDateRange, page: 1 }); }} label="入库时间筛选" options={DATE_OPTIONS} />
+                  <RadarSelect value={dateRange} onChange={changeDate} label="入库时间筛选" options={DATE_OPTIONS} />
                 </label>
                 <RadarMultiSelect
                   label="来源"
@@ -780,11 +655,7 @@ export default function RadarScreen({ initialData }: { initialData?: RadarListRe
                   options={SOURCE_TYPE_OPTIONS}
                   selected={sourceTypes}
                   allValue={ALL}
-                  onChange={(next) => {
-                    setSourceTypes(next);
-                    setPage(1);
-                    replaceUrlState({ sourceTypes: next, page: 1 });
-                  }}
+                  onChange={changeSources}
                 />
                 <Button
                   type="button"
@@ -801,7 +672,7 @@ export default function RadarScreen({ initialData }: { initialData?: RadarListRe
                 {view === 'ranked' ? (
                   <label className={styles.mobileField}>
                     <span>每页</span>
-                    <RadarSelect value={String(perPage)} onChange={(v) => { const nextPerPage = Number(v) as PageSize; setPerPage(nextPerPage); setPage(1); replaceUrlState({ perPage: nextPerPage, page: 1 }); }} label="每页展示条数" options={PAGE_SIZE_OPTIONS.map(size => ({ value: String(size), label: `${size} 条` }))} />
+                    <RadarSelect value={String(perPage)} onChange={changePageSize} label="每页展示条数" options={PAGE_SIZE_OPTIONS.map(size => ({ value: String(size), label: `${size} 条` }))} />
                   </label>
                 ) : null}
                 <div className={styles.filterActions}>
@@ -843,7 +714,7 @@ export default function RadarScreen({ initialData }: { initialData?: RadarListRe
                     type="button"
                     size="small" sx={{ flexShrink: 0 }}
                     aria-label={`查看全部${group.title}`}
-                    onClick={() => { setSourceTypes([group.sourceType]); setPage(1); setView('ranked'); replaceUrlState({ sourceTypes: [group.sourceType], page: 1, view: 'ranked' }); }}
+                    onClick={() => replaceUrlState({ sourceTypes: [group.sourceType], page: 1, view: 'ranked' })}
                   >
                     查看全部
                     <span className={styles.count}>({groupQuery.data?.total ?? 0})</span>
@@ -959,7 +830,7 @@ export default function RadarScreen({ initialData }: { initialData?: RadarListRe
         <Pagination
           page={page}
           totalPages={totalPages}
-          onPageChange={(nextPage) => { setPage(nextPage); replaceUrlState({ page: nextPage }); }}
+          onPageChange={page => replaceUrlState({ page })}
           disabled={query.isFetching}
         />
       ) : null}
