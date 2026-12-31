@@ -85,15 +85,6 @@ export function claimJudgmentStatus(
     : 'settled';
 }
 
-export function claimJudgmentLabel(claim: ClaimJudgmentPresentationInput): string | null {
-  switch (claimJudgmentStatus(claim)) {
-    case 'not_judged': return '已识别，尚未判断';
-    case 'execution_failed': return '这条还没检查完';
-    case 'disputed': return '复核结果不一致';
-    default: return null;
-  }
-}
-
 export interface ClaimEvidencePresentationInput extends ClaimJudgmentPresentationInput {
   claim?: string | null;
   claim_type?: string | null;

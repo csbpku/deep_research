@@ -160,8 +160,7 @@ export const RadarListQuery = z.object({
   quality: z.union([
     z.enum(RADAR_QUALITY_VALUES),
     z.array(z.enum(RADAR_QUALITY_VALUES)).min(1),
-  // Default excludes skim so the member-facing radar defaults to items
-  // worth deep-reading; the dropdown still lets users widen to skim.
+  // Bare API requests default to deep reading. The reader UI explicitly requests both tiers.
   ]).default(['deep_read']),
   /** 入库时间下限；用于技术雷达的“今天/近 N 天”筛选。 */
   dateFrom: z.coerce.date().optional(),
@@ -230,9 +229,6 @@ export type DeleteRadarFeedbackQuery = z.infer<typeof DeleteRadarFeedbackQuery>;
 // ──────────────────────────────────────────────────────────────────────
 // Week 8 评论 (Comments)
 // ──────────────────────────────────────────────────────────────────────
-
-/** 评论目标类型：summary / research，恰好一个非空（由 schema CHECK 保证） */
-export const COMMENT_TARGET_VALUES = ['summary', 'research'] as const;
 
 /** POST /api/summaries/[id]/comments 或 /api/researches/[id]/comments */
 export const CreateCommentInput = z.object({

@@ -42,7 +42,6 @@ import {
 import type { AiResearchChatMessage, AiResearchConversationDetail } from '@/lib/ai-research-chat';
 import { friendlyMessage } from '@/lib/errors/friendly';
 import { toApiHttpError } from '@/lib/errors/api-error';
-import { writeLastSubmitted } from '@/lib/last-submitted';
 import { createUuid } from '@/lib/uuid';
 
 interface RadarSeed {
@@ -1062,7 +1061,6 @@ export function AiResearchConversation({
           const body = await response.json() as { jobId: string };
           notifyAiJobsChanged();
           markSubmitted(lockOwner, lockTarget, body.jobId);
-          writeLastSubmitted(body.jobId, topic.trim());
           setActiveJobId(body.jobId);
           // The sidebar's recent-task list is a separate query; without this
           // it keeps showing the pre-submission snapshot.
@@ -1485,4 +1483,3 @@ export function AiResearchConversation({
     </Paper>
   );
 }
-

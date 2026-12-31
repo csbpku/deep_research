@@ -7,11 +7,6 @@
 
 import { hasPublicRadarScore } from './score-validity';
 
-export const RADAR_CACHED_CONTENT_REDACT_SQL = `(
-  'external_reading' = ANY(COALESCE(s.tags, ARRAY[]::text[]))
-  OR s."distilledTier" IS DISTINCT FROM 'skim'
-)`;
-
 export type RadarVisibilityInput = {
   source: string;
   syncRunId: string | null;
