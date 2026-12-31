@@ -1,6 +1,6 @@
 # packages/ai-engine — AI 与后台任务服务
 
-FastAPI/Python 服务，负责 AI 调研适配、异步任务、技术雷达抓取与解读、导入/分享 worker、SSRF-safe URL fetch，以及摘要上下文 AI 讨论。
+FastAPI/Python 服务，负责 AI 调研适配、异步任务、技术雷达抓取与解读、导入/分享 worker、SSRF-safe URL fetch，以及研究助手与 Reader 问答。
 
 ## 当前能力
 
@@ -8,9 +8,9 @@ FastAPI/Python 服务，负责 AI 调研适配、异步任务、技术雷达抓�
   `direct`，`fake` 仅用于测试/CI 或无凭证的 UI walkthrough。
 - `settings.py`：Pydantic/实时环境配置层，集中管理 worker 开关、调度周期、API 与研究超时预算。
 - `job_runner/`：内存/数据库 store、幂等 replay、日配额、lease、reaper、PostgreSQL `LISTEN/NOTIFY` 唤醒、深度研究检查点和独立事实审核队列。
-- `radar/`：GitHub、arXiv、RSS、社区、Hugging Face 等来源抓取、同步、Score-First 评分与导读、治理/修复、专题聚合；默认 `RADAR_READING_MODE=browser` 不运行 enrichment，legacy `enriched` 与真实浏览器渲染审核为显式/可选路径。
+- `radar/`：GitHub、arXiv、RSS、社区、Hugging Face 等来源抓取、同步、Score-First 评分与导读、治理/修复、专题聚合。同步时临时抓取原文供评分，阅读通过原文或 Reader 完成。
 - `fetcher/`：SSRF-safe URL fetch 与 source URL 处理；`DirectResearchAdapter` 使用 Tavily 或线程化的 DDGS 检索。
-- `server/`：FastAPI app（`app.py`）、声明式后台 worker 注册与循环（`workers.py`）、模型路由（`model_routing.py`）、调研追问（`research_chat.py`）、个人知识检索（`personal_knowledge.py`）和遗留雷达会话接口（`chat.py`）。
+- `server/`：FastAPI app（`app.py`）、声明式后台 worker 注册与循环（`workers.py`）、模型路由（`model_routing.py`）、调研追问（`research_chat.py`）、个人知识检索（`personal_knowledge.py`）和研究助手（`routers/assistant.py`）。
 - 顶层 worker：文件导入（`import_worker.py`）、分享提交（`share_submission_worker.py`）、声明补证协调（`evidence_reconciliation.py`）与个人知识索引（`personal_knowledge_index.py`）。
 
 AI 调研当前支持七种业务产物：`decision_memo`（决策备忘，默认）、`comparison_matrix`（对比矩阵）、`learning_path`（学习路径）、`research_report`（完整研究稿）、`summary_brief`（快速判断，不承诺完整检索或逐条事实审核）、`slides`（可编辑 Markdown 按页提纲，不承诺 `.pptx`）和 `web_brief`（从同一研究稿直接派生的响应式阅读版）。`succeeded` 表示研究执行产出了可读结果；事实审核通过前不能把结论描述为已核验或允许发布。深度任务可在写作/审核边界保留只读检查点，不能借此创建可发布草稿。
@@ -36,8 +36,9 @@ AI 调研当前支持七种业务产物：`decision_memo`（决策备忘，默�
   （OpenAI 兼容）；模型名必须来自该端点实际支持的 `/models`，不要直接照抄
   `.env.example` 的示例值。
 
-默认 `RADAR_READING_MODE=browser` 不持久化全文，也不运行 GitHub Zread enrichment。
-在显式启用 `RADAR_READING_MODE=enriched` 时，GitHub Repo 的 Zread 文档仅读取远端 Zread 已经公开生成的页面并按索引 commit 缓存；远端不可用时回退到 GitHub README（并显式标记为不完整）。**本地 `zread` CLI 已因 `GHSA-3429-mj25-c5wf` 永久安全隔离，运行时固定禁用，不会发现或执行本地 CLI。**
+雷达导读的内部助手仅在配置了 AnythingLLM 地址、密钥、共享 workspace 且 `ANYTHINGLLM_ENABLED` 开启时使用该服务。`ANYTHINGLLM_RADAR_IDS` 可限制允许的摘要 ID。个人知识检索独立使用 `ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED`，默认关闭。
+
+旧站内增强和渲染审核流水线已移除。本地 Zread CLI 因 `GHSA-3429-mj25-c5wf` 保持禁用，治理修复仍使用 `/data/zread/governance`。
 
 ## 目录
 
@@ -51,9 +52,9 @@ packages/ai-engine/
 │   ├── ingestion/          # 摘要摄取流水线
 │   ├── job_runner/         # stores、runner、wakeups、任务模型
 │   ├── llm/                # 路由解析、熔断、限流冷却、token 预算与审计
-│   ├── radar/              # sources、fetchers、scoring、governance、topics、legacy enrichment
+│   ├── radar/              # sources、fetchers、scoring、governance、topics
 │   ├── reading/            # Reader 翻译、图文运输与联网搜索
-│   └── server/             # app.py、workers.py、model_routing.py、research_chat.py、chat.py
+│   └── server/             # app.py、workers.py、model_routing.py、research_chat.py、routers/
 ├── scripts/                # 运维/修复/治理 CLI
 ├── tests/
 ├── tools/                  # spike 与运维工具
@@ -73,12 +74,12 @@ uv run uvicorn ai_engine.server.app:app --port 4000
 ## 主要端点
 
 - 健康与预检：`GET /health`、`GET /healthz`、`GET /health/preflight`
-- AI 调研任务与追问：`POST /api/ai/jobs`、`GET /api/ai/jobs`、`GET /api/ai/jobs/{id}`、`POST /api/ai/jobs/{id}/cancel`、`POST /api/ai/research/follow-up`
-- 雷达同步、专题与治理：`POST /api/ai/radar/sync`、`POST /api/ai/radar/enrich`、`GET /api/ai/radar/runs`、`POST /api/ai/radar/governance`、`POST /api/ai/topics/*`
+- AI 调研任务与追问：`POST /api/ai/jobs`、`GET /api/ai/jobs`、`GET /api/ai/jobs/{id}`、`POST /api/ai/jobs/{id}/cancel`、`POST /api/ai-research/chat/follow-up`
+- 雷达同步、专题与治理：`POST /api/radar/sync`、`GET /api/radar/runs`、`POST /api/radar/governance`、`POST /api/topics/*`
 - 用户分享入队：`POST /api/shares`
 - Reader 扩展与研究助手：`POST /api/ai/reading/{search,translate,translate-image,answer-image}`、`GET /api/ai/reading/translation-profile`、`POST /api/ai/research-assistant`、`/stream`
 - Admin 模型路由（需 `x-internal-token`）：`GET/PUT /internal/llm-routing`、`GET /internal/llm-routing/directory`
-- 个人知识与遗留雷达会话：`POST /api/ai/personal-knowledge/search`、`/api/chat/sessions/*`（遗留）
+- 个人知识检索使用 `POST /api/knowledge-index/search`
 
 精确请求/响应、错误码和状态机以 `docs/contracts/` 为准。
 

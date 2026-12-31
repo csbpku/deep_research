@@ -163,3 +163,27 @@ test.describe('Radar preview stays inside the scroll viewport', () => {
     await confirmSource(page);
   });
 });
+
+test.describe('Radar server-rendered list', () => {
+  test.skip(process.env.MUI_DETAIL_FIXTURES !== '1', 'Requires the seeded RSS evidence rows');
+  // No client refresh can hide a first-paint mismatch.
+  test.use({ javaScriptEnabled: false });
+
+  test('returns the same ordered articles as the API and respects source exclusions', async ({ page }) => {
+    isolatedMuiOrigin();
+    const response = await page.request.get('/api/radar?sourceType=articles&quality=deep_read&per_page=100');
+    expect(response.ok()).toBe(true);
+    const { items } = await response.json() as { items: Array<{ id: string }> };
+    expect(items).toHaveLength(15);
+    await page.goto('/radar?source=articles&quality=collection&per_page=all');
+    const titles = page.locator('article [data-radar-preview-trigger]');
+    await expect(titles).toHaveCount(items.length);
+    expect(await titles.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-radar-preview-trigger'))))
+      .toEqual(items.map(item => item.id));
+
+    await page.goto('/radar?source=github');
+    // React streams the boundary hidden until its inline script runs. Inspect server markup here.
+    await expect(page.getByText('当前筛选没有内容')).toBeAttached();
+    await expect(titles).toHaveCount(0);
+  });
+});

@@ -158,15 +158,6 @@ def _parse_spec(spec: str) -> tuple[str, str]:
     return parse_spec(spec)
 
 
-def _credentials(provider: str, tier: LlmTier, model: str = "") -> tuple[str, str | None]:
-    purpose: LlmPurpose = "research" if tier == "heavy" else "utility"
-    route = resolve_route(purpose, spec=f"{provider}:{model}", tier=tier)
-    key = route.api_key
-    if not key or key.startswith("local-"):
-        key = f"sk-placeholder-for-{route.vendor}-compatible-proxy"
-    return key, route.base_url
-
-
 def llm_is_configured(llm_spec: str | None = None, *, tier: LlmTier = "light") -> bool:
     """Return whether the selected provider has a key or explicit endpoint."""
     provider, _ = _parse_spec(_llm_spec(tier, llm_spec))

@@ -93,8 +93,3 @@ export async function requireAdmin(req: Request): Promise<SessionUser | NextResp
   }
   return u;
 }
-
-/** 类型守卫：helper 返回值是否是 NextResponse（错误）。 */
-export function isErrorResponse<T>(value: T | NextResponse): value is NextResponse {
-  return value instanceof NextResponse;
-}

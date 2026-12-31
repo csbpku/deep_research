@@ -83,10 +83,6 @@ const translatedOriginalAttributes = new WeakMap<
   { title: string | null; tabindex: string | null }
 >();
 
-export function getReaderTranslationLayout(): TranslationLayout {
-  return readerTranslationLayout;
-}
-
 export function getFocusedTranslationId(): string | null {
   return focusedTranslationId;
 }

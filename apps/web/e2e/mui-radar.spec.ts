@@ -165,7 +165,7 @@ test.describe('MUI radar migration contracts (no database writes)', () => {
   test('the radar card leads with tier and source, then title, then the recommendation', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/radar?date=all');
-    const card = page.locator('article').first();
+    const card = page.locator('article').filter({ hasText: candidate.title });
     const order = await card.evaluate(element => {
       const text = (node: Element | null) => node?.textContent?.trim() ?? '';
       const tier = Array.from(element.querySelectorAll('.MuiChip-label')).find(node => node.textContent?.includes('精读'));
@@ -536,11 +536,12 @@ test.describe('MUI radar migration contracts (no database writes)', () => {
       return route.fulfill({ json: { feedbackCounts: { ...candidate.feedbackCounts, favorite: method === 'POST' ? 1 : 0 } } });
     });
     await page.goto('/radar?date=all');
-    await page.getByRole('button', { name: '收藏（0）', exact: true }).click();
-    const selected = page.getByRole('button', { name: '收藏（1）', exact: true });
+    const card = page.locator('article').filter({ hasText: candidate.title });
+    await card.getByRole('button', { name: '收藏（0）', exact: true }).click();
+    const selected = card.getByRole('button', { name: '收藏（1）', exact: true });
     await expect(selected).toHaveAttribute('aria-pressed', 'true');
     await selected.click();
-    await expect(page.getByRole('button', { name: '收藏（0）', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await expect(card.getByRole('button', { name: '收藏（0）', exact: true })).toHaveAttribute('aria-pressed', 'false');
     expect(methods).toEqual(['POST', 'DELETE']);
   });
 

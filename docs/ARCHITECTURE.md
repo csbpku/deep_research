@@ -46,7 +46,7 @@
 flowchart LR
     Browser["Browser / Reader 扩展"]
     Web["Next.js Web + BFF<br/>Auth / API / UI / SSE(LISTEN)"]
-    PG[("PostgreSQL 16<br/>tsvector/GIN + 队列 + LISTEN/NOTIFY + 可选 pgvector")]
+    PG[("PostgreSQL 16<br/>tsvector/GIN + 队列 + LISTEN/NOTIFY")]
     Workers["AI Engine (FastAPI + Workers)<br/>DirectResearchAdapter + 雷达/调研/事实审核/导入/专题"]
     Optional["可选 Profile<br/>anythingllm"]
     Src["Tavily / DDGS · arXiv · GitHub · RSS · 微信 · LLM"]
@@ -77,7 +77,7 @@ flowchart LR
 - 编辑器：Markdown 文本编辑与预览，沿用安全清洗和发布审核边界。
 - Auth：NextAuth.js JWT + scrypt 邮箱密码登录，Google OAuth 可选；`AUTH_BETA_MODE=1`（默认）仅允许 Admin 预创建账号及 bootstrap Admin，显式设为 `0` 才开放公开邮箱注册；`AUTH_EMAIL_VERIFICATION=1` 时验证码只用于密码注册，后续登录使用密码；已存在但无密码的账号只有通过验证码才能设置密码，验证关闭时注册接口拒绝。
 - ORM/数据库：Prisma + PostgreSQL 16 + `tsvector/GIN`；检索使用内置 `simple` 配置，中文分词升级为可选增强。
-- AI：主引擎为原生 DirectResearchAdapter；FakeAdapter 为测试/CI fallback。共享调用走 `RESEARCH_LLM` / `UTILITY_LLM` / `FALLBACK_LLM` 三层路由（旧四槽位名仅作兼容镜像），附主模型重试、endpoint 熔断冷却与临时故障恢复 worker；`llm_usage_events` 记录用量审计，`llm_token_budget_events` 记录预留与结算。用户滚动周期和平台 UTC 日 token 上限由环境变量配置，默认关闭；长篇多步请求在首个模型调用前按全部分块预留，其他调用按单次预留，详见技术方案。
+- AI：主引擎为原生 DirectResearchAdapter；FakeAdapter 为测试/CI fallback。共享调用走 `RESEARCH_LLM` / `UTILITY_LLM` / `FALLBACK_LLM` 三层路由（旧四槽位名仅作兼容镜像），附主模型重试、endpoint 熔断冷却；`llm_usage_events` 记录用量审计，`llm_token_budget_events` 记录预留与结算。用户滚动周期和平台 UTC 日 token 上限由环境变量配置，默认关闭；长篇多步请求在首个模型调用前按全部分块预留，其他调用按单次预留，详见技术方案。
 - 数据源：Tavily/DuckDuckGo、arXiv、GitHub；AnythingLLM sidecar 为可选 `anythingllm` profile，承担可选研究助手增强与个人向量索引，GBrain MCP 为可选知识检索集成。
 - 部署：Docker Compose + nginx + TLS + 日志卷 + 每日 pg_dump。
 
@@ -88,7 +88,7 @@ flowchart LR
 | nginx | 80/443 | TLS 终止，转发 Web 和 AI API |
 | web | 3000 | Next.js、BFF、状态 API、导入上传入口 |
 | ai-engine | 4000 | FastAPI + 雷达/调研/审核/导入/专题 workers + `DirectResearchAdapter` |
-| postgres | 5432 | 业务表、全文索引、任务队列、`LISTEN/NOTIFY`（可选 `pgvector`） |
+| postgres | 5432 | 业务表、全文索引、任务队列、`LISTEN/NOTIFY` |
 | anythingllm | 3001 | 可选 profile（`COMPOSE_PROFILES=anythingllm`）；宿主仅绑定 loopback，个人知识索引默认关闭 |
 
 部署必须挂载 `/var/log/{web,ai-engine,nginx}`、`/backup` 和隔离的 `/data/import-tmp`。导入临时目录不进入数据库备份。
@@ -350,7 +350,6 @@ Admin 页面显隐只是体验层；Admin API 必须服务端校验角色。禁�
 | `POST /api/ai-research/plan` | 规则推断 objective、返回 Research Brief 与匹配专题/建议上下文 |
 | `POST /api/admin/topics/synthesize` | Admin-only；触发专题综述重建（含可点击引用） |
 | `GET/PATCH /api/topics/{slug}/follow` / `/viewed` / `/issues`；`GET /api/me/topics` | 关注、未读推进、议题读取与我的专题聚合 |
-| `POST /api/radar/{id}/refresh` | legacy enriched 模式下重取 Zread 远端文档缓存，失败保留旧缓存 |
 | `GET /api/admin/llm-usage` | Admin 查询 LLM 用量审计汇总 |
 | `/api/reading/*` | Chrome Reader 扩展平台模式鉴权 API（PKCE 换令牌、翻译/图文问答/保存/简报/投稿） |
 

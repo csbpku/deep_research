@@ -37,7 +37,7 @@
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | SMTP | 验证邮件服务器连接配置 | host 必填，端口 `587` |
 | `SMTP_USER` / `SMTP_PASSWORD` | secret | SMTP 认证；必须同时填写，也可同时留空使用可信中继 | 可选 |
 | `SMTP_FROM` | email sender | 验证邮件发件人，如 `Research <noreply@example.com>` | 启用验证时必填 |
-| `ALLOWED_EMAIL_DOMAINS` | csv | 旧邀请码激活接口的兼容 allowlist；不限制公开注册或 OAuth | 空 |
+| `ALLOWED_EMAIL_DOMAINS` | csv | 旧邀请码激活接口的兼容名单，非空时还约束管理员初始化。公开注册和 OAuth 不使用该域名名单 | 空 |
 | `AUTH_INVITE_CODE` | secret | 旧 `/api/auth/activate` 的共享邀请码；正式页面使用公开注册 | 可选 |
 | `MAX_UPLOAD_SIZE_MB` | int | 与 nginx 配合；web 层只校验形状 | `5` |
 | `TIME_VALUE_USD_PER_HOUR` | positive number | Week 13 ROI 固定时薪；Week 9 冻结 | `50` |
@@ -48,7 +48,7 @@
 - Web 进程不得读 `TAVILY_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`
 - Web 进程不得读 `URL_FETCH_MAX_BYTES` 等 ai-engine fetcher 内部变量
 
-Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/github`，必须在各 provider 控制台登记完全相同的 URI。未配置的 OAuth provider 不注册；`AUTH_GOOGLE_ONLY=1` 时 Google 凭证必须存在，并且只注册 Google provider。`AUTH_BETA_MODE` 默认 `1`，即 Admin 邮箱白名单准入，并同步限制密码注册、OAuth 首次开户及旧激活接口；只有显式设为 `0` 才开放公开邮箱密码注册。`ALLOWED_EMAIL_DOMAINS` 与 `AUTH_INVITE_CODE` 只影响旧 `/api/auth/activate` 兼容接口的额外校验。
+Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/github`，必须在各 provider 控制台登记完全相同的 URI。未配置的 OAuth provider 不注册；`AUTH_GOOGLE_ONLY=1` 时 Google 凭证必须存在，并且只注册 Google provider。`AUTH_BETA_MODE` 默认 `1`，即 Admin 邮箱白名单准入，并同步限制密码注册、OAuth 首次开户及旧激活接口；只有显式设为 `0` 才开放公开邮箱密码注册。旧 `/api/auth/activate` 兼容接口额外校验域名和邀请码。管理员初始化脚本也会检查非空的域名名单。
 
 ## 3. packages/ai-engine 专有
 
@@ -84,18 +84,12 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | `ADAPTER_JOB_TTL_SECONDS` | int | adapter 内存中已结束任务的保留秒数 | `3600` |
 | `ADAPTER_JOB_MAX_RETAINED` | int | adapter 内存中最多保留的已结束任务数 | `200` |
 | `TRUSTED_PROXY_HOPS` | int | Web 取客户端 IP 时信任的反代层数；默认忽略 `X-Forwarded-For`，只用 nginx 设置的 `x-real-ip` | `0` |
-| `RENDER_REVIEW_TOKEN` | secret | render-review sidecar 的共享令牌（请求头 `x-render-review-token`）；缺失则 sidecar 拒绝启动，默认复用 `INTERNAL_SERVICE_TOKEN` | 同 `INTERNAL_SERVICE_TOKEN` |
-| `RENDER_REVIEW_ALLOWED_BASE_URLS` | list | sidecar 允许打开的 baseUrl 来源白名单 | `http://web:3000` |
 | `WORKER_MAX_RETRIES` | int | attempts 上限；有效值被 clamp 到 `0–3`（DB CHECK 约束 `attempts` ≤ 3，超过会使 reaper 的 requeue UPDATE 失败；`DbJobStore` 对超限值记 warning 并按 3 处理） | `3`（有效最大值也是 `3`） |
 | `WORKER_JOB_TIMEOUT_SECONDS` | int | 普通研究任务总预算；允许完整写作与恢复，不提高并发 | `1200` |
 | `DEEP_RESEARCH_TIMEOUT_SECONDS` | int | deep job 总预算；覆盖普通 worker 超时，需包含检索、写作和事实审核 | `2700`（代码与 compose 一致） |
-| `DEEP_RESEARCH_COLLECTION_TIMEOUT_SECONDS` | int | deep job 检索/证据树预算；到达后使用已有证据进入写作 | `900` |
-| `DEEP_REPORT_WRITE_TIMEOUT_SECONDS` | int | 研究稿主写作阶段总预算（30–1200 秒）；扣除 5 秒收尾后，按不同主备模型分配单次等待时间，不再固定截断在 75 秒；同规格不自动重试 | `360` |
-| `REPORT_RECOVERY_TIMEOUT_SECONDS` | int | 已有证据恢复写稿的共享总预算（30–1200 秒），最多两次，输出截断时增加 token 预算而非强制摘要 | `420` |
-| `REPORT_WRITER_MAX_TOKENS` | int / 空 | 主稿和恢复稿的初始输出预算（1024–32768）；空值按 brief/standard/deep 分别取 4096/8192/16384；恢复重写可加倍至 32768。供应商和模型上限仍然有效 | 空 |
+| `REPORT_WRITER_MAX_TOKENS` | int / 空 | 单次写稿或续写输出预算（1024–32768）。空值按 brief/standard/deep 取 4096/8192/16384。决策备忘与网页简报分别固定为 1800 和 5000 | 空 |
 | `REPORT_EVIDENCE_EXCERPT_CHARS` | int | 写稿时每来源摘录预算，范围 120–12000；同时受总预算公平分配 | `4000` |
 | `REPORT_EVIDENCE_MAX_CHARS` | int | 写稿证据包总字符预算（24000–500000），先保留全部来源引用，再分配摘录，不因顺序丢掉后部来源 | `120000` |
-| `REPORT_WRITER_REASONING_EFFORT` | `low` / `high` | MiniMax M4/M3.1 主写稿的思考档位，与 heavy 凭据独立；不改变正文输出预算或强制压缩篇幅；研究检索/规划档位不受影响 | `low` |
 | `FACT_REVIEW_TIMEOUT_SECONDS` | int | 独立事实审核单次尝试超时，范围 30–600 秒 | `180` |
 | `RESEARCH_REVIEW_CHUNK_TOKENS` | int | 声明清单抽取分块预算，完整覆盖所有分块 | `9000` |
 | `FACT_REVIEW_BATCH_SIZE` | int | 每裁决批次声明数，限制2–15 | `12` |
@@ -103,7 +97,6 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | `URL_FETCH_MAX_BYTES` | int | 单次抓取大小上限（字节） | `2097152`（2MB） |
 | `URL_FETCH_TIMEOUT_SECONDS` | int | 单次抓取超时 | `10` |
 | `URL_FETCH_MAX_REDIRECTS` | int | 最大重定向次数 | `3` |
-| `WORKER_REAPER_INTERVAL_SECONDS` | int | reaper 周期 | `30` |
 | `DB_POOL_MIN_SIZE` | int | ai-engine PostgreSQL 连接池最小连接数 | `2` |
 | `DB_POOL_MAX_SIZE` | int | ai-engine PostgreSQL 连接池最大连接数 | `10` |
 | `RADAR_SOURCE_CONCURRENCY` | int | 同时运行的雷达来源数 | `5` |
@@ -142,13 +135,13 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | `ADMIN_ALERT_DEDUP_MINUTES` | int | 同一告警 key 的去重窗口，0=每次都发 | `60` |
 | `ANYTHINGLLM_URL` | url | AnythingLLM 可选端点：AI 调研助手集成及个人知识语义索引 | 空 |
 | `ANYTHINGLLM_API_KEY` | secret | AnythingLLM API key（可选） | 空 |
-| `ANYTHINGLLM_WORKSPACE` | str | AnythingLLM workspace slug（可选） | 空 |
-| `ANYTHINGLLM_ENABLED` | bool | 是否启用 AnythingLLM 集成 | `true` |
+| `ANYTHINGLLM_WORKSPACE` | str | 共享雷达导读使用的 workspace slug，使用导读集成时必填 | 空 |
+| `ANYTHINGLLM_ENABLED` | bool | 共享雷达导读开关，需同时配置 URL、API key、workspace。个人索引独立控制 | 未设置时为 `true`，根目录示例显式设为 `false` |
 | `ANYTHINGLLM_RADAR_IDS` | csv | AnythingLLM 雷达指导扩展允许的 summary ID 列表（空=全部允许） | 空 |
 | `ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED` | enum: 0/1 | 独立个人知识向量索引总开关；按用户隔离 workspace，不复用共享雷达/聊天 workspace。固定镜像的隔离账号入库、检索、编辑、删除闭环和资源核验完成前必须保持关闭 | `0` |
 | `KNOWLEDGE_INDEX_WORKER_POLL_SECONDS` | float | 个人知识索引 outbox worker 空队列轮询间隔 | `2` |
 | `KNOWLEDGE_INDEX_LEASE_SECONDS` | int | 个人知识索引 outbox 任务租约；小于 `60` 会按 `60` 处理 | `300` |
-| `PGVECTOR_PERSONAL_SEARCH_ENABLED` | bool | 受控的 PostgreSQL pgvector 个人知识检索开关；仅适用于已显式切换 `pgvector/pgvector:pg16-alpine` 并执行 `infra/pgvector/local-semantic-schema.sql` 的环境。默认保持关闭 | `0` |
+| `PGVECTOR_PERSONAL_SEARCH_ENABLED` | bool | 实验组件的配置标志，现役检索和索引写入未接入，设置此值不会切换后端 | `0` |
 | `WEWE_AUTH_CODE` | secret | WeWe RSS 控制台授权码；自动 feed.refreshArticles 必需 | 空 |
 | `PRODUCTHUNT_API_TOKEN` | secret | ProductHunt GraphQL token；留空禁用该来源 | 空 |
 | `RETRIEVER` | enum: tavily/duckduckgo | AI 调研检索后端；仅 tavily 需要 `TAVILY_API_KEY` | `tavily` |
@@ -158,9 +151,6 @@ Google OAuth callback 为 `{NEXTAUTH_URL}/api/auth/callback/google`，GitHub OAu
 | `LLM_CIRCUIT_ENABLED` | bool | endpoint 连续失败熔断开关 | `true` |
 | `LLM_CIRCUIT_FAILURE_THRESHOLD` | int | 连续连接/5xx 触发熔断的阈值 | `3` |
 | `LLM_CIRCUIT_COOLDOWN_SECONDS` | int | 熔断冷却秒数；随后半开探测 | `45` |
-| `LLM_RECOVERY_ENABLED` | bool | 临时故障后的评分恢复补跑 worker 开关 | `1` |
-| `LLM_RECOVERY_INTERVAL_SECONDS` | int | recovery worker 轮询间隔；启动立即执行一轮，后续默认每 10 分钟检查 retryable 队列 | `600` |
-| `LLM_RECOVERY_LIMIT` | int | 单轮 recovery 最多处理条数 | `50` |
 | `EVIDENCE_RECONCILIATION_ENABLED` | bool | 声明级补证完成后，后台合并来源并排入新事实审核 | `1` |
 | `EVIDENCE_RECONCILIATION_INTERVAL_SECONDS` | float | 补证任务后台接管轮询间隔；浏览器关闭不影响状态收敛 | `2` |
 | `INTERNAL_SERVICE_TOKEN` | secret | 校验 Web 发起的同步、主题聚合与综述管理，以及个人知识语义候选检索请求 | 必填 |

@@ -1,5 +1,3 @@
-export const ZREAD_SAMPLE_URL = 'https://github.com/deepseek-ai/deepseek-harness';
-
 const GITHUB_ISSUE_RE = /^https?:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+(?:\/|$)/iu;
 const GITHUB_PULL_RE = /^https?:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+(?:\/|$)/iu;
 const GITHUB_RELEASE_RE = /^https?:\/\/github\.com\/[^/]+\/[^/]+\/releases\/tag\//iu;

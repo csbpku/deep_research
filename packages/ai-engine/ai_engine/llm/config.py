@@ -233,23 +233,3 @@ def config_snapshot() -> dict[str, object]:
             ),
         }
     return result
-
-
-def resolved_route_lines() -> list[str]:
-    """Human-readable, secret-free startup diagnostics."""
-    lines: list[str] = []
-    purposes: tuple[LlmPurpose, ...] = ("research", "utility", "translation")
-    for purpose in purposes:
-        primary, fallback = resolve_primary_and_fallback(purpose)
-        lines.append(
-            f"{purpose}: primary {primary.vendor}/{primary.protocol}/"
-            f"{primary.model} endpoint={primary.base_url or 'default'} "
-            f"credential_configured={bool(primary.api_key)}"
-        )
-        if fallback:
-            lines.append(
-                f"{purpose}: fallback {fallback.vendor}/{fallback.protocol}/"
-                f"{fallback.model} endpoint={fallback.base_url or 'default'} "
-                f"credential_configured={bool(fallback.api_key)}"
-            )
-    return lines

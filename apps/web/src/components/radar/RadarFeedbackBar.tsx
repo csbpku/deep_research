@@ -177,5 +177,3 @@ export function emptyRadarFeedbackCounts(): RadarFeedbackCounts {
     pilot: 0,
   };
 }
-
-export const RADAR_FEEDBACK_TYPES_PUBLIC: readonly RadarFeedbackType[] = ALL_TYPES;

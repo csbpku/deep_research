@@ -1,27 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { getReaderInstallDownloadState, getReaderInstallHref, safeReaderReturnUrl, READER_STORE_URL } from './reader-install';
-
-describe('getReaderInstallDownloadState', () => {
-  it('does not ask users to sign in when no Beta artifact is configured', () => {
-    expect(getReaderInstallDownloadState({ signedIn: false, betaPath: '', betaUrl: '' })).toEqual({
-      available: false,
-      action: 'unavailable',
-    });
-  });
-
-  it('requires sign-in before offering a configured artifact to anonymous users', () => {
-    expect(getReaderInstallDownloadState({
-      signedIn: false,
-      betaPath: '',
-      betaUrl: 'https://downloads.example.test/reader.zip',
-    })).toEqual({ available: true, action: 'signin' });
-  });
-
-  it('offers the download to signed-in users when an artifact is configured', () => {
-    expect(getReaderInstallDownloadState({ signedIn: true, betaPath: '/artifacts/reader.zip', betaUrl: '' }))
-      .toEqual({ available: true, action: 'download' });
-  });
-});
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  clearReaderInstall, getReaderInstallHref, rememberReaderInstall, safeReaderReturnUrl,
+  READER_PENDING_INSTALL_KEY, READER_STORE_URL,
+} from './reader-install';
 
 describe('Reader install return links', () => {
   it('keeps an HTTP(S) article URL available after installation', () => {
@@ -34,5 +15,40 @@ describe('Reader install return links', () => {
     expect(getReaderInstallHref('javascript:alert(1)')).toBe(READER_STORE_URL);
     expect(safeReaderReturnUrl('https://user:pass@example.com/article')).toBeNull();
     expect(safeReaderReturnUrl('/radar')).toBeNull();
+  });
+});
+
+describe('Reader install handoff', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('stores the pending article with the trusted platform origin until cleared', () => {
+    const sessionStorage = { setItem: vi.fn(), removeItem: vi.fn() };
+    vi.stubGlobal('window', { location: { origin: 'https://reader.example' }, sessionStorage });
+    expect(rememberReaderInstall('https://example.com/story?deep-research-platform=other#p2')).toBe(true);
+    const [key, raw] = sessionStorage.setItem.mock.calls[0]!;
+    expect(key).toBe('dr:reader-pending-install');
+    expect(JSON.parse(raw)).toEqual({
+      id: expect.any(String), createdAt: expect.any(Number), status: 'pending',
+      url: 'https://example.com/story?deep-research-platform=https%3A%2F%2Freader.example#p2',
+    });
+    clearReaderInstall();
+    expect(sessionStorage.removeItem).toHaveBeenCalledWith(READER_PENDING_INSTALL_KEY);
+  });
+
+  it('never saves unsafe URLs', () => {
+    const sessionStorage = { setItem: vi.fn() };
+    vi.stubGlobal('window', { location: { origin: 'https://reader.example' }, sessionStorage });
+    expect(rememberReaderInstall('javascript:alert(1)')).toBe(false);
+    expect(rememberReaderInstall('https://user:pass@example.com/')).toBe(false);
+    expect(sessionStorage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('tolerates blocked browser storage', () => {
+    vi.stubGlobal('window', {
+      location: { origin: 'https://reader.example' },
+      get sessionStorage() { throw new Error('blocked'); },
+    });
+    expect(rememberReaderInstall('https://example.com/story')).toBe(false);
+    expect(() => clearReaderInstall()).not.toThrow();
   });
 });

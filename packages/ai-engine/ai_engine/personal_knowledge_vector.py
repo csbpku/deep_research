@@ -1,8 +1,7 @@
-"""Optional pgvector-backed personal knowledge phrase search.
+"""Experimental pgvector query helpers, separate from application search.
 
-Nothing in this module is reached unless ``PGVECTOR_PERSONAL_SEARCH_ENABLED``
-is explicitly enabled. The default deployable therefore continues to use the
-existing outbox/AnythingLLM compatibility path.
+Callers supply the embedding. The application currently uses AnythingLLM for
+personal semantic search and does not dispatch to this module via the flag.
 """
 
 from __future__ import annotations

@@ -62,6 +62,10 @@ source sync
 
 评分和摘要对较长正文按章节/段落及离线保守 token 估算分块（默认每块约 6,000 token-equivalent），逐块提取证据/要点，再聚合全文结论；评分引用会对照当次抓取的原文校验。模型没有 tokenizer 可用时使用偏保守的混合文本估算，仍受来源抓取响应大小上限约束。分块正文不持久化。
 
+### 雷达列表
+
+`/radar` 首屏和 `/api/radar` 共用 [查询与结果投影](../apps/web/src/lib/radar/list.ts)。页面显式请求精读和速读，兼容旧 `collection` 链接。精选取符合条件的前 100 条。按来源分组由浏览器分组请求，相对日期按浏览器当地时间计算，这两种情况跳过服务端预取。仅在请求和用户均匹配时复用预取数据。管理员在阅读页也遵循公开质量门槛。
+
 ### 阅读等级与评分层级
 
 - 阅读等级统一为精读（`deep_read`）、速读（`skim`）、噪声（`noise`），原 `collection` 并入精读，用户收藏保持独立。新评分使用 Distilled 5.1，已有有效分数及版本保留；显式 Admin 来源核验与审计不隐式重评分。只有单独选定的旧噪声允许按当前标准复核。
@@ -78,11 +82,9 @@ Web 先创建可追踪任务，AI engine 通过 durable job store 异步执行�
 
 比较研究的对象只提取命名方案，排除场景和输出指令；维度优先采用用户确认的设置，再按问题推断相关维度。明确排除的部署、磁盘或回滚不计入覆盖门禁；用户明确要求这些维度时仍保留对应证据要求。
 
-报告写作的可重试服务异常可进入基于已抓取资料的有界恢复；恢复仍无可读正文时只保留资料快照，不创建研究稿。备用模型与主模型相同时不进行虚假的切换，原始超时不会被覆盖成“没有报告”的内部错误；调用审计按真实异常类型记录，不把所有可重试异常都标成配额失败。
+[DirectResearchAdapter](../packages/ai-engine/ai_engine/adapters/direct.py) 在取证后预留写稿及最多两次续写的额度。每次流式调用传入的超时上限为任务超时与 180 秒中的较小值。输出被截断时保留已收到的正文，并用末尾上下文请求续写。两次续写后仍截断或正文为空时，写稿失败。完成后按产物要求处理引用和格式校验。
 
-主写稿在 `DEEP_REPORT_WRITE_TIMEOUT_SECONDS` 总预算内给不同主备模型分配单次等待时间（预留 5 秒收尾），不再对同一长稿发起两次 75 秒短请求。MiniMax M4/M3.1 写稿使用独立的 `REPORT_WRITER_REASONING_EFFORT`（默认 `low`），不改变 heavy 凭据或正文输出预算；检索/规划仍保留原思考档位。主稿和恢复稿都检查长度截断，恢复输出在发布前同样完成引用回链；恢复不完整时不能创建完整研究稿。
-
-小团队默认不启用每日任务/追问次数配额（`BUDGET_USER_DAILY` / `BUDGET_TEAM_DAILY=0`），正数仍可启用。普通/深度任务总预算分别为 1200/2700 秒，主稿 360 秒，基于已有证据的恢复写稿共享 420 秒；保留取消、租约、并发和网络安全保护。输出预算随 brief/standard/deep 为 4096/8192/16384 token，可显式覆盖；恢复遇截断时增加输出额度，不再强制降成千字摘要。模型或供应商上限不能被本地配置取消。已有部署的显式环境变量优先，不会因升级默认值自动放开。
+普通与深度任务的总预算由 `WORKER_JOB_TIMEOUT_SECONDS` 和 `DEEP_RESEARCH_TIMEOUT_SECONDS` 控制，Compose 默认分别为 1200 和 2700 秒。常规写稿单次输出预算按 brief/standard/deep 分别为 4096/8192/16384 token，可用 `REPORT_WRITER_MAX_TOKENS` 覆盖。决策备忘和网页简报分别使用独立的 1800 和 5000 token 预算。每日次数限制 `BUDGET_USER_DAILY` 与 `BUDGET_TEAM_DAILY` 默认为 0。
 
 研究问题和累计背景各允许 20000 字，超过边界明确提示，不再静默丢掉后续要求。数据库旧 `topic` / `context` 列仅保留展示摘要；完整问题、背景和引擎指令存于现有 `brief` JSON，队列获取时恢复完整指令，无需 schema 迁移。资料快照每来源保留最多 12000 字，列级摘要仍为 2000 字；写稿证据包默认 120000 字符，先为全部来源预留引用，再公平分配摘录，避免后面的来源完全消失。
 
@@ -98,15 +100,12 @@ Slides 提供“精确技术 / 编辑式研究 / 明亮教学”三种风格，�
 
 PostgreSQL `Research` 是研究库权威数据源；AnythingLLM 只提供可选的个人知识语义候选，不另建个人聊天入口，也不复用旧共享雷达/讨论 workspace。
 
-可选的原生 pgvector 路径放在 `infra/pgvector/`，默认关闭；只有运维显式切换
-`pgvector/pgvector:pg16-alpine` 并应用专用 SQL 后才生效。检索函数在 SQL 内强制
-`authorId`、`knowledge` 与 `draft` 三重边界，外部 embedding 以 `halfvec(1536)`
-保存，主服务不引入本地 PyTorch 或额外 sidecar。
+[pgvector 实验](../infra/pgvector/README.md) 提供 SQL 和查询助手。现役索引写入与检索均未接入，单独设置环境变量或安装扩展不会切换后端。
 
 - Reader 在平台模式下保存为本人私人草稿；原文摘录与锚点保留为来源，不进入向量文本。索引只含本人笔记和确认过的 AI 结论。AI 调研稿自动入研究库、不复制整份报告；用户选中一条回答或报告判断并确认后，才另存为私人知识草稿。
 - 知识索引文本与持久 outbox 操作在同一数据库事务提交。outbox 不设 Research 外键，以便硬删除后保留清理墓碑；worker 从数据库读取当前有效草稿和来源引用，再执行 upsert/delete，失败时退避重试。编辑会生成新一代任务；发布、归档和硬删除会排队移除向量文档。
 - 每位用户使用独立的 `dr-private-<user UUID>` workspace。AnythingLLM 检索 API 只返回记录 UUID；Web BFF 按当前用户、`knowledge` 类型和 `draft` 状态回查数据库最新版本，不信任向量返回的文本。候选在“已有资料”中默认不勾选，用户确认后才写入调研 `sourceRefs`；AnythingLLM 关闭、超时或索引滞后时保留关键词结果。AI engine 还会重新校验调研来源权限。
-- `ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED` 默认 `0`。旧共享讨论 workspace 不复用，历史已发布知识卡片不批量导入。
+- 共享导读使用 `ANYTHINGLLM_ENABLED`，需要地址、密钥和共享 workspace。个人知识索引独立使用 `ANYTHINGLLM_PERSONAL_KNOWLEDGE_ENABLED`，默认 `0`。旧共享讨论 workspace 不复用，历史已发布知识卡片不批量导入。
 
 ### 原网页阅读
 

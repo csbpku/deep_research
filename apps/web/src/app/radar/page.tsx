@@ -12,8 +12,6 @@ export default async function RadarPage({
   // A failed first-page prefetch must degrade to the existing client fetch.
   // Older/migrating databases and transient pool errors should not replace an
   // otherwise available radar shell with a page-level 500.
-  const initialData = params.view === 'source'
-    ? undefined
-    : await loadRadarInitialData(params).catch(() => undefined);
+  const initialData = await loadRadarInitialData(params).catch(() => undefined);
   return <RadarScreen initialData={initialData} />;
 }

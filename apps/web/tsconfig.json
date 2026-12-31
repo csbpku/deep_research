@@ -33,7 +33,6 @@
   },
   "include": [
     ".next-dev/types/**/*.ts",
-    ".next-mui-browser-acceptance-final-20261020/types/**/*.ts",
     "next-env.d.ts",
     "src/**/*.ts",
     "src/**/*.tsx",

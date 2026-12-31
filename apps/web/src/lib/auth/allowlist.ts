@@ -5,8 +5,6 @@
 //   - docs/contracts/state-machines.md §10 UserRole（role=admin 时 disabledAt 必须 NULL；
 //     这一约束由数据库 CHECK 保障，BFF 不重复校验）
 
-import type { WebEnv } from '../env';
-
 export type UserLike = {
   id: string;
   email: string;
@@ -53,9 +51,4 @@ export function isAccountActive(u: Pick<UserLike, 'disabledAt'> | null): boolean
 export function canEstablishSession(u: UserLike | null): boolean {
   if (!u) return true; // 新用户允许建立；signIn 阶段 DB 里查不到时返回 true 让 upsert 接管
   return isAccountActive(u);
-}
-
-/** 用 env 一步做域检查（高频路径：signIn callback）。 */
-export function isEmailAllowedByEnv(email: string, env: Pick<WebEnv, 'ALLOWED_EMAIL_DOMAINS'>): boolean {
-  return isEmailAllowed(email, env.ALLOWED_EMAIL_DOMAINS);
 }

@@ -17,7 +17,7 @@
 | 开发分支、跨电脑协作与 PR 发布 | [`CONTRIBUTING.md`](../CONTRIBUTING.md) | `main` 稳定基线、短期任务分支、CI、合并授权和部署状态 |
 | 修改 API、状态、错误或环境变量 | [`contracts/README.md`](./contracts/README.md) | 跨 runtime 的共享契约入口（含 DB 触发器总览） |
 | 数据库日常维护 | [`operations/database-maintenance.md`](./operations/database-maintenance.md) | 无损空间维护、迁移锁与恢复步骤 |
-| 可选 pgvector 个人语义检索 | [`infra/pgvector/README.md`](../infra/pgvector/README.md) | 可选个人知识向量扩展与 SQL 隔离边界 |
+| pgvector 个人语义检索实验 | [`infra/pgvector/README.md`](../infra/pgvector/README.md) | 实验 SQL、查询工具与应用接入边界 |
 | 部署与回滚 | [`infra/README.md`](../infra/README.md) | 生产拓扑、镜像、健康检查和备份边界 |
 
 

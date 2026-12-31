@@ -1,9 +1,6 @@
 """Declarative background worker registry and loop implementations.
 
-All long-running background loops started during FastAPI lifespan live here
-instead of cluttering ``app.py``. Legacy enrichment/review workers are marked
-explicitly with ``legacy_enrichment_only=True`` so they stay dormant in the
-default ``RADAR_READING_MODE=browser`` mode.
+FastAPI starts the enabled workers during application lifespan.
 """
 
 from __future__ import annotations

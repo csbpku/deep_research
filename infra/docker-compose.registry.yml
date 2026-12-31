@@ -44,7 +44,7 @@ services:
       # keeps the higher-throughput defaults from docker-compose.yml.
       DB_POOL_MIN_SIZE: "1"
       # The main process shares this pool across the AI queue, fact review,
-      # radar recovery consumers and API reads. Four connections allowed a
+      # radar workers and API reads. Four connections allowed a
       # short background burst to exhaust the pool and surface as PoolTimeout
       # at the end of an otherwise healthy long research run.
       DB_POOL_MAX_SIZE: "8"
@@ -59,6 +59,3 @@ services:
       # this level. Override via .env to lower it for a smaller host.
       RADAR_LLM_CONCURRENCY: ${RADAR_LLM_CONCURRENCY:-6}
       RADAR_SCORING_CONCURRENCY: ${RADAR_SCORING_CONCURRENCY:-2}
-      RADAR_ENRICHMENT_CONCURRENCY: ${RADAR_ENRICHMENT_CONCURRENCY:-1}
-      RADAR_CONTENT_RECOVERY_LIMIT: "2"
-      LLM_RECOVERY_LIMIT: "10"

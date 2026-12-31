@@ -73,7 +73,7 @@ def _anythingllm_enabled_for(body: ResearchAssistantBody) -> bool:
     """Enable AnythingLLM for configured radar IDs, or all when none are listed."""
     if body.operation not in {"guide", "guide_section", "guide_synthesis"} or not body.summary_id:
         return False
-    if not settings.anythingllm.url or not settings.anythingllm.api_key:
+    if not settings.anythingllm.guide_enabled:
         return False
     configured = settings.anythingllm.radar_ids
     return not configured or body.summary_id in configured

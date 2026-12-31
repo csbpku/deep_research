@@ -97,7 +97,7 @@ UI/UX 状态不等于业务功能端到端通过：`🟡` 和 `⏸` 会明确保
 | `RES-02` | 研究稿编辑与版本 | 打开草稿 → 编辑 → 保存 → 查看历史/恢复 | 未保存离开；并发编辑；旧版本恢复；正文 hash 变化 | `editor-workbench.spec.ts`、research route tests | ✅ |
 | `RES-03` | 显式提炼知识卡片 | 选中回答/报告中的判断 → 存为知识 → 编辑预览 → 确认保存为私人草稿 | 不选中不显示动作；取消不落库；来源归属校验；不自动发布；来源/审计完整 | `knowledge-routes.test.ts`、`ai-research-flows.spec.ts`（接口 stub）；真实保存浏览器闭环待补 | 🟡 |
 | `RES-04` | 发布与归档 | 草稿发布 → 已发布详情 → 归档/恢复 | 未修改草稿不能发布；质量门禁；权限；归档后搜索/列表语义 | publish/archive route tests、研究库真实验收 | 🟡 |
-| `RES-05` | 个人知识语义复用 | Reader 保存或确认知识卡片 → 索引 → AI 调研候选 → 用户勾选 → 编辑/删除后同步 | 跨账号隔离；摘录/整份报告不入向量；默认不勾选；旧发布卡片可见性不变；索引关闭/不可用（AnythingLLM 或可选 pgvector）退回关键词 | `personal-knowledge-flows.spec.ts`、AI Engine index/API/DB tests、pgvector/AnythingLLM tests | 🟡 |
+| `RES-05` | 个人知识语义复用 | Reader 保存或确认知识卡片 → 索引 → AI 调研候选 → 用户勾选 → 编辑/删除后同步 | 跨账号隔离；摘录/整份报告不入向量；默认不勾选；旧发布卡片可见性不变；AnythingLLM 个人索引关闭或不可用时退回关键词 | `personal-knowledge-flows.spec.ts`、AI Engine index/API/DB tests、AnythingLLM tests | 🟡 |
 
 ### 导入、分享与后台任务
 

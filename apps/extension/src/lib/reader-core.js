@@ -1955,24 +1955,6 @@ export async function explainSelection(provider, context, question = '', history
   return retried;
 }
 
-export async function prepareVisionImage(image, { signal } = {}) {
-  if (image?.status === 'animated') throw new Error('请先选择动画的静态帧');
-  let source = image?.dataUrl || '';
-  if (!source && /^https?:\/\//u.test(image?.src || '')) {
-    const response = await fetch(image.src, { credentials: 'omit', signal });
-    if (!response.ok) throw new Error(`图片读取失败（${response.status}）`);
-    const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (!/^image\/(png|jpeg|webp|svg\+xml)$/u.test(type)) throw new Error('图片格式不受支持');
-    if (Number(response.headers.get('content-length')) > 6 * 1024 * 1024) throw new Error('图片超过 6MB 读取上限');
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (!bytes.length || bytes.length > 6 * 1024 * 1024) throw new Error('图片超过 6MB 读取上限');
-    source = `data:${type};base64,${bytesToBase64(bytes)}`;
-  }
-  source = await rasterizeSvgSource(source, signal);
-  if (!/^data:image\/(png|jpeg|webp);base64,/u.test(source || '') || source.length > 8_400_000) throw new Error('无法读取有效的图片字节，请重新选择图示');
-  return { ...image, dataUrl: source };
-}
-
 export async function explainImage(provider, context, image, question = '', history = [], options = {}) {
   const source = await rasterizeSvgSource(image?.dataUrl || image?.src, options.signal);
   if (!source) throw new Error('当前图示没有可读取的图片地址');
