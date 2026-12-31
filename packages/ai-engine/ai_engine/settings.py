@@ -188,6 +188,16 @@ class AnythingLLMSettings:
     """Optional AnythingLLM endpoint, workspace, and personal-index runtime settings."""
 
     @property
+    def guide_enabled(self) -> bool:
+        """Only the shared radar guide uses this switch, never the personal index."""
+        return (
+            env_bool("ANYTHINGLLM_ENABLED", True)
+            and bool(self.url)
+            and bool(self.api_key)
+            and bool(self.workspace)
+        )
+
+    @property
     def url(self) -> str:
         return env_str("ANYTHINGLLM_URL", "").rstrip("/")
 
