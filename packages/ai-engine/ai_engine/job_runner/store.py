@@ -1,14 +1,7 @@
 """Job store: the seam where the DB-backed worker talks to persistence.
 
-Two implementations:
-
-- `InMemoryJobStore` — default for Week 1; lets the spike harness and
-  tests run without a real database. It mirrors the surface the future
-  psycopg-backed store will expose.
-- `DbJobStore` — TODO; lives in a separate module (`db.py`) and is only
-  imported lazily so tests don't require psycopg.
-
-The `build_store()` factory picks one based on `JOB_RUNNER_BACKEND`.
+`build_store()` selects the in-memory implementation for tests or the
+PostgreSQL-backed `DbJobStore` in `db_store.py` via `JOB_RUNNER_BACKEND`.
 """
 
 from __future__ import annotations
@@ -628,24 +621,21 @@ def build_store(
     chosen = (name or os.environ.get("JOB_RUNNER_BACKEND") or "memory").lower()
     if chosen == "memory":
         return InMemoryJobStore(
-        lease_seconds=lease_seconds or int(os.environ.get("WORKER_LEASE_SECONDS", "180")),
+            lease_seconds=lease_seconds or int(os.environ.get("WORKER_LEASE_SECONDS", "180")),
             heartbeat_seconds=heartbeat_seconds
             or int(os.environ.get("WORKER_HEARTBEAT_SECONDS", "15")),
         )
     if chosen == "db":
-        # Week 2 — DB-backed store is live. We import lazily so tests that
-        # pick `memory` don't pull psycopg_pool / psycopg into memory.
+        # Import lazily so in-memory tests do not need the PostgreSQL driver.
         from ai_engine.job_runner.db_store import (  # noqa: PLC0415
             AI_TABLE,
             DbJobStore,
         )
 
-        # Pick the table by JOB_RUNNER_TABLE env (default AI_TABLE). Import
-        # jobs use the same runner — Week 3+ wires the switch in.
         table_name = os.environ.get("JOB_RUNNER_TABLE", AI_TABLE)
         return DbJobStore(
             table_name=table_name,
-        lease_seconds=lease_seconds or int(os.environ.get("WORKER_LEASE_SECONDS", "180")),
+            lease_seconds=lease_seconds or int(os.environ.get("WORKER_LEASE_SECONDS", "180")),
             heartbeat_seconds=heartbeat_seconds
             or int(os.environ.get("WORKER_HEARTBEAT_SECONDS", "15")),
         )

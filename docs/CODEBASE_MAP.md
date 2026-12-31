@@ -30,9 +30,9 @@
 | **现役核心** | `apps/extension/src/{sidepanel,content,backend,lib}/` | Chrome Reader 扩展（UI / 原网页注入 / 后端适配 / 运行时核心库与扩展单测） |
 | **现役核心** | `packages/shared/`（`contracts/canonical.json` & `fixtures/`）↔ `ai_engine/contracts/` | 跨语言唯一真值契约、状态枚举、错误码、Zod/Pydantic 校验与自动化一致性测试 |
 | **可选 Profile** | `infra/docker-compose.yml` 中的 `anythingllm` | 默认个人小机关闭；需 `COMPOSE_PROFILES=anythingllm` 开启 |
-| **可选 Profile** | `infra/pgvector/` & `PGVECTOR_PERSONAL_SEARCH_ENABLED` | 默认关闭；需显式使用 `pgvector/pgvector:pg16-alpine` 并执行专用 SQL |
+| **实验工具** | [infra/pgvector/](../infra/pgvector/README.md) | 查询和基准实验，尚未接入应用检索。个人语义候选由 AnythingLLM 提供 |
 | **可选维护** | `infra/docker-compose.radar-repair.yml` & `packages/ai-engine/scripts/repair_radar.py` | 独立一次性/按需运行容器，用于补分、补导读和确认噪声归档删除 |
-| **历史兼容 / 占位** | `/api/auth/activate`、`ALLOWED_EMAIL_DOMAINS`、`AUTH_INVITE_CODE` | 仅服务历史激活接口；现行登录由 `AUTH_BETA_MODE`（默认 `1`）+ 邮箱验证码/OAuth 控制 |
+| **历史兼容 / 占位** | `/api/auth/activate`、`ALLOWED_EMAIL_DOMAINS`、`AUTH_INVITE_CODE` | 邀请码用于历史激活，域名名单还约束管理员初始化。现行登录由 `AUTH_BETA_MODE`（默认 `1`）+ 邮箱验证码/OAuth 控制 |
 | **未启用占位** | `confluence_connections` 表 | 数据库保留表结构，当前无活跃页面与导入路由 |
 
 > 注：遗留雷达即时问答表（`ai_chat_sessions`/`ai_chat_messages`）及旧站内 `enrichment` / `zread_cli` / `browser-review` 渲染审核流水线已随 `20261218000001` 与 `20261218000002` 迁移退役清理。
