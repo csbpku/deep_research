@@ -710,8 +710,7 @@ VPSSCRIPT
   fi
   echo ""
   echo -e "  Initial Admin: ${BOOTSTRAP_ADMIN_EMAIL:-shaobo.chen@shopee.com}"
-  echo "  First login: choose invite-code activation and set the Admin password once."
-  echo "  Invite code: stored in deploy/.env as AUTH_INVITE_CODE (not printed by setup)."
+  echo "  First login: register the Admin email with email/password or use a configured OAuth provider."
   echo "  Admin console: ${DEPLOY_URL}/admin"
 
   exit 0
@@ -1029,7 +1028,6 @@ GH_TOKEN=
 WORKER_LEASE_SECONDS=60
 WORKER_HEARTBEAT_SECONDS=15
 WORKER_MAX_RETRIES=3
-WORKER_REAPER_INTERVAL_SECONDS=30
 URL_FETCH_MAX_BYTES=2097152
 URL_FETCH_TIMEOUT_SECONDS=10
 URL_FETCH_MAX_REDIRECTS=3
